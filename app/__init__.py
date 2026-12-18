@@ -1,0 +1,1 @@
+"""Budget Analysis application package."""

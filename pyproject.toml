@@ -1,0 +1,23 @@
+[project]
+name = "budget-analysis"
+version = "1.0.0"
+description = "BudgetPulse full exporter, personal finance analytics, forecasting, and D3 drilldown dashboard"
+requires-python = ">=3.11"
+dependencies = [
+    "beautifulsoup4>=4.15.0",
+    "fastapi>=0.168.3",
+    "python-dotenv>=1.2.4",
+    "requests>=2.34.2",
+    "uvicorn>=0.58.0",
+]
+
+[project.scripts]
+budget-export = "export_budgetpulse:main"
+budget-app = "app.server:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["app", "export_budgetpulse.py"]

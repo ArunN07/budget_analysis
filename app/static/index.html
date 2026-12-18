@@ -1,0 +1,672 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BudgetPulse Analytics &amp; Forecasting</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+  <script src="/static/vendor/d3.v7.min.js"></script>
+  <script src="/static/vendor/d3-sankey.min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <h1>BudgetPulse Analytics</h1>
+      <span id="meta-badge" class="badge">Loading...</span>
+    </div>
+    <div class="controls">
+      <select id="filter-year" title="Filter by Year"></select>
+      <select id="filter-month" title="Filter by Month">
+        <option value="ALL">All Months</option>
+        <option value="1">Jan</option>
+        <option value="2">Feb</option>
+        <option value="3">Mar</option>
+        <option value="4">Apr</option>
+        <option value="5">May</option>
+        <option value="6">Jun</option>
+        <option value="7">Jul</option>
+        <option value="8">Aug</option>
+        <option value="9">Sep</option>
+        <option value="10">Oct</option>
+        <option value="11">Nov</option>
+        <option value="12">Dec</option>
+      </select>
+      <select id="filter-account" title="Filter by Account"></select>
+      <label class="toggle-chip">
+        <input type="checkbox" id="toggle-transfers" checked />
+        Exclude Transfers
+      </label>
+      <label class="toggle-chip">
+        <input type="checkbox" id="toggle-loans" checked />
+        Exclude Loans
+      </label>
+      <button id="btn-ledger" class="btn btn-ghost">Ledger</button>
+      <button id="btn-pdf" class="btn btn-ghost" title="Render all 5 pages and export as a single vector PDF">Export Full PDF</button>
+      <button id="btn-sync" class="btn" title="Only re-downloads accounts whose balance changed">Smart Sync</button>
+      <button id="btn-full-sync" class="btn btn-ghost" title="Force re-download all 20 accounts">Full Sync</button>
+    </div>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab active" data-tab="overview">Overview &amp; Cash Flow</button>
+    <button class="tab" data-tab="drilldown">Category Drilldown (D3)</button>
+    <button class="tab" data-tab="buckets">Needs · Wants · Luxury · Savings</button>
+    <button class="tab" data-tab="heatmap">Heatmap &amp; High-Expense Dates</button>
+    <button class="tab" data-tab="forecast">ML, Forecast &amp; Diagnostics</button>
+    <button class="tab" data-tab="insights">Insights &amp; Accounts</button>
+    <button class="tab" data-tab="gallery">D3 Gallery Insights</button>
+  </nav>
+
+  <main class="container">
+    <div id="print-banner" class="print-banner">
+      <h2 style="margin:0 0 4px;">BudgetPulse Complete Financial Report</h2>
+      <div id="print-meta" class="card-hint"></div>
+    </div>
+    <section id="tab-overview" class="tab-panel active">
+      <div class="print-section-title">1. Overview &amp; Cash Flow</div>
+      <div id="kpi-grid" class="kpi-grid"></div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Expense Share (D3 Donut Chart)</h2>
+            <span class="card-hint">Click any slice to drill down: Category → Description → Payee → Note</span>
+          </div>
+          <div id="chart-overview-donut" class="chart-box" style="min-height: 330px;"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Top Categories (D3 Bar Chart)</h2>
+            <span class="card-hint">Click any bar to drill down: Category → Description → Payee → Note</span>
+          </div>
+          <div id="chart-overview-bars" class="chart-box" style="min-height: 330px;"></div>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Income Share (D3 Donut Chart)</h2>
+            <span class="card-hint">Click any income slice to drill down: Category → Description → Payee → Note</span>
+          </div>
+          <div id="chart-overview-inc-donut" class="chart-box" style="min-height: 320px;"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Top Income Sources (D3 Bar Chart)</h2>
+            <span class="card-hint">Click any income bar to drill down into sources</span>
+          </div>
+          <div id="chart-overview-inc-bars" class="chart-box" style="min-height: 320px;"></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Monthly Cash Flow &amp; Running Net Worth</h2>
+          <span class="card-hint">Click any month bar to drill down into that month's transactions</span>
+        </div>
+        <div id="chart-cashflow" class="chart-box"></div>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Yearly Income vs Expense &amp; Savings Rate % (D3 Combo)</h2>
+            <span class="card-hint">Click any year bar to filter the dashboard to that year</span>
+          </div>
+          <div id="chart-yearly-evo" class="chart-box" style="min-height: 320px;"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Monthly Surplus vs Deficit Streak (D3 Diverging Bars)</h2>
+            <span class="card-hint">Green = saved money · Red = overspent — click any month bar</span>
+          </div>
+          <div id="chart-surplus" class="chart-box" style="min-height: 320px;"></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Cash Flow Sankey (Income → Pool → Expense Categories &amp; Savings)</h2>
+          <span class="card-hint">Click any category node to inspect its transactions</span>
+        </div>
+        <div id="chart-sankey" class="chart-box tall"></div>
+      </div>
+    </section>
+
+    <section id="tab-drilldown" class="tab-panel">
+      <div class="print-section-title">2. Category → Description → Payee → Note Drilldown</div>
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Interactive Category → Description → Payee → Note Drilldown</h2>
+          <div class="controls">
+            <div id="drill-viz-pills" class="viz-pills">
+              <button class="viz-pill active" data-viz="donut">Donut</button>
+              <button class="viz-pill" data-viz="pie">Pie</button>
+              <button class="viz-pill" data-viz="bar">Bar</button>
+              <button class="viz-pill" data-viz="treemap">Treemap</button>
+              <button class="viz-pill" data-viz="sunburst">Sunburst</button>
+              <button class="viz-pill" data-viz="pack">Circle Pack</button>
+              <button class="viz-pill" data-viz="icicle">Icicle</button>
+            </div>
+            <select id="drill-flow">
+              <option value="expense">Expenses</option>
+              <option value="income">Income</option>
+            </select>
+          </div>
+        </div>
+        <div id="drill-breadcrumbs" class="breadcrumbs"></div>
+        <div class="drill-split">
+          <div id="chart-drilldown" class="chart-box tall"></div>
+          <div id="drill-side-list" class="drill-list"></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Top 6 Categories Multi-Year Trend (D3 Multi-Line Chart)</h2>
+          <span class="card-hint">Tracks how your biggest categories evolved year by year (click legend to drill down)</span>
+        </div>
+        <div id="chart-cat-trends" class="chart-box" style="min-height: 320px;"></div>
+      </div>
+    </section>
+
+    <section id="tab-buckets" class="tab-panel">
+      <div class="print-section-title">Needs · Wants · Luxury · Savings Breakdown</div>
+      <div id="bucket-kpis" class="kpi-grid"></div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">4-Pillar Outflow Mix (D3 Donut Chart)</h2>
+            <span class="card-hint">Needs · Wants · Luxury · Savings &amp; Investments — click slice to filter table</span>
+          </div>
+          <div id="chart-bucket-donut" class="chart-box" style="min-height: 330px;"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Your Actual % vs. 50 / 20 / 10 / 20 Benchmark (D3 Grouped Bars)</h2>
+            <span class="card-hint">Target: Needs 50% · Wants 20% · Luxury 10% · Savings 20%</span>
+          </div>
+          <div id="chart-bucket-bench" class="chart-box" style="min-height: 330px;"></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Multi-Year Evolution: Needs vs. Wants vs. Luxury vs. Savings (D3 Stacked Bars)</h2>
+          <span class="card-hint">Shows how your 4-pillar budget mix shifted from 2013 to 2026</span>
+        </div>
+        <div id="chart-bucket-yearly" class="chart-box" style="min-height: 330px;"></div>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Category Segregation Table (Click Any Category to Drill Down)</h2>
+          <div id="bucket-filter-pills" class="viz-pills">
+            <button class="viz-pill active" data-bk="ALL">All</button>
+            <button class="viz-pill" data-bk="Needs">Needs</button>
+            <button class="viz-pill" data-bk="Wants">Wants</button>
+            <button class="viz-pill" data-bk="Luxury">Luxury</button>
+            <button class="viz-pill" data-bk="Savings">Savings</button>
+          </div>
+        </div>
+        <div class="table-wrap" style="max-height: 380px;">
+          <table id="table-bucket-cats">
+            <thead>
+              <tr>
+                <th>Bucket</th>
+                <th>Category</th>
+                <th class="num">Total Spend</th>
+                <th class="num">Share %</th>
+                <th class="num">Txns</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-heatmap" class="tab-panel">
+      <div class="print-section-title">3. Heatmap, High-Expense Dates &amp; Weekday Pattern</div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h2 id="daily-chart-title" class="card-title">Top 20 Highest-Expense Dates (D3 Bar Chart)</h2>
+            <span class="card-hint">Click any date bar to view that exact day's transactions</span>
+          </div>
+          <div id="chart-daily-high" class="chart-box" style="min-height: 330px;"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Day-of-Month (1–31) Spending Pattern</h2>
+            <span class="card-hint">Shows which dates of the month you spend the most</span>
+          </div>
+          <div id="chart-dom" class="chart-box" style="min-height: 330px;"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Top High-Expense Dates</h2>
+          <span class="card-hint">Click any date row to open all transactions for that date</span>
+        </div>
+        <div class="table-wrap" style="max-height: 340px;">
+          <table id="table-high-dates">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Day</th>
+                <th class="num">Total Expense</th>
+                <th class="num">Txns</th>
+                <th>Top Expense Driver</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Year × Month Spending Intensity Heatmap</h2>
+          <span class="card-hint">Click any month cell to drill down into its transactions</span>
+        </div>
+        <div id="chart-heatmap" class="chart-box tall"></div>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Day-of-Week Spending Pattern</h2>
+          <span class="card-hint">Total spend &amp; average transaction size by weekday</span>
+        </div>
+        <div id="chart-weekday" class="chart-box" style="min-height: 280px;"></div>
+      </div>
+    </section>
+
+    <section id="tab-forecast" class="tab-panel">
+      <div class="print-section-title">4. ML, Forecasting, Credit Card Health &amp; Diagnostics</div>
+      <div class="slider-bar">
+        <div class="slider-group">
+          <label for="fc-horizon">Horizon:</label>
+          <select id="fc-horizon">
+            <option value="6">6 Months</option>
+            <option value="12" selected>12 Months</option>
+            <option value="18">18 Months</option>
+            <option value="24">24 Months</option>
+            <option value="36">36 Months</option>
+          </select>
+        </div>
+        <div class="slider-group">
+          <label for="fc-exp-delta">Expense What-If:</label>
+          <input type="range" id="fc-exp-delta" min="-30" max="30" value="0" step="1" />
+          <span id="fc-exp-val" class="badge">0%</span>
+        </div>
+        <div class="slider-group">
+          <label for="fc-inc-delta">Income What-If:</label>
+          <input type="range" id="fc-inc-delta" min="-30" max="30" value="0" step="1" />
+          <span id="fc-inc-val" class="badge">0%</span>
+        </div>
+        <label class="toggle-chip" title="Cap extreme one-off spikes (e.g. property payments) so living-expense forecasts stay realistic">
+          <input type="checkbox" id="fc-robust" checked />
+          Outlier-Robust ML
+        </label>
+        <button id="fc-reset" class="btn btn-ghost">Reset</button>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Financial Health Diagnosis — Where You Are Going Wrong</h2>
+          <span id="diag-save-badge" class="badge">Calculating...</span>
+        </div>
+        <div class="diag-layout">
+          <div>
+            <div id="chart-health-gauge" style="min-height:190px;"></div>
+            <div id="diag-pillars"></div>
+          </div>
+          <div id="diag-issues"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Credit Card Health &amp; Risk Report (Auto-Recalculated on Every Sync)</h2>
+          <span id="cc-score-badge" class="badge">Calculating...</span>
+        </div>
+        <div id="cc-kpis" class="kpi-grid" style="margin-bottom:14px;"></div>
+        <div id="cc-flags" style="margin-bottom:14px;"></div>
+        <div class="grid-2">
+          <div class="table-wrap" style="max-height:310px;">
+            <table id="table-cc-cards">
+              <thead>
+                <tr>
+                  <th>Credit Card</th>
+                  <th class="num">Current Debt</th>
+                  <th class="num">Peak Debt</th>
+                  <th class="num">12M Spend</th>
+                  <th class="num">Repaid</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div>
+            <div class="card-hint" style="margin-bottom:6px;">Top 12M Credit Card Spend Categories (click any bar to drill down)</div>
+            <div id="chart-cc-cats" class="chart-box" style="min-height:290px;"></div>
+          </div>
+        </div>
+      </div>
+
+      <div id="fc-kpis" class="kpi-grid"></div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Holt-Winters + Monte Carlo Cash Flow Forecast</h2>
+            <span id="hw-accuracy-badge" class="badge">Backtest MAPE</span>
+          </div>
+          <div id="chart-forecast" class="chart-box"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Monte Carlo Future Net Worth (500 Simulations: P10 / P50 / P90)</h2>
+            <span class="card-hint">Pessimistic (P10), Median (P50), and Optimistic (P90) trajectory</span>
+          </div>
+          <div id="chart-mc-nw" class="chart-box"></div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">K-Means++ Monthly Spending Regimes (Income vs Expense)</h2>
+            <span class="card-hint">Click any month dot to inspect its transactions</span>
+          </div>
+          <div id="chart-cluster-months" class="chart-box"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">K-Means++ Category Behavior Matrix (Avg Spend vs Volatility CV%)</h2>
+            <span class="card-hint">Click any category bubble to drill down</span>
+          </div>
+          <div id="chart-cluster-cats" class="chart-box"></div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Category Pearson Correlation Matrix (D3 Heatmap)</h2>
+            <span class="card-hint">Shows which spending categories rise &amp; fall together (-1 to +1)</span>
+          </div>
+          <div id="chart-corr" class="chart-box" style="min-height:380px;"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Statistical Profile &amp; Lifestyle Creep (Recent 12M vs Prior 12M)</h2>
+            <span class="card-hint">Click any category row to drill down</span>
+          </div>
+          <div id="stats-strip" class="kpi-grid" style="margin-bottom:12px;"></div>
+          <div class="table-wrap" style="max-height:260px;">
+            <table id="table-creep">
+              <thead>
+                <tr>
+                  <th>Category</th>
+                  <th class="num">Prior 12M</th>
+                  <th class="num">Recent 12M</th>
+                  <th class="num">Increase</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-insights" class="tab-panel">
+      <div class="print-section-title">5. Insights, Pareto 80/20 &amp; Accounts</div>
+      <div id="insight-cards" class="insight-grid"></div>
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Debt Return Loyalty, Money Leaks &amp; Luxury Audit (Live Model)</h2>
+          <span id="lux-badge" class="badge">Calculating...</span>
+        </div>
+        <div id="lux-verdict" class="issue-card" style="margin-bottom:14px;"></div>
+        <div class="grid-2" style="margin-bottom:14px;">
+          <div>
+            <div id="lux-split-title" class="card-hint" style="margin-bottom:6px;">Spending Split: Needs vs. Wealth vs. Obligations vs. Luxury vs. Leaks</div>
+            <div id="chart-luxury-split" class="chart-box" style="min-height:280px;"></div>
+          </div>
+          <div>
+            <div class="card-hint" style="margin-bottom:6px;">Where You Are Losing Most Money (Top Drains &amp; Leaks)</div>
+            <div id="money-leaks-list"></div>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div>
+            <div class="card-hint" style="margin-bottom:6px;">Most Loyal Borrowers (All-Time Ledger · 100% Settled — click row)</div>
+            <div class="table-wrap" style="max-height:260px;">
+              <table id="table-loyal">
+                <thead><tr><th>Person</th><th class="num">Lent</th><th class="num">Returned</th><th class="num">Rate</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+          <div>
+            <div class="card-hint" style="margin-bottom:6px;">Highest Unreturned Debt (All-Time Ledger · Pending — click row)</div>
+            <div class="table-wrap" style="max-height:260px;">
+              <table id="table-pending">
+                <thead><tr><th>Person</th><th class="num">Lent</th><th class="num">Pending</th><th class="num">Rate</th><th>Status</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Pareto 80/20 Expense Concentration (D3 Cumulative Curve)</h2>
+            <span class="card-hint">Bars = spend · Amber line = cumulative % · Dashed = 80%</span>
+          </div>
+          <div id="chart-pareto" class="chart-box" style="min-height: 320px;"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Transaction Size Distribution (D3 Dual-Axis Histogram)</h2>
+            <span class="card-hint">Blue bars = transaction count · Amber line = total ₹ spend per bucket</span>
+          </div>
+          <div id="chart-tx-hist" class="chart-box" style="min-height: 320px;"></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Liquid Assets vs. Credit Card Debt Trajectory (Last 48 Months)</h2>
+          <span class="card-hint">Emerald area = Liquid Bank/Cash Assets · Coral area = Credit Card Debt</span>
+        </div>
+        <div id="chart-assets-debt" class="chart-box" style="min-height: 290px;"></div>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Spending Anomalies (Outlier Months)</h2>
+            <span class="card-hint">Click a month to view its transactions</span>
+          </div>
+          <div class="table-wrap">
+            <table id="table-anomalies">
+              <thead>
+                <tr>
+                  <th>Month</th>
+                  <th class="num">Expense</th>
+                  <th class="num">vs Avg</th>
+                  <th>Top Drivers</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Top Recurring Payees</h2>
+            <span class="card-hint">Click a payee to view all their transactions</span>
+          </div>
+          <div class="table-wrap">
+            <table id="table-recurring">
+              <thead>
+                <tr>
+                  <th>Payee</th>
+                  <th>Category</th>
+                  <th class="num">Months</th>
+                  <th class="num">Avg Tx</th>
+                  <th class="num">Total Spent</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Account Balances &amp; Net Worth Bridge (D3 Waterfall + Live Table)</h2>
+          <span class="card-hint">Assets step up (green) · Credit Card Debt steps down (red) · Final bar = Net Worth — click any bar or row</span>
+        </div>
+        <div class="drill-split">
+          <div id="chart-accounts-bar" class="chart-box" style="min-height: 320px;"></div>
+          <div class="table-wrap" style="max-height: 340px;">
+            <table id="table-active-accounts">
+              <thead>
+                <tr>
+                  <th>Account</th>
+                  <th>Type</th>
+                  <th class="num">Balance</th>
+                  <th class="num">Share</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Account Initial Balances &amp; Reconciliation</h2>
+          <span class="card-hint">Signed Initial Balance (account_initial_balances.csv) + Transactions = Computed Balance</span>
+        </div>
+        <div class="table-wrap">
+          <table id="table-accounts">
+            <thead>
+              <tr>
+                <th>Account</th>
+                <th>Type</th>
+                <th>Opened</th>
+                <th class="num">Initial Balance</th>
+                <th class="num">Txns Net</th>
+                <th class="num">Computed Balance</th>
+                <th class="num">BudgetPulse</th>
+                <th class="num">Diff</th>
+                <th class="num">Txns</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-gallery" class="tab-panel">
+      <div class="print-section-title">6. D3 Gallery Visual Insights</div>
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Category Spending Streamgraph (D3 Stack Wiggle · 2013–2026)</h2>
+          <span class="card-hint">Organic flow of your top 8 expense categories across 14 years — click any stream to drill down</span>
+        </div>
+        <div id="chart-streamgraph" class="chart-box" style="min-height: 350px;"></div>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">12-Month Seasonality Polar Radar (D3 Radial Area)</h2>
+            <span class="card-hint">Jan–Dec clock showing average monthly Income (green) vs Expense (coral)</span>
+          </div>
+          <div id="chart-radial" class="chart-box" style="min-height: 380px;"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Prior 12M → Recent 12M Category Slopegraph (D3 Slope Chart)</h2>
+            <span class="card-hint">Green = cut spending · Coral = lifestyle creep — click any category to drill down</span>
+          </div>
+          <div id="chart-slope" class="chart-box" style="min-height: 380px;"></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <h2 id="cal-grid-title" class="card-title">365-Day Daily Expense Calendar (D3 Calendar View)</h2>
+          <span class="card-hint">Every day of the selected/latest year — click any day square to inspect its transactions</span>
+        </div>
+        <div id="chart-calendar-grid" class="chart-box" style="min-height: 190px;"></div>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Account-to-Account Transfer Flows (D3 Chord Diagram)</h2>
+            <span class="card-hint">Shows how money moves between your accounts — click any account arc</span>
+          </div>
+          <div id="chart-chord" class="chart-box" style="min-height: 390px;"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Category Typical Avg vs. Peak Month Spike (D3 Dumbbell)</h2>
+            <span class="card-hint">Blue dot = avg active month · Coral dot = worst single month — click to drill</span>
+          </div>
+          <div id="chart-dumbbell" class="chart-box" style="min-height: 390px;"></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">100% Share of Wallet Over Time (D3 Normalized Stacked Area)</h2>
+          <span class="card-hint">Shows how your budget proportions shifted from 2013–2026 independent of total spend</span>
+        </div>
+        <div id="chart-norm-share" class="chart-box" style="min-height: 320px;"></div>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Monthly Spend Distribution by Year (D3 Box-and-Whisker Plot)</h2>
+          <span class="card-hint">Shows Min, Q25, Median (bright bar), Q75, and Max monthly spend for every year</span>
+        </div>
+        <div id="chart-boxplot" class="chart-box" style="min-height: 340px;"></div>
+      </div>
+    </section>
+  </main>
+
+  <div id="drawer-backdrop" class="drawer-backdrop"></div>
+  <aside id="drawer" class="drawer">
+    <div class="drawer-head">
+      <div>
+        <strong id="drawer-title">Transactions</strong>
+        <div id="drawer-pills" style="margin-top:4px;"></div>
+      </div>
+      <button id="drawer-close" class="btn btn-ghost">Close</button>
+    </div>
+    <div class="drawer-body">
+      <div class="controls" style="margin-bottom:10px;">
+        <input id="drawer-search" type="text" placeholder="Search category, payee, description..." style="flex:1;" />
+        <span id="drawer-summary" class="badge"></span>
+      </div>
+      <div class="table-wrap" style="max-height: calc(100vh - 150px);">
+        <table id="table-drawer">
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Account</th>
+              <th>Category</th>
+              <th>Description / Payee / Note</th>
+              <th class="num">Amount</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </aside>
+
+  <div id="tooltip" class="d3-tooltip"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
+

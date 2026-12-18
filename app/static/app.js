@@ -1,0 +1,2558 @@
+/* BudgetPulse Analytics — Interactive D3.js v7 Dashboard */
+
+const state = {
+  activeTab: "overview",
+  year: "ALL",
+  month: "ALL",
+  account: "ALL",
+  excludeTransfers: true,
+  excludeLoans: true,
+  drillViz: "donut",
+  drillFlow: "expense",
+  drillData: null,
+  drillNode: null,
+  drawerFilter: {},
+  fcHorizon: 12,
+  fcExpDelta: 0,
+  fcIncDelta: 0,
+  fcRobust: true,
+};
+
+const fmtINR = (v) => {
+  const num = Number(v || 0);
+  const sign = num < 0 ? "-" : "";
+  return `${sign}₹${Math.abs(num).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
+};
+
+const fmtCompact = (v) => {
+  const num = Number(v || 0);
+  const abs = Math.abs(num);
+  const sign = num < 0 ? "-" : "";
+  if (abs >= 1e7) return `${sign}₹${(abs / 1e7).toFixed(2)}Cr`;
+  if (abs >= 1e5) return `${sign}₹${(abs / 1e5).toFixed(1)}L`;
+  if (abs >= 1e3) return `${sign}₹${(abs / 1e3).toFixed(1)}k`;
+  return `${sign}₹${abs.toFixed(0)}`;
+};
+
+const tooltip = d3.select("#tooltip");
+function showTip(evt, html) {
+  tooltip.html(html).style("opacity", 1);
+  const w = tooltip.node().offsetWidth;
+  const h = tooltip.node().offsetHeight;
+  let x = evt.clientX + 14;
+  let y = evt.clientY - 12;
+  if (x + w > window.innerWidth - 12) x = evt.clientX - w - 14;
+  if (y + h > window.innerHeight - 12) y = window.innerHeight - h - 12;
+  tooltip.style("left", `${x}px`).style("top", `${y}px`);
+}
+function hideTip() {
+  tooltip.style("opacity", 0);
+}
+
+function queryParams(extra = {}) {
+  const p = new URLSearchParams({
+    year: state.year,
+    month: state.month,
+    account: state.account,
+    exclude_transfers: String(state.excludeTransfers),
+    exclude_loans: String(state.excludeLoans),
+    ...extra,
+  });
+  return p.toString();
+}
+
+async function apiGet(path) {
+  const res = await fetch(path);
+  if (!res.ok) throw new Error(`API error ${res.status}`);
+  return res.json();
+}
+
+function escapeHtml(s) {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+const MONTH_NAMES = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function syncMonthOptions(monthsByYear) {
+  const monthSel = document.getElementById("filter-month");
+  const avail = state.year === "ALL"
+    ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    : (monthsByYear[state.year] || []);
+  monthSel.innerHTML = `<option value="ALL">All Months</option>` +
+    avail.map((m) => `<option value="${m}">${MONTH_NAMES[m]}</option>`).join("");
+  if (state.month !== "ALL" && !avail.includes(Number(state.month))) {
+    state.month = "ALL";
+  }
+  monthSel.value = state.month;
+}
+
+async function openDrawer(filter = {}, title = "Transactions") {
+  state.drawerFilter = { ...filter };
+  document.getElementById("drawer-title").textContent = title;
+  document.getElementById("drawer-search").value = filter.search || "";
+  const effective = { ...filter };
+  if (!effective.ym && !effective.date) {
+    if (state.year !== "ALL") effective.year = state.year;
+    if (state.month !== "ALL") effective.month = MONTH_NAMES[Number(state.month)] || state.month;
+  }
+  const pills = Object.entries(effective)
+    .filter(([, v]) => v && v !== "ALL")
+    .map(([k, v]) => `<span class="pill">${escapeHtml(k)}: ${escapeHtml(v)}</span>`)
+    .join("");
+  document.getElementById("drawer-pills").innerHTML = pills || '<span class="pill">All Filtered</span>';
+  document.getElementById("drawer").classList.add("open");
+  document.getElementById("drawer-backdrop").classList.add("open");
+  await loadDrawerTransactions();
+}
+
+function closeDrawer() {
+  document.getElementById("drawer").classList.remove("open");
+  document.getElementById("drawer-backdrop").classList.remove("open");
+}
+
+async function loadDrawerTransactions() {
+  const q = document.getElementById("drawer-search").value.trim();
+  const extra = { ...state.drawerFilter, limit: "300" };
+  if (q) extra.search = q;
+  if (extra.ym || extra.date) { extra.year = "ALL"; extra.month = "ALL"; }
+  const data = await apiGet(`/api/transactions?${queryParams(extra)}`);
+  document.getElementById("drawer-summary").textContent =
+    `${data.total.toLocaleString()} txns | Net ${fmtINR(data.sum)}`;
+  const tbody = document.querySelector("#table-drawer tbody");
+  tbody.innerHTML = data.items
+    .map(
+      (t) => `
+    <tr>
+      <td>${escapeHtml(t.date)}</td>
+      <td>${escapeHtml(t.account)}</td>
+      <td>${escapeHtml(t.category)}</td>
+      <td><strong>${escapeHtml(t.description)}</strong><br/><span style="color:#8fa1c2;font-size:11px">${escapeHtml(t.payee)}${t.note ? " · " + escapeHtml(t.note) : ""}</span></td>
+      <td class="num ${t.amount >= 0 ? "pos" : "neg"}">${fmtINR(t.amount)}</td>
+    </tr>`
+    )
+    .join("");
+}
+
+async function init() {
+  const urlP = new URLSearchParams(window.location.search);
+  const isPrintMode = urlP.get("print_mode") === "1";
+  if (isPrintMode) {
+    if (urlP.get("year")) state.year = urlP.get("year");
+    if (urlP.get("month")) state.month = urlP.get("month");
+    if (urlP.get("account")) state.account = urlP.get("account");
+    if (urlP.get("exclude_transfers")) state.excludeTransfers = urlP.get("exclude_transfers") === "true";
+    if (urlP.get("exclude_loans")) state.excludeLoans = urlP.get("exclude_loans") === "true";
+    if (urlP.get("drill_viz")) state.drillViz = urlP.get("drill_viz");
+    if (urlP.get("drill_flow")) state.drillFlow = urlP.get("drill_flow");
+    if (urlP.get("horizon")) state.fcHorizon = Number(urlP.get("horizon"));
+    if (urlP.get("expense_delta_pct")) state.fcExpDelta = Number(urlP.get("expense_delta_pct"));
+    if (urlP.get("income_delta_pct")) state.fcIncDelta = Number(urlP.get("income_delta_pct"));
+    if (urlP.get("robust_outliers")) state.fcRobust = urlP.get("robust_outliers") === "true";
+  }
+
+  const meta = await apiGet("/api/meta");
+  document.getElementById("meta-badge").textContent =
+    `${meta.total_transactions.toLocaleString()} txns · ${meta.min_date} → ${meta.max_date}`;
+
+  const monthsByYear = meta.months_by_year || {};
+  if (!isPrintMode && meta.years && meta.years.length) {
+    const latestYr = String(meta.years[meta.years.length - 1]);
+    state.year = latestYr;
+    const yrMonths = monthsByYear[latestYr] || [];
+    if (yrMonths.length) {
+      state.month = String(yrMonths[yrMonths.length - 1]);
+    }
+  }
+  const yearSel = document.getElementById("filter-year");
+  yearSel.innerHTML = `<option value="ALL">All Years</option>` +
+    [...meta.years].reverse().map((y) => `<option value="${y}">${y}</option>`).join("");
+  yearSel.value = state.year;
+  syncMonthOptions(monthsByYear);
+
+  const accSel = document.getElementById("filter-account");
+  accSel.innerHTML = `<option value="ALL">All Accounts (${meta.accounts.length})</option>` +
+    meta.accounts.map((a) => `<option value="${escapeHtml(a)}">${escapeHtml(a)}</option>`).join("");
+  accSel.value = state.account;
+
+  yearSel.addEventListener("change", () => {
+    state.year = yearSel.value;
+    syncMonthOptions(monthsByYear);
+    refreshActiveTab();
+  });
+  const monthSel = document.getElementById("filter-month");
+  monthSel.addEventListener("change", () => {
+    state.month = monthSel.value;
+    refreshActiveTab();
+  });
+  accSel.addEventListener("change", () => { state.account = accSel.value; refreshActiveTab(); });
+  document.getElementById("toggle-transfers").addEventListener("change", (e) => {
+    state.excludeTransfers = e.target.checked; refreshActiveTab();
+  });
+  document.getElementById("toggle-loans").addEventListener("change", (e) => {
+    state.excludeLoans = e.target.checked; refreshActiveTab();
+  });
+
+  document.querySelectorAll(".tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
+      document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+      btn.classList.add("active");
+      state.activeTab = btn.dataset.tab;
+      document.getElementById(`tab-${state.activeTab}`).classList.add("active");
+      refreshActiveTab();
+    });
+  });
+
+  document.querySelectorAll("#drill-viz-pills .viz-pill").forEach((pill) => {
+    pill.addEventListener("click", () => {
+      document.querySelectorAll("#drill-viz-pills .viz-pill").forEach((p) => p.classList.remove("active"));
+      pill.classList.add("active");
+      state.drillViz = pill.dataset.viz;
+      drawDrilldownViz();
+    });
+  });
+  document.getElementById("drill-flow").addEventListener("change", (e) => {
+    state.drillFlow = e.target.value; renderDrilldown();
+  });
+
+  const bindFc = () => {
+    state.fcHorizon = Number(document.getElementById("fc-horizon").value);
+    state.fcExpDelta = Number(document.getElementById("fc-exp-delta").value);
+    state.fcIncDelta = Number(document.getElementById("fc-inc-delta").value);
+    state.fcRobust = document.getElementById("fc-robust").checked;
+    document.getElementById("fc-exp-val").textContent = `${state.fcExpDelta > 0 ? "+" : ""}${state.fcExpDelta}%`;
+    document.getElementById("fc-inc-val").textContent = `${state.fcIncDelta > 0 ? "+" : ""}${state.fcIncDelta}%`;
+    renderForecast();
+  };
+  document.getElementById("fc-horizon").addEventListener("change", bindFc);
+  document.getElementById("fc-exp-delta").addEventListener("input", bindFc);
+  document.getElementById("fc-inc-delta").addEventListener("input", bindFc);
+  document.getElementById("fc-robust").addEventListener("change", bindFc);
+  document.getElementById("fc-reset").addEventListener("click", () => {
+    document.getElementById("fc-horizon").value = "12";
+    document.getElementById("fc-exp-delta").value = "0";
+    document.getElementById("fc-inc-delta").value = "0";
+    document.getElementById("fc-robust").checked = true;
+    bindFc();
+  });
+
+  document.getElementById("btn-ledger").addEventListener("click", () => openDrawer({}, "Transaction Ledger"));
+  document.getElementById("btn-pdf").addEventListener("click", exportFullPdf);
+  document.getElementById("drawer-close").addEventListener("click", closeDrawer);
+  document.getElementById("drawer-backdrop").addEventListener("click", closeDrawer);
+  document.getElementById("drawer-search").addEventListener("input", () => loadDrawerTransactions());
+
+  const triggerSync = async (isFull) => {
+    const smartBtn = document.getElementById("btn-sync");
+    const fullBtn = document.getElementById("btn-full-sync");
+    smartBtn.disabled = true;
+    fullBtn.disabled = true;
+    (isFull ? fullBtn : smartBtn).textContent = isFull ? "Full Syncing..." : "Syncing...";
+    try {
+      const res = await fetch(`/api/sync?full=${isFull ? "true" : "false"}`, { method: "POST" });
+      if (!res.ok) throw new Error(await res.text());
+      const info = await res.json();
+      await refreshActiveTab();
+      const meta = await apiGet("/api/meta");
+      document.getElementById("meta-badge").textContent =
+        `${meta.total_transactions.toLocaleString()} txns · ${info.mode} sync: ${info.updated_accounts} updated (${info.elapsed_sec}s)`;
+    } catch (err) {
+      alert(`Sync failed: ${err.message}`);
+    } finally {
+      smartBtn.disabled = false;
+      fullBtn.disabled = false;
+      smartBtn.textContent = "Smart Sync";
+      fullBtn.textContent = "Full Sync";
+    }
+  };
+  document.getElementById("btn-sync").addEventListener("click", () => triggerSync(false));
+  document.getElementById("btn-full-sync").addEventListener("click", () => triggerSync(true));
+
+  if (isPrintMode) {
+    document.body.classList.add("printing-all-pages");
+    const mName = state.month === "ALL" ? "All Months" : MONTH_NAMES[Number(state.month)];
+    document.getElementById("print-meta").textContent =
+      `Scope: Year ${state.year} · ${mName} · Account: ${state.account} · Transfers Excluded: ${state.excludeTransfers} · Loans Excluded: ${state.excludeLoans} · Generated: ${new Date().toLocaleString()}`;
+    await Promise.all([
+      renderOverview(),
+      renderDrilldown(),
+      renderBuckets(),
+      renderHeatmap(),
+      renderForecast(),
+      renderInsights(),
+      renderGallery(),
+    ]);
+    window.__PRINT_READY = true;
+    return;
+  }
+
+  await refreshActiveTab();
+}
+
+async function refreshActiveTab() {
+  if (state.activeTab === "overview") await renderOverview();
+  else if (state.activeTab === "drilldown") await renderDrilldown();
+  else if (state.activeTab === "buckets") await renderBuckets();
+  else if (state.activeTab === "heatmap") await renderHeatmap();
+  else if (state.activeTab === "forecast") await renderForecast();
+  else if (state.activeTab === "insights") await renderInsights();
+  else if (state.activeTab === "gallery") await renderGallery();
+}
+
+/* ---------- TAB 1: OVERVIEW, CASHFLOW TIMELINE & SANKEY ---------- */
+async function renderOverview() {
+  const [ov, sk, dd, ddInc] = await Promise.all([
+    apiGet(`/api/overview?${queryParams()}`),
+    apiGet(`/api/sankey?${queryParams()}`),
+    apiGet(`/api/drilldown?${queryParams({ flow: "expense" })}`),
+    apiGet(`/api/drilldown?${queryParams({ flow: "income" })}`),
+  ]);
+  const k = ov.kpis;
+  document.getElementById("kpi-grid").innerHTML = `
+    <div class="kpi">
+      <div class="kpi-label">Computed Net Worth</div>
+      <div class="kpi-value ${k.net_worth >= 0 ? "info" : "neg"}">${fmtINR(k.net_worth)}</div>
+      <div class="kpi-sub">Assets ${fmtCompact(k.assets)} · Debt ${fmtCompact(k.liabilities)}</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Total Income</div>
+      <div class="kpi-value pos">${fmtINR(k.total_income)}</div>
+      <div class="kpi-sub">Avg ${fmtCompact(k.avg_monthly_income)} / mo</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Total Expense</div>
+      <div class="kpi-value neg">${fmtINR(k.total_expense)}</div>
+      <div class="kpi-sub">Avg ${fmtCompact(k.avg_monthly_expense)} / mo</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Net Savings</div>
+      <div class="kpi-value ${k.net_savings >= 0 ? "pos" : "neg"}">${fmtINR(k.net_savings)}</div>
+      <div class="kpi-sub">Savings Rate: ${k.savings_rate}%</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Scope</div>
+      <div class="kpi-value">${k.tx_count.toLocaleString()}</div>
+      <div class="kpi-sub">${k.months_count} active months</div>
+    </div>
+  `;
+  const ddRoot = d3.hierarchy(dd).sum((d) => d.value || 0).sort((a, b) => b.value - a.value);
+  drawPieOrDonut("chart-overview-donut", ddRoot, {
+    isDonut: true,
+    height: 330,
+    onSelect: (node) =>
+      node.data.level === "other_group"
+        ? jumpToOtherDrilldown(node.children.map((c) => c.data.name), node.data.name)
+        : jumpToCategoryDrilldown(node.data.name),
+  });
+  drawDrillBarChart("chart-overview-bars", ddRoot, {
+    height: 330,
+    maxBars: 10,
+    includeOther: true,
+    onSelect: (node) =>
+      node.data.level === "other_group"
+        ? jumpToOtherDrilldown(node.children.map((c) => c.data.name), node.data.name)
+        : jumpToCategoryDrilldown(node.data.name, "expense"),
+  });
+  const incRoot = d3.hierarchy(ddInc).sum((d) => d.value || 0).sort((a, b) => b.value - a.value);
+  drawPieOrDonut("chart-overview-inc-donut", incRoot, {
+    isDonut: true,
+    height: 320,
+    onSelect: (node) =>
+      node.data.level === "other_group"
+        ? openDrawer({ flow: "income" }, "Other Income Sources")
+        : jumpToCategoryDrilldown(node.data.name, "income"),
+  });
+  drawDrillBarChart("chart-overview-inc-bars", incRoot, {
+    height: 320,
+    maxBars: 10,
+    includeOther: true,
+    onSelect: (node) =>
+      node.data.level === "other_group"
+        ? openDrawer({ flow: "income" }, "Other Income Sources")
+        : jumpToCategoryDrilldown(node.data.name, "income"),
+  });
+  drawCashflowChart(ov.cashflow);
+  drawYearlyComboChart(ov.yearly || []);
+  drawSurplusDivergingChart(ov.cashflow || []);
+  drawSankeyChart(sk);
+}
+
+async function jumpToOtherDrilldown(categoryNames, label = "Other Expenses") {
+  state.activeTab = "drilldown";
+  state.drillFlow = "expense";
+  document.getElementById("drill-flow").value = "expense";
+  document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === "drilldown"));
+  document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === "tab-drilldown"));
+  state.drillData = await apiGet(`/api/drilldown?${queryParams({ flow: "expense" })}`);
+  const root = d3.hierarchy(state.drillData).sum((d) => d.value || 0).sort((a, b) => b.value - a.value);
+  const nameSet = new Set(categoryNames);
+  const subset = (root.children || []).filter((c) => nameSet.has(c.data.name));
+  state.drillNode = makeOtherGroupNode(root, subset, label);
+  drawDrilldownViz();
+}
+
+function makeOtherGroupNode(parentNode, subset, label) {
+  const virtual = {
+    data: { name: label, level: "other_group" },
+    value: subset.reduce((s, n) => s + n.value, 0),
+    depth: parentNode.depth + 1,
+    parent: parentNode,
+    children: subset,
+    ancestors() {
+      return [virtual, ...parentNode.ancestors()];
+    },
+  };
+  return virtual;
+}
+
+async function jumpToCategoryDrilldown(categoryName, flow = "expense") {
+  state.activeTab = "drilldown";
+  state.drillFlow = flow;
+  document.getElementById("drill-flow").value = flow;
+  document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === "drilldown"));
+  document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === "tab-drilldown"));
+  state.drillData = await apiGet(`/api/drilldown?${queryParams({ flow })}`);
+  const root = d3.hierarchy(state.drillData).sum((d) => d.value || 0).sort((a, b) => b.value - a.value);
+  const target = (root.children || []).find((c) => c.data.name === categoryName);
+  state.drillNode = target || root;
+  drawDrilldownViz();
+}
+
+function drawCashflowChart(data) {
+  const el = document.getElementById("chart-cashflow");
+  el.innerHTML = "";
+  if (!data.length) { el.innerHTML = "<p class='card-hint'>No data for current filters.</p>"; return; }
+
+  const width = Math.max(el.clientWidth, 680);
+  const height = 360;
+  const m = { top: 24, right: 68, bottom: 42, left: 68 };
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+
+  const x = d3.scaleBand().domain(data.map((d) => d.ym)).range([m.left, width - m.right]).padding(0.22);
+  const maxBar = d3.max(data, (d) => Math.max(d.income, d.expense)) || 1;
+  const y = d3.scaleLinear().domain([0, maxBar * 1.12]).nice().range([height - m.bottom, m.top]);
+  const nwExt = d3.extent(data, (d) => d.net_worth);
+  const yNW = d3.scaleLinear().domain([Math.min(0, nwExt[0] || 0), Math.max(1, nwExt[1] || 1)]).nice().range([height - m.bottom, m.top]);
+
+  const tickStep = Math.max(1, Math.ceil(data.length / 16));
+  const xTicks = data.filter((_, i) => i % tickStep === 0).map((d) => d.ym);
+  svg.append("g").attr("transform", `translate(0,${height - m.bottom})`)
+    .call(d3.axisBottom(x).tickValues(xTicks)).selectAll("text").attr("fill", "#8fa1c2").style("font-size", "11px");
+  svg.append("g").attr("transform", `translate(${m.left},0)`)
+    .call(d3.axisLeft(y).ticks(5).tickFormat(fmtCompact)).selectAll("text").attr("fill", "#8fa1c2");
+  svg.append("g").attr("transform", `translate(${width - m.right},0)`)
+    .call(d3.axisRight(yNW).ticks(5).tickFormat(fmtCompact)).selectAll("text").attr("fill", "#38bdf8");
+
+  const bw = Math.max(2, x.bandwidth() / 2);
+  const bars = svg.append("g").selectAll("g").data(data).join("g").style("cursor", "pointer")
+    .on("mousemove", (evt, d) => showTip(evt,
+      `<strong>${d.ym}</strong> (${d.count} txns)<br/>Income: <span class="pos">${fmtINR(d.income)}</span><br/>Expense: <span class="neg">${fmtINR(d.expense)}</span><br/>Net: ${fmtINR(d.net)}<br/>Net Worth: <span class="info">${fmtINR(d.net_worth)}</span><br/><em style="color:#8fa1c2">Click to inspect transactions</em>`
+    ))
+    .on("mouseleave", hideTip)
+    .on("click", (_, d) => openDrawer({ ym: d.ym }, `Transactions — ${d.ym}`));
+
+  bars.append("rect").attr("x", (d) => x(d.ym)).attr("y", (d) => y(d.income))
+    .attr("width", bw).attr("height", (d) => Math.max(0, y(0) - y(d.income)))
+    .attr("fill", "#10b981").attr("opacity", 0.78).attr("rx", 2);
+  bars.append("rect").attr("x", (d) => x(d.ym) + bw).attr("y", (d) => y(d.expense))
+    .attr("width", bw).attr("height", (d) => Math.max(0, y(0) - y(d.expense)))
+    .attr("fill", "#f43f5e").attr("opacity", 0.82).attr("rx", 2);
+
+  const lineMA = d3.line().x((d) => x(d.ym) + x.bandwidth() / 2).y((d) => y(d.expense_ma3)).curve(d3.curveMonotoneX);
+  svg.append("path").datum(data).attr("fill", "none").attr("stroke", "#f59e0b").attr("stroke-width", 2).attr("d", lineMA);
+
+  const lineNW = d3.line().x((d) => x(d.ym) + x.bandwidth() / 2).y((d) => yNW(d.net_worth)).curve(d3.curveMonotoneX);
+  svg.append("path").datum(data).attr("fill", "none").attr("stroke", "#38bdf8").attr("stroke-width", 2.2).attr("stroke-dasharray", "5,3").attr("d", lineNW);
+
+  if (data.length <= 2) {
+    svg.selectAll("circle.nw-pt").data(data).join("circle")
+      .attr("cx", (d) => x(d.ym) + x.bandwidth() / 2).attr("cy", (d) => yNW(d.net_worth))
+      .attr("r", 5).attr("fill", "#38bdf8");
+  }
+
+  const legend = [["Income", "#10b981"], ["Expense", "#f43f5e"], ["3M Avg Spend", "#f59e0b"], ["Net Worth (Right)", "#38bdf8"]];
+  const lg = svg.append("g").attr("transform", `translate(${m.left}, 12)`);
+  legend.forEach(([label, col], i) => {
+    const g = lg.append("g").attr("transform", `translate(${i * 145}, 0)`);
+    g.append("rect").attr("width", 10).attr("height", 10).attr("y", -8).attr("fill", col).attr("rx", 2);
+    g.append("text").attr("x", 15).attr("y", 1).attr("fill", "#cbd5e1").style("font-size", "11px").text(label);
+  });
+}
+
+function drawSankeyChart(sk) {
+  const el = document.getElementById("chart-sankey");
+  el.innerHTML = "";
+  if (!sk.links || !sk.links.length) { el.innerHTML = "<p class='card-hint'>No flow data available.</p>"; return; }
+
+  const width = Math.max(el.clientWidth, 720);
+  const height = 450;
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+  const sankey = d3.sankey().nodeWidth(18).nodePadding(14).extent([[16, 16], [width - 16, height - 16]]);
+  const graph = sankey({ nodes: sk.nodes.map((d) => ({ ...d })), links: sk.links.map((d) => ({ ...d })) });
+  const colorMap = { income: "#10b981", pool: "#38bdf8", expense: "#f43f5e", savings: "#a78bfa" };
+
+  svg.append("g").attr("fill", "none").selectAll("path").data(graph.links).join("path")
+    .attr("d", d3.sankeyLinkHorizontal())
+    .attr("stroke", (d) => colorMap[d.target.group] || "#64748b")
+    .attr("stroke-opacity", 0.35).attr("stroke-width", (d) => Math.max(2, d.width))
+    .on("mousemove", (evt, d) => showTip(evt, `<strong>${escapeHtml(d.source.name)} → ${escapeHtml(d.target.name)}</strong><br/>${fmtINR(d.value)}`))
+    .on("mouseleave", hideTip);
+
+  const node = svg.append("g").selectAll("g").data(graph.nodes).join("g").style("cursor", "pointer")
+    .on("click", (_, d) => {
+      if (d.group === "expense" && d.name.startsWith("Other Expenses")) {
+        jumpToOtherDrilldown(sk.other_expense_categories || [], d.name);
+      } else if (d.group === "expense") {
+        jumpToCategoryDrilldown(d.name);
+      } else if (d.group === "income" && !d.name.startsWith("Other")) {
+        openDrawer({ category: d.name, flow: "income" }, `Income — ${d.name}`);
+      }
+    });
+
+  node.append("rect").attr("x", (d) => d.x0).attr("y", (d) => d.y0)
+    .attr("height", (d) => Math.max(4, d.y1 - d.y0)).attr("width", (d) => d.x1 - d.x0)
+    .attr("fill", (d) => colorMap[d.group] || "#38bdf8").attr("rx", 3)
+    .on("mousemove", (evt, d) => showTip(evt, `<strong>${escapeHtml(d.name)}</strong><br/>${fmtINR(d.value)}`))
+    .on("mouseleave", hideTip);
+
+  node.append("text")
+    .attr("x", (d) => (d.x0 < width / 2 ? d.x1 + 8 : d.x0 - 8))
+    .attr("y", (d) => (d.y1 + d.y0) / 2).attr("dy", "0.35em")
+    .attr("text-anchor", (d) => (d.x0 < width / 2 ? "start" : "end"))
+    .attr("fill", "#e2e8f0").style("font-size", "12px")
+    .text((d) => `${d.name} (${fmtCompact(d.value)})`);
+}
+
+/* ---------- TAB 2: CATEGORY -> PAYEE -> DESCRIPTION DRILLDOWN ---------- */
+async function renderDrilldown() {
+  state.drillData = await apiGet(`/api/drilldown?${queryParams({ flow: state.drillFlow })}`);
+  const root = d3.hierarchy(state.drillData).sum((d) => d.value || 0).sort((a, b) => b.value - a.value);
+  state.drillNode = root;
+  drawDrilldownViz();
+  drawCategoryTrendsChart(state.drillData.trends || [], state.drillData.trend_years || []);
+}
+
+function renderBreadcrumbs(node) {
+  const trail = node.ancestors().reverse();
+  const box = document.getElementById("drill-breadcrumbs");
+  box.innerHTML = "";
+  trail.forEach((n, idx) => {
+    const span = document.createElement("span");
+    span.className = "crumb";
+    span.textContent = `${n.data.name} (${fmtCompact(n.value)})`;
+    span.onclick = () => { state.drillNode = n; drawDrilldownViz(); };
+    box.appendChild(span);
+    if (idx < trail.length - 1) {
+      const sep = document.createElement("span");
+      sep.style.color = "#8fa1c2";
+      sep.textContent = "›";
+      box.appendChild(sep);
+    }
+  });
+  if (node.depth > 0) {
+    const btn = document.createElement("button");
+    btn.className = "btn btn-ghost";
+    btn.style.marginLeft = "auto";
+    btn.textContent = "View Matching Transactions";
+    btn.onclick = () => openDrillTransactions(node);
+    box.appendChild(btn);
+  }
+}
+
+function openDrillTransactions(node) {
+  const d = node.data;
+  const f = { flow: state.drillFlow };
+  if (d.level === "category") {
+    f.category = d.name;
+  } else if (d.level === "description") {
+    f.category = d.category;
+    f.description = d.name;
+  } else if (d.level === "payee") {
+    f.category = d.category;
+    f.description = d.description;
+    f.payee = d.name;
+  } else if (d.level === "note") {
+    f.category = d.category;
+    f.description = d.description;
+    f.payee = d.payee;
+    f.note = d.name;
+  }
+  openDrawer(f, `${d.name} (${state.drillFlow})`);
+}
+
+const PALETTE = [
+  "#38bdf8", "#10b981", "#f43f5e", "#f59e0b", "#a78bfa",
+  "#22d3ee", "#fb7185", "#34d399", "#fbbf24", "#818cf8",
+  "#2dd4bf", "#f97316", "#c084fc", "#60a5fa", "#94a3b8",
+];
+
+function handleDrillSelect(node) {
+  if (node.children && node.children.length) {
+    state.drillNode = node;
+    drawDrilldownViz();
+  } else {
+    openDrillTransactions(node);
+  }
+}
+
+function drawDrilldownViz() {
+  if (!state.drillNode) return;
+  const chartEl = document.getElementById("chart-drilldown");
+  if (chartEl) { chartEl.style.maxHeight = ""; chartEl.style.overflowY = ""; }
+  renderBreadcrumbs(state.drillNode);
+  renderDrillSideList(state.drillNode);
+  if (state.drillViz === "donut") {
+    drawPieOrDonut("chart-drilldown", state.drillNode, { isDonut: true, height: 460, onSelect: handleDrillSelect });
+  } else if (state.drillViz === "pie") {
+    drawPieOrDonut("chart-drilldown", state.drillNode, { isDonut: false, height: 460, onSelect: handleDrillSelect });
+  } else if (state.drillViz === "bar") {
+    drawDrillBarChart("chart-drilldown", state.drillNode, { height: 460, maxBars: null, onSelect: handleDrillSelect });
+  } else if (state.drillViz === "sunburst") {
+    drawSunburst(state.drillNode);
+  } else if (state.drillViz === "pack") {
+    drawCirclePack(state.drillNode);
+  } else if (state.drillViz === "icicle") {
+    drawIcicle(state.drillNode);
+  } else {
+    drawTreemap(state.drillNode);
+  }
+}
+
+function renderDrillSideList(focusNode) {
+  const box = document.getElementById("drill-side-list");
+  if (!box) return;
+  const kids = focusNode.children || [];
+  const total = focusNode.value || 1;
+  if (!kids.length) {
+    box.innerHTML = `<div style="padding:14px;" class="card-hint">Leaf level reached. Click "View Matching Transactions" above.</div>`;
+    return;
+  }
+  box.innerHTML = kids
+    .map((c, i) => {
+      const pct = ((c.value / total) * 100).toFixed(1);
+      const col = PALETTE[i % PALETTE.length];
+      return `
+      <div class="drill-row" data-idx="${i}">
+        <div class="drill-name">
+          <span class="swatch" style="background:${col}"></span>
+          <span class="drill-label" title="${escapeHtml(c.data.name)}">${escapeHtml(c.data.name)}</span>
+        </div>
+        <div class="drill-meta">
+          <div>${fmtINR(c.value)}</div>
+          <div class="drill-pct">${pct}% ${c.children ? "›" : "↗"}</div>
+        </div>
+      </div>`;
+    })
+    .join("");
+  box.querySelectorAll(".drill-row").forEach((row) => {
+    row.addEventListener("click", () => handleDrillSelect(kids[Number(row.dataset.idx)]));
+  });
+}
+
+function drawTreemap(focusNode) {
+  const el = document.getElementById("chart-drilldown");
+  el.innerHTML = "";
+  const children = focusNode.children || [];
+  if (!children.length) { el.innerHTML = "<p class='card-hint'>No items at this level.</p>"; return; }
+
+  const width = Math.max(el.clientWidth, 720);
+  const height = 470;
+  const sub = d3.hierarchy({ name: focusNode.data.name, children: children.map((c) => c.data) })
+    .sum((d) => d.value || 0).sort((a, b) => b.value - a.value);
+  d3.treemap().size([width, height]).paddingOuter(4).paddingInner(4).round(true)(sub);
+
+  const color = d3.scaleOrdinal(d3.schemeTableau10);
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+
+  const tiles = svg.selectAll("g").data(sub.children || []).join("g")
+    .attr("transform", (d) => `translate(${d.x0},${d.y0})`).style("cursor", "pointer")
+    .on("mousemove", (evt, d) => {
+      const pct = ((d.value / (focusNode.value || 1)) * 100).toFixed(1);
+      showTip(evt, `<strong>${escapeHtml(d.data.name)}</strong><br/>${fmtINR(d.value)} (${pct}%)<br/><em style="color:#8fa1c2">${d.children ? "Click to drill down" : "Click to view transactions"}</em>`);
+    })
+    .on("mouseleave", hideTip)
+    .on("click", (_, d) => {
+      const match = (focusNode.children || []).find((c) => c.data.name === d.data.name);
+      if (match && match.children && match.children.length) {
+        state.drillNode = match;
+        drawDrilldownViz();
+      } else if (match) {
+        openDrillTransactions(match);
+      }
+    });
+
+  tiles.append("rect")
+    .attr("width", (d) => Math.max(0, d.x1 - d.x0))
+    .attr("height", (d) => Math.max(0, d.y1 - d.y0))
+    .attr("fill", (_, i) => color(i)).attr("fill-opacity", 0.84).attr("rx", 6);
+
+  tiles.append("text").attr("x", 8).attr("y", 20).attr("fill", "#ffffff")
+    .style("font-size", "12px").style("font-weight", "600")
+    .text((d) => (d.x1 - d.x0 > 75 && d.y1 - d.y0 > 30 ? d.data.name : ""));
+  tiles.append("text").attr("x", 8).attr("y", 36).attr("fill", "rgba(255,255,255,0.85)")
+    .style("font-size", "11px")
+    .text((d) => (d.x1 - d.x0 > 75 && d.y1 - d.y0 > 46 ? fmtCompact(d.value) : ""));
+}
+
+function drawSunburst(focusNode) {
+  const el = document.getElementById("chart-drilldown");
+  el.innerHTML = "";
+  const children = focusNode.children || [];
+  if (!children.length) { el.innerHTML = "<p class='card-hint'>No items at this level.</p>"; return; }
+
+  const width = Math.max(el.clientWidth, 680);
+  const height = 470;
+  const radius = Math.min(width, height) / 2 - 18;
+  const sub = d3.hierarchy(focusNode.data).sum((d) => d.value || 0).sort((a, b) => b.value - a.value);
+  d3.partition().size([2 * Math.PI, radius])(sub);
+
+  const color = d3.scaleOrdinal(d3.schemeTableau10);
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+  const g = svg.append("g").attr("transform", `translate(${width / 2},${height / 2})`);
+
+  const arc = d3.arc()
+    .startAngle((d) => d.x0).endAngle((d) => d.x1)
+    .padAngle(0.008).padRadius(radius / 2)
+    .innerRadius((d) => Math.max(42, d.y0)).outerRadius((d) => Math.max(42, d.y1 - 2));
+
+  g.selectAll("path").data(sub.descendants().filter((d) => d.depth > 0 && d.depth <= 2)).join("path")
+    .attr("d", arc)
+    .attr("fill", (d) => { let a = d; while (a.depth > 1) a = a.parent; return color(a.data.name); })
+    .attr("fill-opacity", (d) => (d.depth === 1 ? 0.88 : 0.58))
+    .style("cursor", "pointer")
+    .on("mousemove", (evt, d) => {
+      const pct = ((d.value / (sub.value || 1)) * 100).toFixed(1);
+      showTip(evt, `<strong>${escapeHtml(d.data.name)}</strong><br/>${fmtINR(d.value)} (${pct}%)`);
+    })
+    .on("mouseleave", hideTip)
+    .on("click", (_, d) => {
+      const pathNames = d.ancestors().reverse().slice(1).map((x) => x.data.name);
+      let cur = focusNode;
+      for (const nm of pathNames) {
+        const nxt = (cur.children || []).find((c) => c.data.name === nm);
+        if (nxt) cur = nxt;
+      }
+      if (cur.children && cur.children.length) { state.drillNode = cur; drawDrilldownViz(); }
+      else openDrillTransactions(cur);
+    });
+
+  g.append("text").attr("text-anchor", "middle").attr("dy", "-0.2em").attr("fill", "#e6edf7")
+    .style("font-size", "13px").style("font-weight", "700").text(focusNode.data.name.slice(0, 18));
+  g.append("text").attr("text-anchor", "middle").attr("dy", "1.2em").attr("fill", "#38bdf8")
+    .style("font-size", "12px").text(fmtCompact(focusNode.value));
+}
+
+
+/* ---------- TAB 3: HEATMAP, HIGH-EXPENSE DATES & WEEKDAY PATTERN ---------- */
+async function renderHeatmap() {
+  const [hm, ins, daily] = await Promise.all([
+    apiGet(`/api/heatmap?${queryParams()}`),
+    apiGet(`/api/insights?${queryParams()}`),
+    apiGet(`/api/daily-expenses?${queryParams()}`),
+  ]);
+  drawDailyHighChart(daily);
+  drawDayOfMonthChart(daily.day_of_month || []);
+  renderHighDatesTable(daily.top_dates || []);
+  drawHeatmapChart(hm);
+  drawWeekdayChart(ins.weekday_pattern || []);
+}
+
+function drawDailyHighChart(daily) {
+  const el = document.getElementById("chart-daily-high");
+  if (!el) return;
+  el.innerHTML = "";
+  const titleEl = document.getElementById("daily-chart-title");
+  if (titleEl) {
+    titleEl.textContent = daily.is_single_month
+      ? `Daily Expenses (${state.year}-${String(state.month).padStart(2, "0")})`
+      : "Top 20 Highest-Expense Dates (D3 Bar Chart)";
+  }
+  const data = daily.daily_series || [];
+  if (!data.length) { el.innerHTML = "<p class='card-hint'>No expense dates in current filter.</p>"; return; }
+
+  const width = Math.max(el.clientWidth, 480);
+  const height = 330;
+  const m = { top: 18, right: 16, bottom: 56, left: 64 };
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+
+  const x = d3.scaleBand().domain(data.map((d) => d.date)).range([m.left, width - m.right]).padding(0.22);
+  const maxVal = d3.max(data, (d) => d.expense) || 1;
+  const y = d3.scaleLinear().domain([0, maxVal * 1.12]).nice().range([height - m.bottom, m.top]);
+
+  svg.append("g").attr("transform", `translate(0,${height - m.bottom})`)
+    .call(d3.axisBottom(x).tickFormat((d) => (daily.is_single_month ? d.slice(8) : d.slice(2))))
+    .selectAll("text").attr("fill", "#94a3b8").style("font-size", "10px")
+    .attr("transform", daily.is_single_month ? "" : "rotate(-42)").style("text-anchor", daily.is_single_month ? "middle" : "end");
+  svg.append("g").attr("transform", `translate(${m.left},0)`)
+    .call(d3.axisLeft(y).ticks(5).tickFormat(fmtCompact)).selectAll("text").attr("fill", "#94a3b8");
+
+  svg.selectAll("rect").data(data).join("rect")
+    .attr("x", (d) => x(d.date)).attr("y", (d) => y(d.expense))
+    .attr("width", x.bandwidth()).attr("height", (d) => Math.max(0, y(0) - y(d.expense)))
+    .attr("fill", (d) => (d.expense >= maxVal * 0.7 ? "#f43f5e" : "#f59e0b")).attr("rx", 4).style("cursor", "pointer")
+    .on("mousemove", (evt, d) => showTip(evt,
+      `<strong>${d.date} (${d.weekday})</strong><br/>Total Expense: <span class="neg">${fmtINR(d.expense)}</span> (${d.count} txns)<br/>Top Driver: ${escapeHtml(d.top_category)} — ${escapeHtml(d.top_description)} (${fmtCompact(d.top_amount)})<br/><em style="color:#8fa1c2">Click to view transactions</em>`
+    ))
+    .on("mouseleave", hideTip)
+    .on("click", (_, d) => openDrawer({ date: d.date, flow: "expense" }, `Expenses — ${d.date}`));
+}
+
+function drawDayOfMonthChart(dom) {
+  const el = document.getElementById("chart-dom");
+  if (!el) return;
+  el.innerHTML = "";
+  if (!dom.length) return;
+
+  const width = Math.max(el.clientWidth, 480);
+  const height = 330;
+  const m = { top: 18, right: 16, bottom: 34, left: 64 };
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+
+  const x = d3.scaleBand().domain(dom.map((d) => String(d.day))).range([m.left, width - m.right]).padding(0.18);
+  const maxVal = d3.max(dom, (d) => d.total) || 1;
+  const y = d3.scaleLinear().domain([0, maxVal * 1.12]).nice().range([height - m.bottom, m.top]);
+
+  svg.append("g").attr("transform", `translate(0,${height - m.bottom})`)
+    .call(d3.axisBottom(x).tickValues(dom.filter((_, i) => i % 2 === 0).map((d) => String(d.day))))
+    .selectAll("text").attr("fill", "#94a3b8").style("font-size", "10px");
+  svg.append("g").attr("transform", `translate(${m.left},0)`)
+    .call(d3.axisLeft(y).ticks(5).tickFormat(fmtCompact)).selectAll("text").attr("fill", "#94a3b8");
+
+  svg.selectAll("rect").data(dom).join("rect")
+    .attr("x", (d) => x(String(d.day))).attr("y", (d) => y(d.total))
+    .attr("width", x.bandwidth()).attr("height", (d) => Math.max(0, y(0) - y(d.total)))
+    .attr("fill", (d) => (d.total >= maxVal * 0.75 ? "#f43f5e" : "#38bdf8")).attr("rx", 3)
+    .on("mousemove", (evt, d) => showTip(evt,
+      `<strong>Day ${d.day} of Month</strong><br/>Total Spend: ${fmtINR(d.total)}<br/>Avg per Active Day: ${fmtINR(d.avg_per_active_day)}<br/>Transactions: ${d.tx_count.toLocaleString()} across ${d.active_days} days`
+    ))
+    .on("mouseleave", hideTip);
+}
+
+function renderHighDatesTable(rows) {
+  const tbody = document.querySelector("#table-high-dates tbody");
+  if (!tbody) return;
+  tbody.innerHTML =
+    rows
+      .map(
+        (r) => `
+      <tr class="clickable" data-date="${escapeHtml(r.date)}">
+        <td><strong>${escapeHtml(r.date)}</strong></td>
+        <td>${escapeHtml(r.weekday)}</td>
+        <td class="num neg"><strong>${fmtINR(r.expense)}</strong></td>
+        <td class="num">${r.count}</td>
+        <td>${escapeHtml(r.top_category)} — <span style="color:#8fa1c2">${escapeHtml(r.top_description)}</span> (${fmtCompact(r.top_amount)})</td>
+      </tr>`
+      )
+      .join("") || `<tr><td colspan="5" class="card-hint">No expense dates in current filter.</td></tr>`;
+  tbody.querySelectorAll("tr.clickable").forEach((tr) =>
+    tr.addEventListener("click", () => openDrawer({ date: tr.dataset.date, flow: "expense" }, `Expenses — ${tr.dataset.date}`))
+  );
+}
+
+function drawHeatmapChart(hm) {
+  const el = document.getElementById("chart-heatmap");
+  el.innerHTML = "";
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const years = [...(hm.years || [])].reverse();
+  if (!years.length) return;
+
+  const width = Math.max(el.clientWidth, 720);
+  const cellH = 30;
+  const m = { top: 28, right: 20, bottom: 20, left: 56 };
+  const height = m.top + m.bottom + years.length * cellH;
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+
+  const x = d3.scaleBand().domain(d3.range(1, 13)).range([m.left, width - m.right]).padding(0.08);
+  const y = d3.scaleBand().domain(years).range([m.top, height - m.bottom]).padding(0.12);
+  const maxExp = d3.quantile(hm.cells.map((c) => c.expense).sort(d3.ascending), 0.95) || 1;
+  const color = d3.scaleSequential(d3.interpolateInferno).domain([0, maxExp]);
+
+  svg.append("g").attr("transform", `translate(0,${m.top - 6})`)
+    .call(d3.axisTop(x).tickFormat((mo) => months[mo - 1]).tickSize(0))
+    .call((g) => g.select(".domain").remove())
+    .selectAll("text").attr("fill", "#94a3b8").style("font-size", "12px");
+  svg.append("g").attr("transform", `translate(${m.left - 6},0)`)
+    .call(d3.axisLeft(y).tickSize(0))
+    .call((g) => g.select(".domain").remove())
+    .selectAll("text").attr("fill", "#94a3b8").style("font-size", "12px");
+
+  const cells = svg.append("g").selectAll("g").data(hm.cells).join("g").style("cursor", "pointer")
+    .on("mousemove", (evt, d) => showTip(evt,
+      `<strong>${d.ym}</strong> (${d.count} txns)<br/>Expense: <span class="neg">${fmtINR(d.expense)}</span><br/>Income: <span class="pos">${fmtINR(d.income)}</span><br/>Net: ${fmtINR(d.net)}<br/><em style="color:#8fa1c2">Click to inspect month</em>`
+    ))
+    .on("mouseleave", hideTip)
+    .on("click", (_, d) => openDrawer({ ym: d.ym }, `Transactions — ${d.ym}`));
+
+  cells.append("rect")
+    .attr("x", (d) => x(d.month)).attr("y", (d) => y(d.year))
+    .attr("width", x.bandwidth()).attr("height", y.bandwidth())
+    .attr("rx", 5).attr("fill", (d) => (d.expense > 0 ? color(Math.min(d.expense, maxExp)) : "#1e293b"));
+
+  cells.append("text")
+    .attr("x", (d) => x(d.month) + x.bandwidth() / 2)
+    .attr("y", (d) => y(d.year) + y.bandwidth() / 2 + 4)
+    .attr("text-anchor", "middle")
+    .attr("fill", (d) => (d.expense > maxExp * 0.55 ? "#0b1020" : "#e2e8f0"))
+    .style("font-size", "10px").style("font-weight", "600")
+    .text((d) => (x.bandwidth() > 48 && d.expense > 0 ? fmtCompact(d.expense) : ""));
+}
+
+function drawWeekdayChart(data) {
+  const el = document.getElementById("chart-weekday");
+  if (!el) return;
+  el.innerHTML = "";
+  if (!data || !data.length) { el.innerHTML = "<p class='card-hint'>No weekday data in current filter.</p>"; return; }
+
+  const width = Math.max(el.clientWidth, 560);
+  const height = 285;
+  const m = { top: 26, right: 64, bottom: 32, left: 64 };
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+
+  const x = d3.scaleBand().domain(data.map((d) => d.day)).range([m.left, width - m.right]).padding(0.28);
+  const yTot = d3.scaleLinear().domain([0, (d3.max(data, (d) => d.total) || 1) * 1.15]).nice().range([height - m.bottom, m.top]);
+  const yAvg = d3.scaleLinear().domain([0, (d3.max(data, (d) => d.avg_tx) || 1) * 1.18]).nice().range([height - m.bottom, m.top]);
+
+  svg.append("g").attr("transform", `translate(0,${height - m.bottom})`).call(d3.axisBottom(x)).selectAll("text").attr("fill", "#94a3b8");
+  svg.append("g").attr("transform", `translate(${m.left},0)`).call(d3.axisLeft(yTot).ticks(4).tickFormat(fmtCompact)).selectAll("text").attr("fill", "#38bdf8");
+  svg.append("g").attr("transform", `translate(${width - m.right},0)`).call(d3.axisRight(yAvg).ticks(4).tickFormat(fmtCompact)).selectAll("text").attr("fill", "#f59e0b");
+
+  svg.append("g").selectAll("rect").data(data).join("rect")
+    .attr("x", (d) => x(d.day)).attr("y", (d) => yTot(d.total))
+    .attr("width", x.bandwidth()).attr("height", (d) => Math.max(0, yTot(0) - yTot(d.total)))
+    .attr("fill", (d) => (d.day === "Sat" || d.day === "Sun" ? "#a78bfa" : "#38bdf8")).attr("fill-opacity", 0.82).attr("rx", 6)
+    .on("mousemove", (evt, d) => showTip(evt, `<strong>${d.day}</strong><br/>Total Spend: <span class="info">${fmtINR(d.total)}</span><br/>Avg / Tx: <span class="warn">${fmtINR(d.avg_tx)}</span><br/>Transactions: ${d.count.toLocaleString()}`))
+    .on("mouseleave", hideTip);
+
+  const avgLine = d3.line().x((d) => x(d.day) + x.bandwidth() / 2).y((d) => yAvg(d.avg_tx)).curve(d3.curveMonotoneX);
+  svg.append("path").datum(data).attr("fill", "none").attr("stroke", "#f59e0b").attr("stroke-width", 2.4).attr("d", avgLine);
+  svg.append("g").selectAll("circle").data(data).join("circle")
+    .attr("cx", (d) => x(d.day) + x.bandwidth() / 2).attr("cy", (d) => yAvg(d.avg_tx))
+    .attr("r", 4.5).attr("fill", "#f59e0b").attr("stroke", "#0b1020").attr("stroke-width", 1.5)
+    .on("mousemove", (evt, d) => showTip(evt, `<strong>${d.day}</strong><br/>Avg Transaction: <span class="warn">${fmtINR(d.avg_tx)}</span><br/>Total Spend: ${fmtINR(d.total)} (${d.count} txns)`))
+    .on("mouseleave", hideTip);
+
+  const lg = svg.append("g").attr("transform", `translate(${m.left}, 12)`);
+  [["Total Spend (Left)", "#38bdf8"], ["Weekend Spend", "#a78bfa"], ["Avg Tx Size (Right)", "#f59e0b"]].forEach(([lbl, col], i) => {
+    const g = lg.append("g").attr("transform", `translate(${i * 140}, 0)`);
+    g.append("rect").attr("width", 10).attr("height", 10).attr("y", -8).attr("fill", col).attr("rx", 2);
+    g.append("text").attr("x", 14).attr("y", 1).attr("fill", "#cbd5e1").style("font-size", "11px").text(lbl);
+  });
+}
+
+/* ---------- TAB 4: ML, FORECASTING, CLUSTERING & DIAGNOSTICS ---------- */
+async function renderForecast() {
+  const qs = new URLSearchParams({
+    horizon: String(state.fcHorizon),
+    account: state.account,
+    exclude_transfers: String(state.excludeTransfers),
+    exclude_loans: String(state.excludeLoans),
+    expense_delta_pct: String(state.fcExpDelta),
+    income_delta_pct: String(state.fcIncDelta),
+    robust_outliers: String(state.fcRobust),
+  }).toString();
+  const ml = await apiGet(`/api/ml-analysis?${qs}`);
+  if (ml.error) return;
+
+  const diag = ml.diagnostics || {};
+  const fc = ml.forecast || {};
+  const m = fc.model_metrics || {};
+  const st = ml.stats || {};
+
+  document.getElementById("diag-save-badge").textContent =
+    `Potential 20% trim savings: ${fmtINR(diag.potential_monthly_save)}/mo (${fmtCompact(diag.potential_annual_save)}/yr)`;
+  drawHealthGauge(diag.health_score || 0);
+
+  const pillarNames = {
+    savings_rate: "Savings Rate",
+    debt_ratio: "Debt Buffer",
+    stability: "Spend Stability",
+    inflation_control: "Creep Control",
+    balance: "Diversification",
+  };
+  document.getElementById("diag-pillars").innerHTML = Object.entries(diag.pillars || {})
+    .map(([k, v]) => `
+      <div class="pillar-row">
+        <span style="width:96px;color:#94a3b8">${pillarNames[k] || k}</span>
+        <div class="pillar-bar"><div class="pillar-fill" style="width:${(v.score / v.max) * 100}%"></div></div>
+        <span style="width:36px;text-align:right">${v.score}/${v.max}</span>
+      </div>`)
+    .join("");
+
+  document.getElementById("diag-issues").innerHTML =
+    (diag.issues || [])
+      .map(
+        (it) => `
+      <div class="issue-card ${it.severity}">
+        <div><span class="sev-tag sev-${it.severity}">${escapeHtml(it.severity)}</span><strong>${escapeHtml(it.title)}</strong></div>
+        <div style="margin-top:4px;color:#cbd5e1;font-size:13px">${escapeHtml(it.finding)}</div>
+        <div style="margin-top:4px;color:#38bdf8;font-size:12px"><strong>Action:</strong> ${escapeHtml(it.fix)}</div>
+      </div>`
+      )
+      .join("") +
+    (diag.wins || [])
+      .map((w) => `<div class="issue-card" style="border-left-color:#10b981"><strong class="pos">Strength:</strong> ${escapeHtml(w)}</div>`)
+      .join("");
+
+  document.getElementById("hw-accuracy-badge").textContent =
+    `Backtest MAPE: ${m.expense_mape}% · RMSE: ${fmtCompact(m.expense_rmse)}`;
+
+  document.getElementById("fc-kpis").innerHTML = `
+    <div class="kpi"><div class="kpi-label">Projected Income (${state.fcHorizon}M)</div><div class="kpi-value pos">${fmtINR(m.projected_income)}</div></div>
+    <div class="kpi"><div class="kpi-label">Projected Expense (${state.fcHorizon}M)</div><div class="kpi-value neg">${fmtINR(m.projected_expense)}</div></div>
+    <div class="kpi"><div class="kpi-label">Median End Net Worth (P50)</div><div class="kpi-value info">${fmtINR(m.projected_nw_p50)}</div><div class="kpi-sub">P10 ${fmtCompact(m.projected_nw_p10)} → P90 ${fmtCompact(m.projected_nw_p90)}</div></div>
+    <div class="kpi"><div class="kpi-label">Prob. Positive Savings</div><div class="kpi-value ${(m.prob_positive_savings || 0) >= 60 ? "pos" : "warn"}">${m.prob_positive_savings}%</div><div class="kpi-sub">Across 500 Monte Carlo paths</div></div>
+  `;
+
+  drawForecastChart(fc.history || [], fc.forecast || []);
+  drawMonteCarloNWChart(fc.history || [], fc.forecast || []);
+  renderCreditHealth(ml.credit_health || {});
+  drawMonthClustersChart(ml.clusters || {});
+  drawCategoryClustersChart((ml.clusters || {}).categories || []);
+  drawCorrelationMatrix(st.correlation_labels || [], st.correlation_matrix || []);
+
+  const ed = st.expense_dist || {};
+  document.getElementById("stats-strip").innerHTML = `
+    <div class="kpi"><div class="kpi-label">Median / Mo</div><div class="kpi-value" style="font-size:16px">${fmtCompact(ed.median)}</div><div class="kpi-sub">Mean ${fmtCompact(ed.mean)}</div></div>
+    <div class="kpi"><div class="kpi-label">Volatility (CV)</div><div class="kpi-value warn" style="font-size:16px">${ed.cv}%</div><div class="kpi-sub">Skew ${ed.skewness}</div></div>
+    <div class="kpi"><div class="kpi-label">Pareto 80%</div><div class="kpi-value info" style="font-size:16px">${st.pareto_80_categories}/${st.total_categories}</div><div class="kpi-sub">Gini ${st.gini_concentration}</div></div>
+  `;
+
+  const cBody = document.querySelector("#table-creep tbody");
+  cBody.innerHTML =
+    (diag.lifestyle_creep || [])
+      .map(
+        (r) => `
+      <tr class="clickable" data-cat="${escapeHtml(r.category)}">
+        <td><strong>${escapeHtml(r.category)}</strong></td>
+        <td class="num">${fmtINR(r.prior_12m)}</td>
+        <td class="num">${fmtINR(r.recent_12m)}</td>
+        <td class="num neg">+${r.pct_increase}% (+${fmtCompact(r.delta)})</td>
+      </tr>`
+      )
+      .join("") || `<tr><td colspan="4" class="card-hint">No major lifestyle creep (>20%) detected.</td></tr>`;
+  cBody.querySelectorAll("tr.clickable").forEach((tr) =>
+    tr.addEventListener("click", () => jumpToCategoryDrilldown(tr.dataset.cat))
+  );
+}
+
+function drawHealthGauge(score) {
+  const el = document.getElementById("chart-health-gauge");
+  if (!el) return;
+  el.innerHTML = "";
+  const w = 260, h = 165, r = 96;
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${w} ${h}`).style("width", "100%");
+  const g = svg.append("g").attr("transform", `translate(${w / 2},${h - 22})`);
+  const bgArc = d3.arc().innerRadius(r - 18).outerRadius(r).startAngle(-Math.PI / 2).endAngle(Math.PI / 2).cornerRadius(8);
+  const fgEnd = -Math.PI / 2 + (Math.max(0, Math.min(100, score)) / 100) * Math.PI;
+  const fgArc = d3.arc().innerRadius(r - 18).outerRadius(r).startAngle(-Math.PI / 2).endAngle(fgEnd).cornerRadius(8);
+  const col = score >= 70 ? "#10b981" : score >= 45 ? "#f59e0b" : "#f43f5e";
+
+  g.append("path").attr("d", bgArc()).attr("fill", "#1e293b");
+  g.append("path").attr("d", fgArc()).attr("fill", col);
+  g.append("text").attr("text-anchor", "middle").attr("y", -26).attr("fill", col)
+    .style("font-size", "34px").style("font-weight", "800").text(`${score}`);
+  g.append("text").attr("text-anchor", "middle").attr("y", -4).attr("fill", "#94a3b8")
+    .style("font-size", "11px").text("HEALTH SCORE / 100");
+}
+
+function drawForecastChart(history, forecast) {
+  const el = document.getElementById("chart-forecast");
+  el.innerHTML = "";
+  const all = [...history.map((d) => ({ ...d, isFc: false })), ...forecast.map((d) => ({ ...d, isFc: true }))];
+  if (!all.length) return;
+
+  const width = Math.max(el.clientWidth, 520);
+  const height = 350;
+  const m = { top: 24, right: 20, bottom: 40, left: 64 };
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+
+  const x = d3.scalePoint().domain(all.map((d) => d.ym)).range([m.left, width - m.right]);
+  const maxY = d3.max(all, (d) => Math.max(d.income || 0, d.expense || 0, d.expense_p90 || 0)) || 1;
+  const y = d3.scaleLinear().domain([0, maxY * 1.1]).nice().range([height - m.bottom, m.top]);
+
+  const step = Math.max(1, Math.ceil(all.length / 10));
+  svg.append("g").attr("transform", `translate(0,${height - m.bottom})`)
+    .call(d3.axisBottom(x).tickValues(all.filter((_, i) => i % step === 0).map((d) => d.ym)))
+    .selectAll("text").attr("fill", "#94a3b8").style("font-size", "10px");
+  svg.append("g").attr("transform", `translate(${m.left},0)`)
+    .call(d3.axisLeft(y).ticks(5).tickFormat(fmtCompact)).selectAll("text").attr("fill", "#94a3b8");
+
+  if (forecast.length && history.length) {
+    const splitX = x(forecast[0].ym);
+    svg.append("line").attr("x1", splitX).attr("x2", splitX).attr("y1", m.top).attr("y2", height - m.bottom)
+      .attr("stroke", "#475569").attr("stroke-dasharray", "4,4");
+    const band = d3.area().x((d) => x(d.ym)).y0((d) => y(d.expense_p10)).y1((d) => y(d.expense_p90)).curve(d3.curveMonotoneX);
+    svg.append("path").datum(forecast).attr("fill", "#f43f5e").attr("fill-opacity", 0.2).attr("d", band);
+  }
+
+  const lineExp = d3.line().x((d) => x(d.ym)).y((d) => y(d.expense)).curve(d3.curveMonotoneX);
+  const lineInc = d3.line().x((d) => x(d.ym)).y((d) => y(d.income)).curve(d3.curveMonotoneX);
+  const lineFit = d3.line().x((d) => x(d.ym)).y((d) => y(d.fitted_expense)).curve(d3.curveMonotoneX);
+
+  svg.append("path").datum(history).attr("fill", "none").attr("stroke", "#f43f5e").attr("stroke-width", 2).attr("d", lineExp);
+  svg.append("path").datum(history).attr("fill", "none").attr("stroke", "#f59e0b").attr("stroke-width", 1.5).attr("stroke-dasharray", "3,3").attr("d", lineFit);
+  svg.append("path").datum(history).attr("fill", "none").attr("stroke", "#10b981").attr("stroke-width", 1.8).attr("d", lineInc);
+
+  const bridge = history.length ? [history[history.length - 1], ...forecast] : forecast;
+  svg.append("path").datum(bridge).attr("fill", "none").attr("stroke", "#f43f5e").attr("stroke-width", 2.4).attr("stroke-dasharray", "6,4").attr("d", lineExp);
+  svg.append("path").datum(bridge).attr("fill", "none").attr("stroke", "#10b981").attr("stroke-width", 2.2).attr("stroke-dasharray", "6,4").attr("d", lineInc);
+
+  svg.selectAll("circle").data(all).join("circle")
+    .attr("cx", (d) => x(d.ym)).attr("cy", (d) => y(d.expense)).attr("r", 3.2)
+    .attr("fill", (d) => (d.isFc ? "#a78bfa" : "#f43f5e")).style("cursor", "pointer")
+    .on("mousemove", (evt, d) => showTip(evt,
+      `<strong>${d.ym} ${d.isFc ? "(Holt-Winters Forecast)" : "(Actual)"}</strong><br/>Income: <span class="pos">${fmtINR(d.income)}</span><br/>Expense: <span class="neg">${fmtINR(d.expense)}</span>` +
+      (d.isFc ? `<br/>Monte Carlo P10–P90: ${fmtCompact(d.expense_p10)} – ${fmtCompact(d.expense_p90)}` : `<br/>Model Fit: ${fmtINR(d.fitted_expense)}`)
+    ))
+    .on("mouseleave", hideTip);
+}
+
+function drawMonteCarloNWChart(history, forecast) {
+  const el = document.getElementById("chart-mc-nw");
+  if (!el) return;
+  el.innerHTML = "";
+  const histPts = history.map((d) => ({ ym: d.ym, p50: d.net_worth, isFc: false }));
+  const fcPts = forecast.map((d) => ({ ym: d.ym, p10: d.nw_p10, p50: d.nw_p50, p90: d.nw_p90, isFc: true }));
+  const all = [...histPts, ...fcPts];
+  if (!all.length) return;
+
+  const width = Math.max(el.clientWidth, 520);
+  const height = 350;
+  const m = { top: 24, right: 20, bottom: 40, left: 68 };
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+
+  const x = d3.scalePoint().domain(all.map((d) => d.ym)).range([m.left, width - m.right]);
+  const vals = all.flatMap((d) => (d.isFc ? [d.p10, d.p50, d.p90] : [d.p50]));
+  const ext = d3.extent(vals);
+  const y = d3.scaleLinear().domain([Math.min(0, (ext[0] || 0) * 1.1), Math.max(1, (ext[1] || 1) * 1.1)]).nice().range([height - m.bottom, m.top]);
+
+  const step = Math.max(1, Math.ceil(all.length / 10));
+  svg.append("g").attr("transform", `translate(0,${height - m.bottom})`)
+    .call(d3.axisBottom(x).tickValues(all.filter((_, i) => i % step === 0).map((d) => d.ym)))
+    .selectAll("text").attr("fill", "#94a3b8").style("font-size", "10px");
+  svg.append("g").attr("transform", `translate(${m.left},0)`)
+    .call(d3.axisLeft(y).ticks(5).tickFormat(fmtCompact)).selectAll("text").attr("fill", "#94a3b8");
+
+  svg.append("line").attr("x1", m.left).attr("x2", width - m.right).attr("y1", y(0)).attr("y2", y(0))
+    .attr("stroke", "#475569").attr("stroke-dasharray", "3,3");
+
+  if (fcPts.length) {
+    const area = d3.area().x((d) => x(d.ym)).y0((d) => y(d.p10)).y1((d) => y(d.p90)).curve(d3.curveMonotoneX);
+    svg.append("path").datum(fcPts).attr("fill", "#38bdf8").attr("fill-opacity", 0.2).attr("d", area);
+  }
+  const line = d3.line().x((d) => x(d.ym)).y((d) => y(d.p50)).curve(d3.curveMonotoneX);
+  svg.append("path").datum(histPts).attr("fill", "none").attr("stroke", "#38bdf8").attr("stroke-width", 2.2).attr("d", line);
+  const bridge = histPts.length ? [histPts[histPts.length - 1], ...fcPts] : fcPts;
+  svg.append("path").datum(bridge).attr("fill", "none").attr("stroke", "#a78bfa").attr("stroke-width", 2.5).attr("stroke-dasharray", "6,3").attr("d", line);
+
+  svg.selectAll("circle").data(fcPts).join("circle")
+    .attr("cx", (d) => x(d.ym)).attr("cy", (d) => y(d.p50)).attr("r", 3.5).attr("fill", "#a78bfa")
+    .on("mousemove", (evt, d) => showTip(evt, `<strong>${d.ym} (Projected Net Worth)</strong><br/>Optimistic P90: <span class="pos">${fmtINR(d.p90)}</span><br/>Median P50: <span class="info">${fmtINR(d.p50)}</span><br/>Pessimistic P10: <span class="neg">${fmtINR(d.p10)}</span>`))
+    .on("mouseleave", hideTip);
+}
+
+function renderCreditHealth(ch) {
+  if (!ch || !ch.summary) return;
+  const s = ch.summary;
+  const badge = document.getElementById("cc-score-badge");
+  if (badge) badge.textContent = `Credit Health Score: ${ch.score}/100`;
+
+  document.getElementById("cc-kpis").innerHTML = `
+    <div class="kpi"><div class="kpi-label">Credit Health Score</div><div class="kpi-value ${ch.score >= 70 ? "pos" : ch.score >= 45 ? "warn" : "neg"}">${ch.score} / 100</div><div class="kpi-sub">12M Repayment: ${s.r12_repay_pct}%</div></div>
+    <div class="kpi"><div class="kpi-label">Current CC Debt</div><div class="kpi-value ${s.total_cc_debt > 0 ? "neg" : "pos"}">${fmtINR(s.total_cc_debt)}</div><div class="kpi-sub">${s.debt_to_cash_pct}% of liquid cash (${fmtCompact(s.liquid_assets)})</div></div>
+    <div class="kpi"><div class="kpi-label">12M CC Spend Share</div><div class="kpi-value info">${s.cc_share_of_spend_pct}%</div><div class="kpi-sub">${fmtINR(s.r12_cc_spend)} charged</div></div>
+    <div class="kpi"><div class="kpi-label">Lending on CCs</div><div class="kpi-value ${s.r12_cc_loan_to > 10000 ? "warn" : "pos"}">${fmtINR(s.r12_cc_loan_to)}</div><div class="kpi-sub">Latest mo: ${fmtINR(s.latest_cc_loan_to)}</div></div>
+    <div class="kpi"><div class="kpi-label">12M CC Fees &amp; Losses</div><div class="kpi-value ${s.r12_cc_fees_losses > 5000 ? "neg" : "pos"}">${fmtINR(s.r12_cc_fees_losses)}</div><div class="kpi-sub">Surcharges &amp; payment losses</div></div>
+  `;
+
+  document.getElementById("cc-flags").innerHTML =
+    (ch.flags || [])
+      .map(
+        (f) => `
+      <div class="issue-card ${f.severity}">
+        <div><span class="sev-tag sev-${f.severity}">${escapeHtml(f.severity)}</span><strong>${escapeHtml(f.title)}</strong></div>
+        <div style="margin-top:4px;color:#cbd5e1;font-size:13px">${escapeHtml(f.finding)}</div>
+        <div style="margin-top:4px;color:#38bdf8;font-size:12px"><strong>Action:</strong> ${escapeHtml(f.fix)}</div>
+      </div>`
+      )
+      .join("") +
+    (ch.strengths || [])
+      .map((st) => `<div class="issue-card" style="border-left-color:#10b981"><strong class="pos">Strength:</strong> ${escapeHtml(st)}</div>`)
+      .join("");
+
+  const tbody = document.querySelector("#table-cc-cards tbody");
+  tbody.innerHTML = (ch.cards || [])
+    .map(
+      (c) => `
+    <tr class="clickable" data-acc="${escapeHtml(c.name)}">
+      <td><strong>${escapeHtml(c.name)}</strong></td>
+      <td class="num ${c.current_debt > 0 ? "neg" : "pos"}">${fmtINR(c.current_debt)}</td>
+      <td class="num">${fmtINR(c.peak_debt)}<br/><span style="color:#8fa1c2;font-size:10px">${escapeHtml(c.peak_date)}</span></td>
+      <td class="num">${fmtINR(c.r12_spend)}</td>
+      <td class="num pos">${c.repay_pct}%</td>
+    </tr>`
+    )
+    .join("");
+  tbody.querySelectorAll("tr.clickable").forEach((tr) =>
+    tr.addEventListener("click", () => openDrawer({ account: tr.dataset.acc, exclude_transfers: "false" }, `Credit Card — ${tr.dataset.acc}`))
+  );
+
+  const el = document.getElementById("chart-cc-cats");
+  el.innerHTML = "";
+  const cats = ch.top_categories || [];
+  if (!cats.length) { el.innerHTML = "<p class='card-hint'>No recent CC spend categories.</p>"; return; }
+  const width = Math.max(el.clientWidth, 400);
+  const height = 290;
+  const m = { top: 8, right: 78, bottom: 20, left: 145 };
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+  const y = d3.scaleBand().domain(cats.map((d) => d.category)).range([m.top, height - m.bottom]).padding(0.24);
+  const x = d3.scaleLinear().domain([0, (d3.max(cats, (d) => d.amount) || 1) * 1.08]).range([m.left, width - m.right]);
+
+  svg.append("g").attr("transform", `translate(${m.left - 4},0)`).call(d3.axisLeft(y).tickSize(0))
+    .call((g) => g.select(".domain").remove()).selectAll("text").attr("fill", "#cbd5e1").style("font-size", "11px")
+    .text((t) => (t.length > 18 ? t.slice(0, 17) + "…" : t));
+
+  const gRows = svg.append("g").selectAll("g").data(cats).join("g").style("cursor", "pointer")
+    .on("mousemove", (evt, d) => showTip(evt, `<strong>${escapeHtml(d.category)}</strong><br/>12M CC Spend: ${fmtINR(d.amount)}<br/><em style="color:#8fa1c2">Click to drill down</em>`))
+    .on("mouseleave", hideTip)
+    .on("click", (_, d) => jumpToCategoryDrilldown(d.category));
+
+  gRows.append("rect").attr("x", m.left).attr("y", (d) => y(d.category))
+    .attr("width", (d) => Math.max(2, x(d.amount) - m.left)).attr("height", y.bandwidth())
+    .attr("fill", "#f43f5e").attr("fill-opacity", 0.85).attr("rx", 4);
+  gRows.append("text").attr("x", (d) => x(d.amount) + 6).attr("y", (d) => y(d.category) + y.bandwidth() / 2 + 4)
+    .attr("fill", "#e2e8f0").style("font-size", "11px").style("font-weight", "600").text((d) => fmtCompact(d.amount));
+}
+
+function drawMonthClustersChart(clusters) {
+  const el = document.getElementById("chart-cluster-months");
+  if (!el) return;
+  el.innerHTML = "";
+  const pts = clusters.months || [];
+  if (!pts.length) return;
+
+  const width = Math.max(el.clientWidth, 500);
+  const height = 350;
+  const m = { top: 28, right: 20, bottom: 42, left: 64 };
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+
+  const xCap = d3.quantile(pts.map((p) => p.income).sort(d3.ascending), 0.96) || 1;
+  const yCap = d3.quantile(pts.map((p) => p.expense).sort(d3.ascending), 0.96) || 1;
+  const x = d3.scaleLinear().domain([0, xCap * 1.15]).nice().range([m.left, width - m.right]);
+  const y = d3.scaleLinear().domain([0, yCap * 1.15]).nice().range([height - m.bottom, m.top]);
+  const r = d3.scaleSqrt().domain([0, d3.max(pts, (d) => d.count) || 1]).range([3.5, 11]);
+
+  svg.append("g").attr("transform", `translate(0,${height - m.bottom})`).call(d3.axisBottom(x).ticks(5).tickFormat(fmtCompact)).selectAll("text").attr("fill", "#94a3b8");
+  svg.append("g").attr("transform", `translate(${m.left},0)`).call(d3.axisLeft(y).ticks(5).tickFormat(fmtCompact)).selectAll("text").attr("fill", "#94a3b8");
+
+  const diagMax = Math.min(x.domain()[1], y.domain()[1]);
+  svg.append("line").attr("x1", x(0)).attr("y1", y(0)).attr("x2", x(diagMax)).attr("y2", y(diagMax))
+    .attr("stroke", "#475569").attr("stroke-dasharray", "4,4");
+
+  svg.selectAll("circle").data(pts).join("circle")
+    .attr("cx", (d) => x(Math.min(d.income, x.domain()[1])))
+    .attr("cy", (d) => y(Math.min(d.expense, y.domain()[1])))
+    .attr("r", (d) => r(d.count)).attr("fill", (d) => d.color).attr("fill-opacity", 0.78)
+    .attr("stroke", "#0b1020").attr("stroke-width", 1).style("cursor", "pointer")
+    .on("mousemove", (evt, d) => showTip(evt,
+      `<strong>${d.ym}</strong> · <span style="color:${d.color}">${escapeHtml(d.cluster_name)}</span><br/>Income: ${fmtINR(d.income)}<br/>Expense: ${fmtINR(d.expense)}<br/>Savings Rate: ${d.savings_rate}% (${d.count} txns)`
+    ))
+    .on("mouseleave", hideTip)
+    .on("click", (_, d) => openDrawer({ ym: d.ym }, `Transactions — ${d.ym}`));
+
+  const lg = svg.append("g").attr("transform", `translate(${m.left}, 12)`);
+  (clusters.month_summary || []).forEach((c, i) => {
+    const g = lg.append("g").attr("transform", `translate(${i * 124}, 0)`);
+    g.append("circle").attr("r", 4).attr("cy", -3).attr("fill", c.color);
+    g.append("text").attr("x", 8).attr("fill", "#cbd5e1").style("font-size", "10px").text(`${c.name.split(" ")[0]} (${c.months})`);
+  });
+}
+
+function drawCategoryClustersChart(cats) {
+  const el = document.getElementById("chart-cluster-cats");
+  if (!el) return;
+  el.innerHTML = "";
+  if (!cats.length) return;
+
+  const width = Math.max(el.clientWidth, 500);
+  const height = 350;
+  const m = { top: 28, right: 20, bottom: 42, left: 64 };
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+
+  const x = d3.scaleLog().domain([Math.max(100, d3.min(cats, (d) => d.avg_monthly) || 100), (d3.max(cats, (d) => d.avg_monthly) || 1000) * 1.2]).range([m.left, width - m.right]);
+  const y = d3.scaleLinear().domain([0, (d3.max(cats, (d) => d.cv) || 100) * 1.1]).nice().range([height - m.bottom, m.top]);
+  const r = d3.scaleSqrt().domain([0, d3.max(cats, (d) => d.total) || 1]).range([5, 22]);
+
+  svg.append("g").attr("transform", `translate(0,${height - m.bottom})`).call(d3.axisBottom(x).ticks(5, "~s").tickFormat(fmtCompact)).selectAll("text").attr("fill", "#94a3b8");
+  svg.append("g").attr("transform", `translate(${m.left},0)`).call(d3.axisLeft(y).ticks(5).tickFormat((v) => `${v}%`)).selectAll("text").attr("fill", "#94a3b8");
+
+  svg.selectAll("circle").data(cats).join("circle")
+    .attr("cx", (d) => x(Math.max(100, d.avg_monthly))).attr("cy", (d) => y(d.cv))
+    .attr("r", (d) => r(d.total)).attr("fill", (d) => d.color).attr("fill-opacity", 0.78)
+    .attr("stroke", "#0b1020").attr("stroke-width", 1.2).style("cursor", "pointer")
+    .on("mousemove", (evt, d) => showTip(evt,
+      `<strong>${escapeHtml(d.category)}</strong><br/>Cluster: <span style="color:${d.color}">${escapeHtml(d.cluster_name)}</span><br/>Avg / Active Mo: ${fmtINR(d.avg_monthly)}<br/>Volatility (CV): ${d.cv}%<br/>Total: ${fmtINR(d.total)} (${d.months_active} mos)`
+    ))
+    .on("mouseleave", hideTip)
+    .on("click", (_, d) => jumpToCategoryDrilldown(d.category));
+
+  svg.selectAll("text.cat-lbl").data(cats.slice(0, 8)).join("text")
+    .attr("x", (d) => x(Math.max(100, d.avg_monthly))).attr("y", (d) => y(d.cv) - r(d.total) - 3)
+    .attr("text-anchor", "middle").attr("fill", "#e2e8f0").style("font-size", "10px").style("pointer-events", "none")
+    .text((d) => d.category.slice(0, 14));
+}
+
+function drawCorrelationMatrix(labels, matrix) {
+  const el = document.getElementById("chart-corr");
+  if (!el) return;
+  el.innerHTML = "";
+  if (!labels.length) return;
+
+  const width = Math.max(el.clientWidth, 460);
+  const height = 380;
+  const m = { top: 82, right: 16, bottom: 16, left: 130 };
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+
+  const x = d3.scaleBand().domain(labels).range([m.left, width - m.right]).padding(0.06);
+  const y = d3.scaleBand().domain(labels).range([m.top, height - m.bottom]).padding(0.06);
+  const color = d3.scaleDiverging(d3.interpolateRdBu).domain([1, 0, -1]);
+
+  svg.append("g").attr("transform", `translate(0,${m.top - 4})`)
+    .call(d3.axisTop(x).tickSize(0)).call((g) => g.select(".domain").remove())
+    .selectAll("text").attr("fill", "#94a3b8").style("font-size", "10px")
+    .attr("transform", "rotate(-32)").style("text-anchor", "start")
+    .text((t) => (t.length > 14 ? t.slice(0, 13) + "…" : t));
+  svg.append("g").attr("transform", `translate(${m.left - 4},0)`)
+    .call(d3.axisLeft(y).tickSize(0)).call((g) => g.select(".domain").remove())
+    .selectAll("text").attr("fill", "#94a3b8").style("font-size", "10px")
+    .text((t) => (t.length > 17 ? t.slice(0, 16) + "…" : t));
+
+  const cells = svg.append("g").selectAll("g").data(matrix).join("g")
+    .on("mousemove", (evt, d) => showTip(evt, `<strong>${escapeHtml(d.x)} × ${escapeHtml(d.y)}</strong><br/>Pearson r = <strong>${d.r}</strong>`))
+    .on("mouseleave", hideTip);
+
+  cells.append("rect").attr("x", (d) => x(d.x)).attr("y", (d) => y(d.y))
+    .attr("width", x.bandwidth()).attr("height", y.bandwidth()).attr("rx", 4)
+    .attr("fill", (d) => color(d.r));
+
+  cells.append("text")
+    .attr("x", (d) => x(d.x) + x.bandwidth() / 2).attr("y", (d) => y(d.y) + y.bandwidth() / 2 + 3)
+    .attr("text-anchor", "middle").attr("fill", (d) => (Math.abs(d.r) > 0.5 ? "#ffffff" : "#0b1020"))
+    .style("font-size", "10px").style("font-weight", "600")
+    .text((d) => d.r.toFixed(2));
+}
+
+/* ---------- TAB 5: INSIGHTS & ACCOUNT RECONCILIATION ---------- */
+async function renderInsights() {
+  const [ins, acc, behav] = await Promise.all([
+    apiGet(`/api/insights?${queryParams()}`),
+    apiGet("/api/accounts"),
+    apiGet(`/api/behavioral-insights?${queryParams()}`),
+  ]);
+  renderBehavioralInsights(behav);
+
+  document.getElementById("insight-cards").innerHTML = (ins.cards || [])
+    .map(
+      (c) => `
+    <div class="insight-card ${c.severity || "info"}">
+      <div class="kpi-label">${escapeHtml(c.title)}</div>
+      <div class="insight-metric">${escapeHtml(c.metric)}</div>
+      <div class="kpi-sub">${escapeHtml(c.detail)}</div>
+    </div>`
+    )
+    .join("");
+
+  drawParetoChart(ins.pareto || []);
+  drawTxBucketsChart(ins.tx_buckets || []);
+  drawAssetsDebtChart(acc.assets_vs_debt || []);
+
+  const anomBody = document.querySelector("#table-anomalies tbody");
+  anomBody.innerHTML = (ins.anomalies || [])
+    .map(
+      (a) => `
+    <tr class="clickable" data-ym="${escapeHtml(a.ym)}" data-is-date="${a.is_date ? "1" : "0"}">
+      <td><strong>${escapeHtml(a.ym)}</strong></td>
+      <td class="num neg">${fmtINR(a.expense)}</td>
+      <td class="num warn">${a.vs_avg_pct >= 0 ? "+" : ""}${a.vs_avg_pct}% (${a.z_score}σ)</td>
+      <td>${a.top_drivers.map((d) => `${escapeHtml(d.category)} (${fmtCompact(d.amount)})`).join(", ")}</td>
+    </tr>`
+    )
+    .join("") || `<tr><td colspan="4" class="card-hint">No outlier months detected in current scope.</td></tr>`;
+  anomBody.querySelectorAll("tr.clickable").forEach((tr) =>
+    tr.addEventListener("click", () => {
+      if (tr.dataset.isDate === "1") openDrawer({ date: tr.dataset.ym, flow: "expense" }, `High-Spend Date — ${tr.dataset.ym}`);
+      else openDrawer({ ym: tr.dataset.ym, flow: "expense" }, `Anomaly Month — ${tr.dataset.ym}`);
+    })
+  );
+
+  const recBody = document.querySelector("#table-recurring tbody");
+  recBody.innerHTML = (ins.recurring || [])
+    .map(
+      (r) => `
+    <tr class="clickable" data-payee="${escapeHtml(r.payee)}">
+      <td><strong>${escapeHtml(r.payee)}</strong></td>
+      <td>${escapeHtml(r.category)}</td>
+      <td class="num">${r.months_active}</td>
+      <td class="num">${fmtINR(r.avg_amount)}</td>
+      <td class="num neg">${fmtINR(r.total_spent)}</td>
+    </tr>`
+    )
+    .join("");
+  recBody.querySelectorAll("tr.clickable").forEach((tr) =>
+    tr.addEventListener("click", () => openDrawer({ payee: tr.dataset.payee, flow: "expense" }, `Payee — ${tr.dataset.payee}`))
+  );
+
+  drawAccountsBarChart(acc.accounts || []);
+
+  const accBody = document.querySelector("#table-accounts tbody");
+  accBody.innerHTML = (acc.accounts || [])
+    .map(
+      (a) => `
+    <tr class="clickable" data-acc="${escapeHtml(a.name)}">
+      <td><strong>${escapeHtml(a.name)}</strong></td>
+      <td>${escapeHtml(a.account_type)}</td>
+      <td>${escapeHtml(a.opening_date)}</td>
+      <td class="num">${fmtINR(a.signed_initial_balance)}</td>
+      <td class="num ${a.transactions_net >= 0 ? "pos" : "neg"}">${fmtINR(a.transactions_net)}</td>
+      <td class="num ${a.computed_balance >= 0 ? "pos" : "neg"}"><strong>${fmtINR(a.computed_balance)}</strong></td>
+      <td class="num">${fmtINR(a.budgetpulse_balance)}</td>
+      <td class="num ${Math.abs(a.reconciliation_diff) > 1 ? "warn" : ""}">${fmtINR(a.reconciliation_diff)}</td>
+      <td class="num">${a.tx_count.toLocaleString()}</td>
+    </tr>`
+    )
+    .join("");
+  accBody.querySelectorAll("tr.clickable").forEach((tr) =>
+    tr.addEventListener("click", () => openDrawer({ account: tr.dataset.acc, exclude_transfers: "false" }, `Account — ${tr.dataset.acc}`))
+  );
+}
+
+function drawPieOrDonut(containerId, focusNode, { isDonut = true, height = 420, onSelect }) {
+  const el = document.getElementById(containerId);
+  el.innerHTML = "";
+  const kids = focusNode.children || [];
+  if (!kids.length) { el.innerHTML = "<p class='card-hint'>No data at this level.</p>"; return; }
+
+  const top = kids.slice(0, 10);
+  const rest = kids.slice(10);
+  const slices = top.map((n, i) => ({ name: n.data.name, value: n.value, node: n, color: PALETTE[i % PALETTE.length] }));
+  if (rest.length) {
+    const otherLabel = `Other (${rest.length})`;
+    const otherNode = makeOtherGroupNode(focusNode, rest, otherLabel);
+    slices.push({ name: otherLabel, value: otherNode.value, node: otherNode, color: "#64748b" });
+  }
+
+  const width = Math.max(el.clientWidth, 360);
+  const radius = Math.min(width, height) / 2 - 22;
+  const innerR = isDonut ? radius * 0.56 : 0;
+  const total = focusNode.value || 1;
+
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+  const g = svg.append("g").attr("transform", `translate(${width / 2},${height / 2})`);
+
+  const pie = d3.pie().value((d) => d.value).sort(null).padAngle(isDonut ? 0.015 : 0.008);
+  const arc = d3.arc().innerRadius(innerR).outerRadius(radius).cornerRadius(isDonut ? 5 : 2);
+  const arcHover = d3.arc().innerRadius(innerR).outerRadius(radius + 9).cornerRadius(isDonut ? 6 : 3);
+  const labelArc = d3.arc().innerRadius(innerR + (radius - innerR) * 0.62).outerRadius(innerR + (radius - innerR) * 0.62);
+
+  let centerTitle = null, centerVal = null, centerSub = null;
+  if (isDonut) {
+    centerTitle = g.append("text").attr("text-anchor", "middle").attr("dy", "-1.1em").attr("fill", "#8fa1c2").style("font-size", "11px").text(focusNode.data.name.slice(0, 22));
+    centerVal = g.append("text").attr("text-anchor", "middle").attr("dy", "0.25em").attr("fill", "#e6edf7").style("font-size", "20px").style("font-weight", "700").text(fmtCompact(total));
+    centerSub = g.append("text").attr("text-anchor", "middle").attr("dy", "1.7em").attr("fill", "#38bdf8").style("font-size", "11px").text(`${kids.length} items · click to drill`);
+  }
+
+  const paths = g.selectAll("path").data(pie(slices)).join("path")
+    .attr("fill", (d) => d.data.color).attr("fill-opacity", 0.9)
+    .attr("stroke", "#0b1020").attr("stroke-width", 1.5)
+    .style("cursor", (d) => (d.data.node ? "pointer" : "default"))
+    .on("mouseenter", function (_, d) {
+      d3.select(this).transition().duration(140).attr("d", arcHover).attr("fill-opacity", 1);
+      if (isDonut) {
+        centerTitle.text(d.data.name.slice(0, 22));
+        centerVal.text(fmtCompact(d.data.value));
+        centerSub.text(`${((d.data.value / total) * 100).toFixed(1)}% of total`);
+      }
+    })
+    .on("mousemove", (evt, d) => {
+      const pct = ((d.data.value / total) * 100).toFixed(1);
+      showTip(evt, `<strong>${escapeHtml(d.data.name)}</strong><br/>${fmtINR(d.data.value)} (${pct}%)<br/><em style="color:#8fa1c2">${d.data.node ? "Click to drill down" : "See full list on right"}</em>`);
+    })
+    .on("mouseleave", function () {
+      d3.select(this).transition().duration(140).attr("d", arc).attr("fill-opacity", 0.9);
+      hideTip();
+      if (isDonut) {
+        centerTitle.text(focusNode.data.name.slice(0, 22));
+        centerVal.text(fmtCompact(total));
+        centerSub.text(`${kids.length} items · click to drill`);
+      }
+    })
+    .on("click", (_, d) => { if (d.data.node && onSelect) onSelect(d.data.node); });
+
+  paths.transition().duration(420).attrTween("d", (d) => {
+    const interp = d3.interpolate({ startAngle: d.startAngle, endAngle: d.startAngle }, d);
+    return (t) => arc(interp(t));
+  });
+
+  g.selectAll("text.slice-pct").data(pie(slices)).join("text")
+    .attr("class", "slice-pct").attr("transform", (d) => `translate(${labelArc.centroid(d)})`)
+    .attr("text-anchor", "middle").attr("dy", "0.35em").attr("fill", "#0b1020")
+    .style("font-size", "11px").style("font-weight", "700").style("pointer-events", "none")
+    .text((d) => ((d.data.value / total) * 100 >= 5.5 ? `${((d.data.value / total) * 100).toFixed(0)}%` : ""));
+}
+
+function drawDrillBarChart(containerId, focusNode, { height = 420, maxBars = 12, includeOther = false, onSelect }) {
+  const el = document.getElementById(containerId);
+  el.innerHTML = "";
+  const allKids = focusNode.children || [];
+  if (!allKids.length) { el.innerHTML = "<p class='card-hint'>No data at this level.</p>"; return; }
+
+  let kids = maxBars ? allKids.slice(0, maxBars) : [...allKids];
+  if (maxBars && includeOther && allKids.length > maxBars) {
+    const rest = allKids.slice(maxBars);
+    kids.push(makeOtherGroupNode(focusNode, rest, `Other (${rest.length}) ›`));
+  }
+
+  const total = focusNode.value || 1;
+  const width = Math.max(el.clientWidth, 420);
+  const chartHeight = maxBars ? height : Math.max(height, kids.length * 30 + 36);
+  el.style.maxHeight = maxBars ? "" : "480px";
+  el.style.overflowY = maxBars ? "" : "auto";
+  const m = { top: 12, right: 118, bottom: 24, left: 155 };
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${chartHeight}`).style("width", "100%");
+
+  const y = d3.scaleBand().domain(kids.map((d) => d.data.name)).range([m.top, chartHeight - m.bottom]).padding(0.24);
+  const x = d3.scaleLinear().domain([0, (d3.max(kids, (d) => d.value) || 1) * 1.05]).range([m.left, width - m.right]);
+
+  svg.append("g").attr("transform", `translate(${m.left - 4},0)`)
+    .call(d3.axisLeft(y).tickSize(0)).call((g) => g.select(".domain").remove())
+    .selectAll("text").attr("fill", "#cbd5e1").style("font-size", "11px")
+    .text((t) => (t.length > 20 ? t.slice(0, 19) + "…" : t));
+
+  const rows = svg.append("g").selectAll("g").data(kids).join("g").style("cursor", "pointer")
+    .on("mousemove", (evt, d) => {
+      const pct = ((d.value / total) * 100).toFixed(1);
+      showTip(evt, `<strong>${escapeHtml(d.data.name)}</strong><br/>${fmtINR(d.value)} (${pct}%)<br/><em style="color:#8fa1c2">${d.children ? "Click to drill down" : "Click to inspect transactions"}</em>`);
+    })
+    .on("mouseleave", hideTip)
+    .on("click", (_, d) => onSelect && onSelect(d));
+
+  rows.append("rect")
+    .attr("x", m.left).attr("y", (d) => y(d.data.name))
+    .attr("width", Math.max(0, width - m.left - m.right)).attr("height", y.bandwidth())
+    .attr("fill", "#1e293b").attr("rx", 5);
+
+  rows.append("rect")
+    .attr("x", m.left).attr("y", (d) => y(d.data.name))
+    .attr("height", y.bandwidth()).attr("rx", 5)
+    .attr("fill", (d, i) => (d.data.level === "other_group" ? "#64748b" : PALETTE[i % PALETTE.length])).attr("fill-opacity", 0.88)
+    .attr("width", 0).transition().duration(380)
+    .attr("width", (d) => Math.max(2, x(d.value) - m.left));
+
+  rows.append("text")
+    .attr("x", (d) => x(d.value) + 8)
+    .attr("y", (d) => y(d.data.name) + y.bandwidth() / 2 + 4)
+    .attr("fill", "#e2e8f0").style("font-size", "11px").style("font-weight", "600")
+    .text((d) => `${fmtCompact(d.value)} (${((d.value / total) * 100).toFixed(1)}%)`);
+}
+
+function drawAccountsBarChart(accounts) {
+  const el = document.getElementById("chart-accounts-bar");
+  const tbody = document.querySelector("#table-active-accounts tbody");
+  if (!el) return;
+  el.innerHTML = "";
+
+  const active = accounts.filter((a) => Math.abs(a.budgetpulse_balance) >= 1);
+  const assets = active.filter((a) => a.budgetpulse_balance > 0).sort((a, b) => b.budgetpulse_balance - a.budgetpulse_balance);
+  const debts = active.filter((a) => a.budgetpulse_balance < 0).sort((a, b) => a.budgetpulse_balance - b.budgetpulse_balance);
+  const totalAssets = d3.sum(assets, (a) => a.budgetpulse_balance);
+  const totalDebt = d3.sum(debts, (a) => Math.abs(a.budgetpulse_balance));
+  const netWorth = totalAssets - totalDebt;
+
+  if (tbody) {
+    const ordered = [...assets, ...debts];
+    tbody.innerHTML =
+      ordered
+        .map((a) => {
+          const isPos = a.budgetpulse_balance >= 0;
+          const denom = isPos ? (totalAssets || 1) : (totalDebt || 1);
+          const share = ((Math.abs(a.budgetpulse_balance) / denom) * 100).toFixed(1);
+          return `
+          <tr class="clickable" data-acc="${escapeHtml(a.name)}">
+            <td><strong>${escapeHtml(a.name)}</strong><br/><span style="color:#8fa1c2;font-size:10px">Last: ${escapeHtml(a.last_tx_date)}</span></td>
+            <td><span class="pill" style="background:${isPos ? "rgba(16,185,129,0.16);color:#10b981" : "rgba(244,63,94,0.16);color:#f43f5e"}">${isPos ? "Asset" : "Credit"}</span></td>
+            <td class="num ${isPos ? "pos" : "neg"}"><strong>${fmtINR(a.budgetpulse_balance)}</strong></td>
+            <td class="num">${share}%</td>
+          </tr>`;
+        })
+        .join("") +
+      `<tr style="background:#11182c;font-weight:700">
+        <td colspan="2">Net Worth (Assets ${fmtCompact(totalAssets)} − Debt ${fmtCompact(totalDebt)})</td>
+        <td class="num ${netWorth >= 0 ? "info" : "neg"}" colspan="2">${fmtINR(netWorth)}</td>
+      </tr>`;
+    tbody.querySelectorAll("tr.clickable").forEach((tr) =>
+      tr.addEventListener("click", () => openDrawer({ account: tr.dataset.acc, exclude_transfers: "false" }, `Account — ${tr.dataset.acc}`))
+    );
+  }
+
+  if (!active.length) { el.innerHTML = "<p class='card-hint'>No non-zero account balances.</p>"; return; }
+
+  // Build Waterfall steps: Assets stepping up -> Debts stepping down -> Net Worth total
+  const steps = [];
+  let running = 0;
+  assets.forEach((a) => {
+    const start = running;
+    running += a.budgetpulse_balance;
+    steps.push({ label: a.name, delta: a.budgetpulse_balance, y0: start, y1: running, kind: "asset", acc: a });
+  });
+  debts.forEach((a) => {
+    const start = running;
+    running += a.budgetpulse_balance;
+    steps.push({ label: a.name, delta: a.budgetpulse_balance, y0: start, y1: running, kind: "debt", acc: a });
+  });
+  steps.push({ label: "Net Worth", delta: netWorth, y0: 0, y1: netWorth, kind: "total", acc: null });
+
+  const width = Math.max(el.clientWidth, 560);
+  const height = 325;
+  const m = { top: 26, right: 18, bottom: 68, left: 62 };
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+
+  const x = d3.scaleBand().domain(steps.map((d) => d.label)).range([m.left, width - m.right]).padding(0.28);
+  const allVals = steps.flatMap((d) => [d.y0, d.y1, 0]);
+  const ext = d3.extent(allVals);
+  const y = d3.scaleLinear().domain([ext[0] * 1.18, ext[1] * 1.18]).nice().range([height - m.bottom, m.top]);
+
+  svg.append("g").attr("transform", `translate(0,${height - m.bottom})`)
+    .call(d3.axisBottom(x)).selectAll("text").attr("fill", "#94a3b8").style("font-size", "10px")
+    .attr("transform", "rotate(-26)").style("text-anchor", "end")
+    .text((t) => (t.length > 15 ? t.slice(0, 14) + "…" : t));
+  svg.append("g").attr("transform", `translate(${m.left},0)`)
+    .call(d3.axisLeft(y).ticks(5).tickFormat(fmtCompact)).selectAll("text").attr("fill", "#94a3b8");
+
+  svg.append("line").attr("x1", m.left).attr("x2", width - m.right).attr("y1", y(0)).attr("y2", y(0))
+    .attr("stroke", "#475569").attr("stroke-width", 1.3);
+
+  // Connector lines between consecutive waterfall bars
+  for (let i = 0; i < steps.length - 1; i++) {
+    const cur = steps[i], nxt = steps[i + 1];
+    svg.append("line")
+      .attr("x1", x(cur.label) + x.bandwidth()).attr("x2", x(nxt.label))
+      .attr("y1", y(cur.y1)).attr("y2", y(cur.y1))
+      .attr("stroke", "#475569").attr("stroke-dasharray", "3,3");
+  }
+
+  const bars = svg.append("g").selectAll("g").data(steps).join("g")
+    .style("cursor", (d) => (d.acc ? "pointer" : "default"))
+    .on("mousemove", (evt, d) => showTip(evt,
+      `<strong>${escapeHtml(d.label)}</strong><br/>Balance: <span class="${d.delta >= 0 ? "pos" : "neg"}">${fmtINR(d.delta)}</span>` +
+      (d.acc ? `<br/>Running Total: ${fmtINR(d.y1)}<br/><em style="color:#8fa1c2">Click to view transactions</em>` : "")
+    ))
+    .on("mouseleave", hideTip)
+    .on("click", (_, d) => { if (d.acc) openDrawer({ account: d.acc.name, exclude_transfers: "false" }, `Account — ${d.acc.name}`); });
+
+  bars.append("rect")
+    .attr("x", (d) => x(d.label))
+    .attr("y", (d) => y(Math.max(d.y0, d.y1)))
+    .attr("width", x.bandwidth())
+    .attr("height", (d) => Math.max(3, Math.abs(y(d.y0) - y(d.y1))))
+    .attr("rx", 5)
+    .attr("fill", (d) => (d.kind === "asset" ? "#10b981" : d.kind === "debt" ? "#f43f5e" : (d.delta >= 0 ? "#38bdf8" : "#a78bfa")));
+
+  bars.append("text")
+    .attr("x", (d) => x(d.label) + x.bandwidth() / 2)
+    .attr("y", (d) => (d.delta >= 0 ? y(Math.max(d.y0, d.y1)) - 6 : y(Math.min(d.y0, d.y1)) + 13))
+    .attr("text-anchor", "middle").attr("fill", "#e2e8f0").style("font-size", "10px").style("font-weight", "700")
+    .text((d) => fmtCompact(d.delta));
+}
+
+function drawYearlyComboChart(yearly) {
+  const el = document.getElementById("chart-yearly-evo");
+  if (!el) return;
+  el.innerHTML = "";
+  if (!yearly.length) { el.innerHTML = "<p class='card-hint'>No yearly data.</p>"; return; }
+
+  const width = Math.max(el.clientWidth, 480);
+  const height = 320;
+  const m = { top: 24, right: 48, bottom: 36, left: 62 };
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+
+  const x = d3.scaleBand().domain(yearly.map((d) => String(d.year))).range([m.left, width - m.right]).padding(0.24);
+  const y = d3.scaleLinear().domain([0, (d3.max(yearly, (d) => Math.max(d.income, d.expense)) || 1) * 1.12]).nice().range([height - m.bottom, m.top]);
+  const ySR = d3.scaleLinear().domain([-60, 60]).range([height - m.bottom, m.top]);
+
+  svg.append("g").attr("transform", `translate(0,${height - m.bottom})`).call(d3.axisBottom(x)).selectAll("text").attr("fill", "#94a3b8").style("font-size", "10px");
+  svg.append("g").attr("transform", `translate(${m.left},0)`).call(d3.axisLeft(y).ticks(5).tickFormat(fmtCompact)).selectAll("text").attr("fill", "#94a3b8");
+  svg.append("g").attr("transform", `translate(${width - m.right},0)`).call(d3.axisRight(ySR).ticks(5).tickFormat((v) => `${v}%`)).selectAll("text").attr("fill", "#a78bfa");
+
+  const bw = Math.max(2, x.bandwidth() / 2);
+  const g = svg.append("g").selectAll("g").data(yearly).join("g").style("cursor", "pointer")
+    .on("mousemove", (evt, d) => showTip(evt, `<strong>${d.year}</strong><br/>Income: <span class="pos">${fmtINR(d.income)}</span><br/>Expense: <span class="neg">${fmtINR(d.expense)}</span><br/>Savings Rate: <strong>${d.savings_rate}%</strong><br/><em style="color:#8fa1c2">Click to filter to ${d.year}</em>`))
+    .on("mouseleave", hideTip)
+    .on("click", (_, d) => {
+      const yrSel = document.getElementById("filter-year");
+      yrSel.value = String(d.year);
+      yrSel.dispatchEvent(new Event("change"));
+    });
+
+  g.append("rect").attr("x", (d) => x(String(d.year))).attr("y", (d) => y(d.income))
+    .attr("width", bw).attr("height", (d) => Math.max(0, y(0) - y(d.income))).attr("fill", "#10b981").attr("opacity", 0.8).attr("rx", 2);
+  g.append("rect").attr("x", (d) => x(String(d.year)) + bw).attr("y", (d) => y(d.expense))
+    .attr("width", bw).attr("height", (d) => Math.max(0, y(0) - y(d.expense))).attr("fill", "#f43f5e").attr("opacity", 0.82).attr("rx", 2);
+
+  const lineSR = d3.line().x((d) => x(String(d.year)) + x.bandwidth() / 2).y((d) => ySR(Math.max(-60, Math.min(60, d.savings_rate)))).curve(d3.curveMonotoneX);
+  svg.append("path").datum(yearly).attr("fill", "none").attr("stroke", "#a78bfa").attr("stroke-width", 2.2).attr("d", lineSR);
+  svg.append("g").selectAll("circle").data(yearly).join("circle")
+    .attr("cx", (d) => x(String(d.year)) + x.bandwidth() / 2).attr("cy", (d) => ySR(Math.max(-60, Math.min(60, d.savings_rate))))
+    .attr("r", 3.5).attr("fill", "#a78bfa");
+}
+
+function drawSurplusDivergingChart(cf) {
+  const el = document.getElementById("chart-surplus");
+  if (!el) return;
+  el.innerHTML = "";
+  const data = cf.slice(-36);
+  if (!data.length) { el.innerHTML = "<p class='card-hint'>No monthly data.</p>"; return; }
+
+  const width = Math.max(el.clientWidth, 480);
+  const height = 320;
+  const m = { top: 18, right: 18, bottom: 38, left: 64 };
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+
+  const x = d3.scaleBand().domain(data.map((d) => d.ym)).range([m.left, width - m.right]).padding(0.2);
+  const maxAbs = d3.max(data, (d) => Math.abs(d.net)) || 1;
+  const y = d3.scaleLinear().domain([-maxAbs * 1.1, maxAbs * 1.1]).nice().range([height - m.bottom, m.top]);
+
+  const step = Math.max(1, Math.ceil(data.length / 8));
+  svg.append("g").attr("transform", `translate(0,${height - m.bottom})`)
+    .call(d3.axisBottom(x).tickValues(data.filter((_, i) => i % step === 0).map((d) => d.ym)))
+    .selectAll("text").attr("fill", "#94a3b8").style("font-size", "10px");
+  svg.append("g").attr("transform", `translate(${m.left},0)`).call(d3.axisLeft(y).ticks(5).tickFormat(fmtCompact)).selectAll("text").attr("fill", "#94a3b8");
+  svg.append("line").attr("x1", m.left).attr("x2", width - m.right).attr("y1", y(0)).attr("y2", y(0)).attr("stroke", "#475569");
+
+  svg.append("g").selectAll("rect").data(data).join("rect")
+    .attr("x", (d) => x(d.ym)).attr("y", (d) => (d.net >= 0 ? y(d.net) : y(0)))
+    .attr("width", x.bandwidth()).attr("height", (d) => Math.max(2, Math.abs(y(d.net) - y(0))))
+    .attr("fill", (d) => (d.net >= 0 ? "#10b981" : "#f43f5e")).attr("rx", 3).style("cursor", "pointer")
+    .on("mousemove", (evt, d) => showTip(evt, `<strong>${d.ym}</strong><br/>Net ${d.net >= 0 ? "Surplus" : "Deficit"}: <span class="${d.net >= 0 ? "pos" : "neg"}">${fmtINR(d.net)}</span><br/>Income: ${fmtINR(d.income)} · Expense: ${fmtINR(d.expense)}`))
+    .on("mouseleave", hideTip)
+    .on("click", (_, d) => openDrawer({ ym: d.ym }, `Transactions — ${d.ym}`));
+}
+
+function drawParetoChart(pareto) {
+  const el = document.getElementById("chart-pareto");
+  if (!el) return;
+  el.innerHTML = "";
+  if (!pareto.length) { el.innerHTML = "<p class='card-hint'>No expense data for Pareto curve.</p>"; return; }
+
+  const width = Math.max(el.clientWidth, 680);
+  const height = 330;
+  const m = { top: 20, right: 54, bottom: 72, left: 66 };
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+
+  const x = d3.scaleBand().domain(pareto.map((d) => d.category)).range([m.left, width - m.right]).padding(0.22);
+  const y = d3.scaleLinear().domain([0, (d3.max(pareto, (d) => d.amount) || 1) * 1.12]).nice().range([height - m.bottom, m.top]);
+  const yPct = d3.scaleLinear().domain([0, 100]).range([height - m.bottom, m.top]);
+
+  svg.append("g").attr("transform", `translate(0,${height - m.bottom})`)
+    .call(d3.axisBottom(x)).selectAll("text").attr("fill", "#94a3b8").style("font-size", "10px")
+    .attr("transform", "rotate(-32)").style("text-anchor", "end")
+    .text((t) => (t.length > 16 ? t.slice(0, 15) + "…" : t));
+  svg.append("g").attr("transform", `translate(${m.left},0)`).call(d3.axisLeft(y).ticks(5).tickFormat(fmtCompact)).selectAll("text").attr("fill", "#38bdf8");
+  svg.append("g").attr("transform", `translate(${width - m.right},0)`).call(d3.axisRight(yPct).ticks(5).tickFormat((v) => `${v}%`)).selectAll("text").attr("fill", "#f59e0b");
+
+  // 80% threshold line
+  svg.append("line").attr("x1", m.left).attr("x2", width - m.right).attr("y1", yPct(80)).attr("y2", yPct(80))
+    .attr("stroke", "#f43f5e").attr("stroke-dasharray", "5,4").attr("stroke-opacity", 0.8);
+
+  svg.append("g").selectAll("rect").data(pareto).join("rect")
+    .attr("x", (d) => x(d.category)).attr("y", (d) => y(d.amount))
+    .attr("width", x.bandwidth()).attr("height", (d) => Math.max(0, y(0) - y(d.amount)))
+    .attr("fill", (d) => (d.cum_pct <= 82 ? "#38bdf8" : "#64748b")).attr("rx", 4).style("cursor", "pointer")
+    .on("mousemove", (evt, d) => showTip(evt, `<strong>${escapeHtml(d.category)}</strong><br/>Spend: ${fmtINR(d.amount)}<br/>Cumulative Share: <span class="warn">${d.cum_pct}%</span><br/><em style="color:#8fa1c2">Click to drill down</em>`))
+    .on("mouseleave", hideTip)
+    .on("click", (_, d) => jumpToCategoryDrilldown(d.category));
+
+  const cumLine = d3.line().x((d) => x(d.category) + x.bandwidth() / 2).y((d) => yPct(d.cum_pct)).curve(d3.curveMonotoneX);
+  svg.append("path").datum(pareto).attr("fill", "none").attr("stroke", "#f59e0b").attr("stroke-width", 2.4).attr("d", cumLine);
+  svg.append("g").selectAll("circle").data(pareto).join("circle")
+    .attr("cx", (d) => x(d.category) + x.bandwidth() / 2).attr("cy", (d) => yPct(d.cum_pct))
+    .attr("r", 3.8).attr("fill", "#f59e0b");
+}
+
+function drawCategoryTrendsChart(trends, years) {
+  const el = document.getElementById("chart-cat-trends");
+  if (!el) return;
+  el.innerHTML = "";
+  if (!trends.length || !years.length) { el.innerHTML = "<p class='card-hint'>No trend data.</p>"; return; }
+
+  const width = Math.max(el.clientWidth, 680);
+  const height = 320;
+  const m = { top: 30, right: 20, bottom: 34, left: 66 };
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+
+  const x = d3.scalePoint().domain(years.map(String)).range([m.left, width - m.right]);
+  const maxY = d3.max(trends, (tr) => d3.max(tr.series, (d) => d.value)) || 1;
+  const y = d3.scaleLinear().domain([0, maxY * 1.12]).nice().range([height - m.bottom, m.top]);
+
+  svg.append("g").attr("transform", `translate(0,${height - m.bottom})`).call(d3.axisBottom(x)).selectAll("text").attr("fill", "#94a3b8").style("font-size", "10px");
+  svg.append("g").attr("transform", `translate(${m.left},0)`).call(d3.axisLeft(y).ticks(5).tickFormat(fmtCompact)).selectAll("text").attr("fill", "#94a3b8");
+
+  const line = d3.line().x((d) => x(String(d.year))).y((d) => y(d.value)).curve(d3.curveMonotoneX);
+  const lg = svg.append("g").attr("transform", `translate(${m.left}, 12)`);
+
+  trends.forEach((tr, i) => {
+    const col = PALETTE[i % PALETTE.length];
+    svg.append("path").datum(tr.series).attr("fill", "none").attr("stroke", col).attr("stroke-width", 2.2).attr("d", line);
+    svg.append("g").selectAll("circle").data(tr.series).join("circle")
+      .attr("cx", (d) => x(String(d.year))).attr("cy", (d) => y(d.value)).attr("r", 3).attr("fill", col)
+      .on("mousemove", (evt, d) => showTip(evt, `<strong>${escapeHtml(tr.category)} (${d.year})</strong><br/>${fmtINR(d.value)}`))
+      .on("mouseleave", hideTip);
+
+    const g = lg.append("g").attr("transform", `translate(${i * 125}, 0)`).style("cursor", "pointer")
+      .on("click", () => jumpToCategoryDrilldown(tr.category));
+    g.append("rect").attr("width", 9).attr("height", 9).attr("y", -7).attr("fill", col).attr("rx", 2);
+    g.append("text").attr("x", 13).attr("y", 1).attr("fill", "#cbd5e1").style("font-size", "10px")
+      .text(tr.category.length > 14 ? tr.category.slice(0, 13) + "…" : tr.category);
+  });
+}
+
+function drawTxBucketsChart(buckets) {
+  const el = document.getElementById("chart-tx-hist");
+  if (!el) return;
+  el.innerHTML = "";
+  if (!buckets.length) return;
+
+  const width = Math.max(el.clientWidth, 480);
+  const height = 320;
+  const m = { top: 24, right: 62, bottom: 42, left: 56 };
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+
+  const x = d3.scaleBand().domain(buckets.map((d) => d.bucket)).range([m.left, width - m.right]).padding(0.24);
+  const yCnt = d3.scaleLinear().domain([0, (d3.max(buckets, (d) => d.count) || 1) * 1.15]).nice().range([height - m.bottom, m.top]);
+  const yTot = d3.scaleLinear().domain([0, (d3.max(buckets, (d) => d.total) || 1) * 1.15]).nice().range([height - m.bottom, m.top]);
+
+  svg.append("g").attr("transform", `translate(0,${height - m.bottom})`).call(d3.axisBottom(x)).selectAll("text").attr("fill", "#94a3b8").style("font-size", "10px");
+  svg.append("g").attr("transform", `translate(${m.left},0)`).call(d3.axisLeft(yCnt).ticks(5)).selectAll("text").attr("fill", "#38bdf8");
+  svg.append("g").attr("transform", `translate(${width - m.right},0)`).call(d3.axisRight(yTot).ticks(5).tickFormat(fmtCompact)).selectAll("text").attr("fill", "#f59e0b");
+
+  svg.append("g").selectAll("rect").data(buckets).join("rect")
+    .attr("x", (d) => x(d.bucket)).attr("y", (d) => yCnt(d.count))
+    .attr("width", x.bandwidth()).attr("height", (d) => Math.max(0, yCnt(0) - yCnt(d.count)))
+    .attr("fill", "#38bdf8").attr("fill-opacity", 0.78).attr("rx", 4)
+    .on("mousemove", (evt, d) => showTip(evt, `<strong>${d.bucket}</strong><br/>Transactions: <span class="info">${d.count.toLocaleString()}</span><br/>Total Spend: <span class="warn">${fmtINR(d.total)}</span>`))
+    .on("mouseleave", hideTip);
+
+  const line = d3.line().x((d) => x(d.bucket) + x.bandwidth() / 2).y((d) => yTot(d.total)).curve(d3.curveMonotoneX);
+  svg.append("path").datum(buckets).attr("fill", "none").attr("stroke", "#f59e0b").attr("stroke-width", 2.4).attr("d", line);
+  svg.append("g").selectAll("circle").data(buckets).join("circle")
+    .attr("cx", (d) => x(d.bucket) + x.bandwidth() / 2).attr("cy", (d) => yTot(d.total))
+    .attr("r", 4).attr("fill", "#f59e0b");
+}
+
+function drawAssetsDebtChart(series) {
+  const el = document.getElementById("chart-assets-debt");
+  if (!el) return;
+  el.innerHTML = "";
+  if (!series.length) return;
+
+  const width = Math.max(el.clientWidth, 680);
+  const height = 290;
+  const m = { top: 22, right: 20, bottom: 36, left: 66 };
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+
+  const x = d3.scalePoint().domain(series.map((d) => d.ym)).range([m.left, width - m.right]);
+  const maxY = d3.max(series, (d) => Math.max(d.assets, d.debt)) || 1;
+  const y = d3.scaleLinear().domain([0, maxY * 1.12]).nice().range([height - m.bottom, m.top]);
+
+  const step = Math.max(1, Math.ceil(series.length / 10));
+  svg.append("g").attr("transform", `translate(0,${height - m.bottom})`)
+    .call(d3.axisBottom(x).tickValues(series.filter((_, i) => i % step === 0).map((d) => d.ym)))
+    .selectAll("text").attr("fill", "#94a3b8").style("font-size", "10px");
+  svg.append("g").attr("transform", `translate(${m.left},0)`).call(d3.axisLeft(y).ticks(5).tickFormat(fmtCompact)).selectAll("text").attr("fill", "#94a3b8");
+
+  const areaA = d3.area().x((d) => x(d.ym)).y0(y(0)).y1((d) => y(d.assets)).curve(d3.curveMonotoneX);
+  const areaD = d3.area().x((d) => x(d.ym)).y0(y(0)).y1((d) => y(d.debt)).curve(d3.curveMonotoneX);
+  svg.append("path").datum(series).attr("fill", "#10b981").attr("fill-opacity", 0.28).attr("stroke", "#10b981").attr("stroke-width", 2).attr("d", areaA);
+  svg.append("path").datum(series).attr("fill", "#f43f5e").attr("fill-opacity", 0.32).attr("stroke", "#f43f5e").attr("stroke-width", 2).attr("d", areaD);
+
+  svg.append("g").selectAll("circle").data(series).join("circle")
+    .attr("cx", (d) => x(d.ym)).attr("cy", (d) => y(d.assets)).attr("r", 2.8).attr("fill", "#10b981")
+    .on("mousemove", (evt, d) => showTip(evt, `<strong>${d.ym}</strong><br/>Liquid Assets: <span class="pos">${fmtINR(d.assets)}</span><br/>Credit Card Debt: <span class="neg">${fmtINR(d.debt)}</span><br/>Net Worth: <span class="info">${fmtINR(d.net)}</span>`))
+    .on("mouseleave", hideTip);
+}
+
+/* ---------- D3 GALLERY CHARTS ---------- */
+function drawCirclePack(focusNode) {
+  const el = document.getElementById("chart-drilldown");
+  el.innerHTML = "";
+  const kids = focusNode.children || [];
+  if (!kids.length) { el.innerHTML = "<p class='card-hint'>No items at this level.</p>"; return; }
+
+  const width = Math.max(el.clientWidth, 620);
+  const height = 470;
+  const sub = d3.hierarchy({ name: focusNode.data.name, children: kids.map((c) => c.data) })
+    .sum((d) => d.value || 0).sort((a, b) => b.value - a.value);
+  d3.pack().size([width, height]).padding(4)(sub);
+
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+  const nodes = sub.descendants().filter((d) => d.depth > 0 && d.depth <= 2);
+
+  const g = svg.selectAll("g").data(nodes).join("g")
+    .attr("transform", (d) => `translate(${d.x},${d.y})`).style("cursor", "pointer")
+    .on("mousemove", (evt, d) => showTip(evt, `<strong>${escapeHtml(d.data.name)}</strong><br/>${fmtINR(d.value)}<br/><em style="color:#8fa1c2">Click to drill down</em>`))
+    .on("mouseleave", hideTip)
+    .on("click", (_, d) => {
+      const path = d.ancestors().reverse().slice(1).map((x) => x.data.name);
+      let cur = focusNode;
+      for (const nm of path) {
+        const nxt = (cur.children || []).find((c) => c.data.name === nm);
+        if (nxt) cur = nxt;
+      }
+      handleDrillSelect(cur);
+    });
+
+  g.append("circle")
+    .attr("r", (d) => d.r)
+    .attr("fill", (d) => { let a = d; while (a.depth > 1) a = a.parent; const idx = (sub.children || []).indexOf(a); return PALETTE[Math.max(0, idx) % PALETTE.length]; })
+    .attr("fill-opacity", (d) => (d.depth === 1 ? 0.25 : 0.78))
+    .attr("stroke", (d) => { let a = d; while (a.depth > 1) a = a.parent; const idx = (sub.children || []).indexOf(a); return PALETTE[Math.max(0, idx) % PALETTE.length]; })
+    .attr("stroke-width", (d) => (d.depth === 1 ? 1.8 : 0.8));
+
+  g.filter((d) => d.depth === 1 && d.r > 26).append("text")
+    .attr("text-anchor", "middle").attr("dy", "-0.2em").attr("fill", "#f8fafc")
+    .style("font-size", "11px").style("font-weight", "700").style("pointer-events", "none")
+    .text((d) => d.data.name.slice(0, Math.max(4, Math.floor(d.r / 3.8))));
+  g.filter((d) => d.depth === 1 && d.r > 32).append("text")
+    .attr("text-anchor", "middle").attr("dy", "1.1em").attr("fill", "#cbd5e1")
+    .style("font-size", "10px").style("pointer-events", "none")
+    .text((d) => fmtCompact(d.value));
+}
+
+async function renderGallery() {
+  const g = await apiGet(`/api/d3-gallery?${queryParams()}`);
+  drawStreamgraph(g.streamgraph || [], g.stream_keys || []);
+  drawRadialSeasonality(g.radial || []);
+  drawSlopegraph(g.slopegraph || []);
+  drawCalendarGrid(g.calendar_year, g.calendar_days || []);
+  drawChordDiagram(g.chord || {});
+  drawDumbbellChart(g.dumbbell || []);
+  drawNormalizedShareChart(g.streamgraph || [], g.stream_keys || []);
+  drawYearlyBoxplots(g.boxplots || []);
+}
+
+function drawStreamgraph(rows, keys) {
+  const el = document.getElementById("chart-streamgraph");
+  if (!el) return;
+  el.innerHTML = "";
+  if (!rows.length || !keys.length) return;
+
+  const width = Math.max(el.clientWidth, 720);
+  const height = 350;
+  const m = { top: 32, right: 20, bottom: 32, left: 20 };
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+
+  const stack = d3.stack().keys(keys).offset(d3.stackOffsetWiggle).order(d3.stackOrderInsideOut);
+  const series = stack(rows);
+
+  const x = d3.scalePoint().domain(rows.map((r) => String(r.year))).range([m.left, width - m.right]);
+  const y = d3.scaleLinear()
+    .domain([d3.min(series, (s) => d3.min(s, (d) => d[0])) || 0, d3.max(series, (s) => d3.max(s, (d) => d[1])) || 1])
+    .range([height - m.bottom, m.top]);
+
+  const area = d3.area().x((d) => x(String(d.data.year))).y0((d) => y(d[0])).y1((d) => y(d[1])).curve(d3.curveBasis);
+
+  svg.append("g").attr("transform", `translate(0,${height - m.bottom})`).call(d3.axisBottom(x)).selectAll("text").attr("fill", "#94a3b8").style("font-size", "11px");
+
+  svg.append("g").selectAll("path").data(series).join("path")
+    .attr("d", area).attr("fill", (_, i) => PALETTE[i % PALETTE.length]).attr("fill-opacity", 0.84)
+    .style("cursor", "pointer")
+    .on("mouseenter", function () { d3.select(this).attr("fill-opacity", 1); })
+    .on("mousemove", (evt, s) => {
+      const tot = d3.sum(s, (d) => d.data[s.key] || 0);
+      showTip(evt, `<strong>${escapeHtml(s.key)}</strong><br/>All-Time Total: ${fmtINR(tot)}<br/><em style="color:#8fa1c2">Click to drill down</em>`);
+    })
+    .on("mouseleave", function () { d3.select(this).attr("fill-opacity", 0.84); hideTip(); })
+    .on("click", (_, s) => jumpToCategoryDrilldown(s.key));
+
+  const lg = svg.append("g").attr("transform", `translate(${m.left}, 14)`);
+  keys.forEach((k, i) => {
+    const g = lg.append("g").attr("transform", `translate(${i * 118}, 0)`).style("cursor", "pointer").on("click", () => jumpToCategoryDrilldown(k));
+    g.append("rect").attr("width", 9).attr("height", 9).attr("y", -7).attr("fill", PALETTE[i % PALETTE.length]).attr("rx", 2);
+    g.append("text").attr("x", 13).attr("y", 1).attr("fill", "#cbd5e1").style("font-size", "10px").text(k.length > 13 ? k.slice(0, 12) + "…" : k);
+  });
+}
+
+function drawRadialSeasonality(radial) {
+  const el = document.getElementById("chart-radial");
+  if (!el) return;
+  el.innerHTML = "";
+  if (!radial.length) return;
+
+  const width = Math.max(el.clientWidth, 420);
+  const height = 380;
+  const maxR = Math.min(width, height) / 2 - 42;
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+  const g = svg.append("g").attr("transform", `translate(${width / 2},${height / 2})`);
+
+  const maxV = d3.max(radial, (d) => Math.max(d.avg_expense, d.avg_income)) || 1;
+  const r = d3.scaleLinear().domain([0, maxV * 1.1]).range([24, maxR]);
+  const angle = (i) => (i / 12) * Math.PI * 2;
+
+  [0.25, 0.5, 0.75, 1].forEach((f) => {
+    g.append("circle").attr("r", r(maxV * f)).attr("fill", "none").attr("stroke", "#243152").attr("stroke-dasharray", "3,3");
+  });
+
+  radial.forEach((d, i) => {
+    const a = angle(i) - Math.PI / 2;
+    g.append("line").attr("x1", 0).attr("y1", 0).attr("x2", Math.cos(a) * maxR).attr("y2", Math.sin(a) * maxR).attr("stroke", "#1e293b");
+    g.append("text")
+      .attr("x", Math.cos(a) * (maxR + 18)).attr("y", Math.sin(a) * (maxR + 18) + 4)
+      .attr("text-anchor", "middle").attr("fill", "#94a3b8").style("font-size", "11px").text(d.label);
+  });
+
+  const closed = [...radial, radial[0]];
+  const areaInc = d3.areaRadial().angle((_, i) => angle(i % 12)).innerRadius(24).outerRadius((d) => r(d.avg_income)).curve(d3.curveCardinalClosed);
+  const areaExp = d3.areaRadial().angle((_, i) => angle(i % 12)).innerRadius(24).outerRadius((d) => r(d.avg_expense)).curve(d3.curveCardinalClosed);
+
+  g.append("path").datum(closed).attr("d", areaInc).attr("fill", "#10b981").attr("fill-opacity", 0.22).attr("stroke", "#10b981").attr("stroke-width", 2);
+  g.append("path").datum(closed).attr("d", areaExp).attr("fill", "#f43f5e").attr("fill-opacity", 0.28).attr("stroke", "#f43f5e").attr("stroke-width", 2.2);
+
+  radial.forEach((d, i) => {
+    const a = angle(i) - Math.PI / 2;
+    g.append("circle").attr("cx", Math.cos(a) * r(d.avg_expense)).attr("cy", Math.sin(a) * r(d.avg_expense))
+      .attr("r", 4).attr("fill", "#f43f5e").style("cursor", "pointer")
+      .on("mousemove", (evt) => showTip(evt, `<strong>${d.label} (All-Time Avg)</strong><br/>Avg Income: <span class="pos">${fmtINR(d.avg_income)}</span><br/>Avg Expense: <span class="neg">${fmtINR(d.avg_expense)}</span>`))
+      .on("mouseleave", hideTip);
+  });
+}
+
+function drawSlopegraph(items) {
+  const el = document.getElementById("chart-slope");
+  if (!el) return;
+  el.innerHTML = "";
+  if (!items.length) return;
+
+  const width = Math.max(el.clientWidth, 440);
+  const height = 380;
+  const m = { top: 34, right: 145, bottom: 20, left: 145 };
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+
+  const maxV = d3.max(items, (d) => Math.max(d.prior, d.recent)) || 1;
+  const y = d3.scaleLinear().domain([0, maxV * 1.08]).range([height - m.bottom, m.top]);
+  const xL = m.left, xR = width - m.right;
+
+  svg.append("line").attr("x1", xL).attr("x2", xL).attr("y1", m.top).attr("y2", height - m.bottom).attr("stroke", "#334155");
+  svg.append("line").attr("x1", xR).attr("x2", xR).attr("y1", m.top).attr("y2", height - m.bottom).attr("stroke", "#334155");
+  svg.append("text").attr("x", xL).attr("y", 18).attr("text-anchor", "middle").attr("fill", "#94a3b8").style("font-size", "11px").style("font-weight", "700").text("Prior 12M");
+  svg.append("text").attr("x", xR).attr("y", 18).attr("text-anchor", "middle").attr("fill", "#38bdf8").style("font-size", "11px").style("font-weight", "700").text("Recent 12M");
+
+  const rows = svg.append("g").selectAll("g").data(items).join("g").style("cursor", "pointer")
+    .on("mousemove", (evt, d) => showTip(evt, `<strong>${escapeHtml(d.category)}</strong><br/>Prior 12M: ${fmtINR(d.prior)}<br/>Recent 12M: ${fmtINR(d.recent)}<br/>Change: <span class="${d.delta > 0 ? "neg" : "pos"}">${d.delta > 0 ? "+" : ""}${fmtINR(d.delta)}</span>`))
+    .on("mouseleave", hideTip)
+    .on("click", (_, d) => jumpToCategoryDrilldown(d.category));
+
+  rows.append("line").attr("x1", xL).attr("y1", (d) => y(d.prior)).attr("x2", xR).attr("y2", (d) => y(d.recent))
+    .attr("stroke", (d) => (d.delta > 0 ? "#f43f5e" : "#10b981")).attr("stroke-width", 2.2).attr("stroke-opacity", 0.85);
+  rows.append("circle").attr("cx", xL).attr("cy", (d) => y(d.prior)).attr("r", 3.8).attr("fill", (d) => (d.delta > 0 ? "#f43f5e" : "#10b981"));
+  rows.append("circle").attr("cx", xR).attr("cy", (d) => y(d.recent)).attr("r", 3.8).attr("fill", (d) => (d.delta > 0 ? "#f43f5e" : "#10b981"));
+
+  rows.append("text").attr("x", xL - 8).attr("y", (d) => y(d.prior) + 3).attr("text-anchor", "end")
+    .attr("fill", "#cbd5e1").style("font-size", "10px").text((d) => `${d.category.slice(0, 14)} ${fmtCompact(d.prior)}`);
+  rows.append("text").attr("x", xR + 8).attr("y", (d) => y(d.recent) + 3).attr("text-anchor", "start")
+    .attr("fill", (d) => (d.delta > 0 ? "#fda4af" : "#6ee7b7")).style("font-size", "10px").style("font-weight", "600")
+    .text((d) => `${fmtCompact(d.recent)} ${d.category.slice(0, 13)}`);
+}
+
+function drawYearlyBoxplots(boxes) {
+  const el = document.getElementById("chart-boxplot");
+  if (!el) return;
+  el.innerHTML = "";
+  if (!boxes.length) return;
+
+  const width = Math.max(el.clientWidth, 720);
+  const height = 340;
+  const m = { top: 20, right: 20, bottom: 34, left: 66 };
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+
+  const x = d3.scaleBand().domain(boxes.map((d) => String(d.year))).range([m.left, width - m.right]).padding(0.35);
+  const maxY = d3.quantile(boxes.map((d) => d.max).sort(d3.ascending), 0.95) || d3.max(boxes, (d) => d.max) || 1;
+  const y = d3.scaleLinear().domain([0, maxY * 1.15]).nice().range([height - m.bottom, m.top]);
+
+  svg.append("g").attr("transform", `translate(0,${height - m.bottom})`).call(d3.axisBottom(x)).selectAll("text").attr("fill", "#94a3b8");
+  svg.append("g").attr("transform", `translate(${m.left},0)`).call(d3.axisLeft(y).ticks(5).tickFormat(fmtCompact)).selectAll("text").attr("fill", "#94a3b8");
+
+  const g = svg.append("g").selectAll("g").data(boxes).join("g").style("cursor", "pointer")
+    .on("mousemove", (evt, d) => showTip(evt, `<strong>${d.year} (${d.months} mos)</strong><br/>Max: <span class="neg">${fmtINR(d.max)}</span><br/>Q75: ${fmtINR(d.q75)}<br/>Median: <span class="info">${fmtINR(d.median)}</span><br/>Q25: ${fmtINR(d.q25)}<br/>Min: <span class="pos">${fmtINR(d.min)}</span>`))
+    .on("mouseleave", hideTip);
+
+  g.append("line")
+    .attr("x1", (d) => x(String(d.year)) + x.bandwidth() / 2).attr("x2", (d) => x(String(d.year)) + x.bandwidth() / 2)
+    .attr("y1", (d) => y(Math.min(d.max, y.domain()[1]))).attr("y2", (d) => y(d.min))
+    .attr("stroke", "#64748b").attr("stroke-width", 1.5);
+
+  g.append("rect")
+    .attr("x", (d) => x(String(d.year))).attr("y", (d) => y(Math.min(d.q75, y.domain()[1])))
+    .attr("width", x.bandwidth()).attr("height", (d) => Math.max(3, y(d.q25) - y(Math.min(d.q75, y.domain()[1]))))
+    .attr("fill", "#38bdf8").attr("fill-opacity", 0.55).attr("stroke", "#38bdf8").attr("rx", 4);
+
+  g.append("line")
+    .attr("x1", (d) => x(String(d.year))).attr("x2", (d) => x(String(d.year)) + x.bandwidth())
+    .attr("y1", (d) => y(Math.min(d.median, y.domain()[1]))).attr("y2", (d) => y(Math.min(d.median, y.domain()[1])))
+    .attr("stroke", "#f59e0b").attr("stroke-width", 2.8);
+}
+
+function drawIcicle(focusNode) {
+  const el = document.getElementById("chart-drilldown");
+  el.innerHTML = "";
+  const kids = focusNode.children || [];
+  if (!kids.length) { el.innerHTML = "<p class='card-hint'>No items at this level.</p>"; return; }
+
+  const width = Math.max(el.clientWidth, 620);
+  const height = 470;
+  const sub = d3.hierarchy({ name: focusNode.data.name, children: kids.map((c) => c.data) })
+    .sum((d) => d.value || 0).sort((a, b) => b.value - a.value);
+  d3.partition().size([height, width]).padding(2)(sub);
+
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+  const cells = svg.selectAll("g").data(sub.descendants().filter((d) => d.depth > 0 && d.depth <= 3)).join("g")
+    .attr("transform", (d) => `translate(${d.y0},${d.x0})`).style("cursor", "pointer")
+    .on("mousemove", (evt, d) => showTip(evt, `<strong>${escapeHtml(d.data.name)}</strong><br/>${fmtINR(d.value)}<br/><em style="color:#8fa1c2">Click to drill down</em>`))
+    .on("mouseleave", hideTip)
+    .on("click", (_, d) => {
+      const path = d.ancestors().reverse().slice(1).map((x) => x.data.name);
+      let cur = focusNode;
+      for (const nm of path) {
+        const nxt = (cur.children || []).find((c) => c.data.name === nm);
+        if (nxt) cur = nxt;
+      }
+      handleDrillSelect(cur);
+    });
+
+  cells.append("rect")
+    .attr("width", (d) => Math.max(0, d.y1 - d.y0))
+    .attr("height", (d) => Math.max(0, d.x1 - d.x0))
+    .attr("fill", (d) => { let a = d; while (a.depth > 1) a = a.parent; const idx = (sub.children || []).indexOf(a); return PALETTE[Math.max(0, idx) % PALETTE.length]; })
+    .attr("fill-opacity", (d) => (d.depth === 1 ? 0.88 : d.depth === 2 ? 0.65 : 0.45)).attr("rx", 3);
+
+  cells.append("text").attr("x", 6).attr("y", 14).attr("fill", "#f8fafc").style("font-size", "10px").style("font-weight", "600")
+    .text((d) => (d.x1 - d.x0 > 16 && d.y1 - d.y0 > 55 ? `${d.data.name.slice(0, 14)} (${fmtCompact(d.value)})` : ""));
+}
+
+function drawCalendarGrid(calYear, days) {
+  const el = document.getElementById("chart-calendar-grid");
+  if (!el) return;
+  el.innerHTML = "";
+  const titleEl = document.getElementById("cal-grid-title");
+  if (titleEl) titleEl.textContent = `365-Day Daily Expense Calendar — ${calYear} (D3 Calendar View)`;
+
+  const byDate = new Map(days.map((d) => [d.date, d]));
+  const start = new Date(calYear, 0, 1);
+  const end = new Date(calYear, 11, 31);
+  const allDays = d3.timeDays(start, new Date(calYear + 1, 0, 1));
+  const vals = days.map((d) => d.expense).sort(d3.ascending);
+  const cap = d3.quantile(vals, 0.94) || 1;
+  const color = d3.scaleSequential(d3.interpolateYlOrRd).domain([0, cap]);
+
+  const width = Math.max(el.clientWidth, 820);
+  const left = 36, top = 24;
+  const cell = Math.max(10, Math.min(16, Math.floor((width - left - 16) / 54)));
+  const height = top + cell * 7 + 14;
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+
+  ["Mon", "Wed", "Fri"].forEach((lbl, idx) => {
+    svg.append("text").attr("x", 4).attr("y", top + (idx * 2 + 1) * cell + cell * 0.75)
+      .attr("fill", "#8fa1c2").style("font-size", "10px").text(lbl);
+  });
+  d3.timeMonths(start, end).forEach((dt) => {
+    const wk = d3.timeWeek.count(d3.timeYear(dt), dt);
+    svg.append("text").attr("x", left + wk * cell).attr("y", 14)
+      .attr("fill", "#94a3b8").style("font-size", "10px").text(MONTH_NAMES[dt.getMonth() + 1]);
+  });
+
+  const fmtIso = d3.timeFormat("%Y-%m-%d");
+  svg.append("g").selectAll("rect").data(allDays).join("rect")
+    .attr("x", (d) => left + d3.timeWeek.count(d3.timeYear(d), d) * cell)
+    .attr("y", (d) => top + d.getDay() * cell)
+    .attr("width", cell - 2).attr("height", cell - 2).attr("rx", 2.5)
+    .attr("fill", (d) => { const rec = byDate.get(fmtIso(d)); return rec && rec.expense > 0 ? color(Math.min(rec.expense, cap)) : "#1e293b"; })
+    .style("cursor", (d) => (byDate.has(fmtIso(d)) ? "pointer" : "default"))
+    .on("mousemove", (evt, d) => {
+      const ds = fmtIso(d);
+      const rec = byDate.get(ds);
+      showTip(evt, rec ? `<strong>${ds}</strong><br/>Expense: <span class="neg">${fmtINR(rec.expense)}</span> (${rec.count} txns)<br/><em style="color:#8fa1c2">Click to inspect</em>` : `<strong>${ds}</strong><br/>No expenses`);
+    })
+    .on("mouseleave", hideTip)
+    .on("click", (_, d) => { const ds = fmtIso(d); if (byDate.has(ds)) openDrawer({ date: ds, flow: "expense" }, `Expenses — ${ds}`); });
+}
+
+function drawChordDiagram(chordData) {
+  const el = document.getElementById("chart-chord");
+  if (!el) return;
+  el.innerHTML = "";
+  const accounts = chordData.accounts || [];
+  const matrix = chordData.matrix || [];
+  if (!accounts.length || !matrix.length) { el.innerHTML = "<p class='card-hint'>No transfer flows found.</p>"; return; }
+
+  const width = Math.max(el.clientWidth, 440);
+  const height = 390;
+  const outerR = Math.min(width, height) / 2 - 58;
+  const innerR = outerR - 16;
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+  const g = svg.append("g").attr("transform", `translate(${width / 2},${height / 2})`);
+
+  const chord = d3.chord().padAngle(0.05).sortSubgroups(d3.descending)(matrix);
+  const arc = d3.arc().innerRadius(innerR).outerRadius(outerR);
+  const ribbon = d3.ribbon().radius(innerR - 2);
+
+  g.append("g").selectAll("path").data(chord).join("path")
+    .attr("d", ribbon).attr("fill", (d) => PALETTE[d.source.index % PALETTE.length]).attr("fill-opacity", 0.45)
+    .on("mousemove", (evt, d) => showTip(evt, `<strong>${escapeHtml(accounts[d.source.index])} → ${escapeHtml(accounts[d.target.index])}</strong><br/>${fmtINR(d.source.value)}`))
+    .on("mouseleave", hideTip);
+
+  const grp = g.append("g").selectAll("g").data(chord.groups).join("g").style("cursor", "pointer")
+    .on("click", (_, d) => openDrawer({ account: accounts[d.index], exclude_transfers: "false" }, `Account — ${accounts[d.index]}`));
+
+  grp.append("path").attr("d", arc).attr("fill", (d) => PALETTE[d.index % PALETTE.length])
+    .on("mousemove", (evt, d) => showTip(evt, `<strong>${escapeHtml(accounts[d.index])}</strong><br/>Outgoing Transfers: ${fmtINR(d.value)}<br/><em style="color:#8fa1c2">Click to inspect account</em>`))
+    .on("mouseleave", hideTip);
+
+  grp.append("text").each((d) => { d.angle = (d.startAngle + d.endAngle) / 2; })
+    .attr("dy", "0.35em")
+    .attr("transform", (d) => `rotate(${(d.angle * 180) / Math.PI - 90}) translate(${outerR + 8}) ${d.angle > Math.PI ? "rotate(180)" : ""}`)
+    .attr("text-anchor", (d) => (d.angle > Math.PI ? "end" : "start"))
+    .attr("fill", "#cbd5e1").style("font-size", "10px").text((d) => accounts[d.index].slice(0, 14));
+}
+
+function drawDumbbellChart(items) {
+  const el = document.getElementById("chart-dumbbell");
+  if (!el) return;
+  el.innerHTML = "";
+  if (!items.length) return;
+
+  const width = Math.max(el.clientWidth, 440);
+  const height = 390;
+  const m = { top: 18, right: 24, bottom: 32, left: 145 };
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+
+  const y = d3.scaleBand().domain(items.map((d) => d.category)).range([m.top, height - m.bottom]).padding(0.32);
+  const maxX = d3.max(items, (d) => d.peak_month) || 1;
+  const x = d3.scaleLog().domain([Math.max(100, d3.min(items, (d) => d.avg_month) || 100), maxX * 1.15]).range([m.left, width - m.right]);
+
+  svg.append("g").attr("transform", `translate(0,${height - m.bottom})`).call(d3.axisBottom(x).ticks(4, "~s").tickFormat(fmtCompact)).selectAll("text").attr("fill", "#94a3b8").style("font-size", "10px");
+  svg.append("g").attr("transform", `translate(${m.left - 4},0)`).call(d3.axisLeft(y).tickSize(0)).call((g) => g.select(".domain").remove())
+    .selectAll("text").attr("fill", "#cbd5e1").style("font-size", "10px").text((t) => (t.length > 18 ? t.slice(0, 17) + "…" : t));
+
+  const g = svg.append("g").selectAll("g").data(items).join("g").style("cursor", "pointer")
+    .on("mousemove", (evt, d) => showTip(evt, `<strong>${escapeHtml(d.category)}</strong> (${d.months} active mos)<br/>Avg Active Month: <span class="info">${fmtINR(d.avg_month)}</span><br/>Worst Peak Month: <span class="neg">${fmtINR(d.peak_month)}</span><br/>Spike Ratio: <strong>${(d.peak_month / Math.max(1, d.avg_month)).toFixed(1)}×</strong>`))
+    .on("mouseleave", hideTip)
+    .on("click", (_, d) => jumpToCategoryDrilldown(d.category));
+
+  g.append("line")
+    .attr("x1", (d) => x(Math.max(100, d.avg_month))).attr("x2", (d) => x(Math.max(100, d.peak_month)))
+    .attr("y1", (d) => y(d.category) + y.bandwidth() / 2).attr("y2", (d) => y(d.category) + y.bandwidth() / 2)
+    .attr("stroke", "#475569").attr("stroke-width", 2.5);
+  g.append("circle").attr("cx", (d) => x(Math.max(100, d.avg_month))).attr("cy", (d) => y(d.category) + y.bandwidth() / 2).attr("r", 5).attr("fill", "#38bdf8");
+  g.append("circle").attr("cx", (d) => x(Math.max(100, d.peak_month))).attr("cy", (d) => y(d.category) + y.bandwidth() / 2).attr("r", 5.5).attr("fill", "#f43f5e");
+}
+
+function drawNormalizedShareChart(rows, keys) {
+  const el = document.getElementById("chart-norm-share");
+  if (!el) return;
+  el.innerHTML = "";
+  if (!rows.length || !keys.length) return;
+
+  const width = Math.max(el.clientWidth, 720);
+  const height = 320;
+  const m = { top: 20, right: 20, bottom: 32, left: 52 };
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+
+  const stack = d3.stack().keys(keys).offset(d3.stackOffsetExpand);
+  const series = stack(rows);
+  const x = d3.scalePoint().domain(rows.map((r) => String(r.year))).range([m.left, width - m.right]);
+  const y = d3.scaleLinear().domain([0, 1]).range([height - m.bottom, m.top]);
+  const area = d3.area().x((d) => x(String(d.data.year))).y0((d) => y(isNaN(d[0]) ? 0 : d[0])).y1((d) => y(isNaN(d[1]) ? 0 : d[1])).curve(d3.curveMonotoneX);
+
+  svg.append("g").attr("transform", `translate(0,${height - m.bottom})`).call(d3.axisBottom(x)).selectAll("text").attr("fill", "#94a3b8");
+  svg.append("g").attr("transform", `translate(${m.left},0)`).call(d3.axisLeft(y).ticks(5).tickFormat((v) => `${Math.round(v * 100)}%`)).selectAll("text").attr("fill", "#94a3b8");
+
+  svg.append("g").selectAll("path").data(series).join("path")
+    .attr("d", area).attr("fill", (_, i) => PALETTE[i % PALETTE.length]).attr("fill-opacity", 0.82).style("cursor", "pointer")
+    .on("mousemove", (evt, s) => showTip(evt, `<strong>${escapeHtml(s.key)}</strong><br/>100% Share of Top-8 Wallet<br/><em style="color:#8fa1c2">Click to drill down</em>`))
+    .on("mouseleave", hideTip)
+    .on("click", (_, s) => jumpToCategoryDrilldown(s.key));
+}
+
+function renderBehavioralInsights(behav) {
+  if (!behav || !behav.luxury_audit) return;
+  const lux = behav.luxury_audit;
+  const dl = behav.debt_loyalty || {};
+  const badge = document.getElementById("lux-badge");
+  if (badge) badge.textContent = `${behav.scope_label || "Scope"} · Luxury: ${lux.luxury_pct_income}% of income · Unreturned Loans: ${fmtCompact(dl.total_pending_top)}`;
+  const splitTitle = document.getElementById("lux-split-title");
+  if (splitTitle) splitTitle.textContent = `${behav.scope_label || "Period"} Spending Split: Needs vs. Wealth vs. Obligations vs. Luxury vs. Leaks`;
+
+  const vEl = document.getElementById("lux-verdict");
+  if (vEl) {
+    vEl.className = `issue-card ${lux.luxury_pct_income > 25 ? "high" : lux.luxury_pct_income > 15 ? "medium" : ""}`;
+    vEl.innerHTML = `<strong>Luxury Audit Verdict:</strong> ${escapeHtml(lux.verdict)}`;
+  }
+
+  const leaksEl = document.getElementById("money-leaks-list");
+  if (leaksEl) {
+    leaksEl.innerHTML = (behav.money_leaks || [])
+      .map((lk) => `
+        <div class="issue-card medium">
+          <div style="display:flex;justify-content:space-between;gap:8px;">
+            <strong>${escapeHtml(lk.source)}</strong>
+            <strong class="neg">${fmtINR(lk.amount)}</strong>
+          </div>
+          <div class="kpi-sub">${escapeHtml(lk.detail)}</div>
+        </div>`)
+      .join("");
+  }
+
+  // D3 horizontal bar split for Needs vs Wealth vs Obligations vs Luxury vs Leaks
+  const splitEl = document.getElementById("chart-luxury-split");
+  if (splitEl) {
+    splitEl.innerHTML = "";
+    const bks = lux.buckets_r12 || [];
+    if (bks.length) {
+      const width = Math.max(splitEl.clientWidth, 400);
+      const height = 270;
+      const m = { top: 10, right: 98, bottom: 20, left: 165 };
+      const svg = d3.select(splitEl).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+      const y = d3.scaleBand().domain(bks.map((d) => d.bucket)).range([m.top, height - m.bottom]).padding(0.28);
+      const x = d3.scaleLinear().domain([0, (d3.max(bks, (d) => d.amount) || 1) * 1.08]).range([m.left, width - m.right]);
+      const colMap = {
+        "Essential Needs & Family": "#38bdf8",
+        "Wealth & Assets": "#10b981",
+        "Debt & Major Obligations": "#f59e0b",
+        "Luxury & Discretionary": "#a78bfa",
+        "Pure Money Leaks": "#f43f5e",
+      };
+      svg.append("g").attr("transform", `translate(${m.left - 4},0)`).call(d3.axisLeft(y).tickSize(0))
+        .call((g) => g.select(".domain").remove()).selectAll("text").attr("fill", "#cbd5e1").style("font-size", "11px");
+      const g = svg.append("g").selectAll("g").data(bks).join("g");
+      g.append("rect").attr("x", m.left).attr("y", (d) => y(d.bucket))
+        .attr("width", (d) => Math.max(2, x(d.amount) - m.left)).attr("height", y.bandwidth())
+        .attr("fill", (d) => colMap[d.bucket] || "#38bdf8").attr("rx", 5);
+      g.append("text").attr("x", (d) => x(d.amount) + 6).attr("y", (d) => y(d.bucket) + y.bandwidth() / 2 + 4)
+        .attr("fill", "#e2e8f0").style("font-size", "11px").style("font-weight", "600")
+        .text((d) => `${fmtCompact(d.amount)} (${d.pct}%)`);
+    }
+  }
+
+  const lBody = document.querySelector("#table-loyal tbody");
+  if (lBody) {
+    lBody.innerHTML = (dl.most_loyal || [])
+      .map((b) => `<tr class="clickable" data-p="${escapeHtml(b.person)}"><td><strong>${escapeHtml(b.person)}</strong></td><td class="num">${fmtINR(b.lent)}</td><td class="num pos">${fmtINR(b.returned)}</td><td class="num pos">${b.return_rate}%</td></tr>`)
+      .join("");
+    lBody.querySelectorAll("tr.clickable").forEach((tr) =>
+      tr.addEventListener("click", () => openDrawer({ payee: tr.dataset.p, kind: "loan", exclude_loans: "false", exclude_transfers: "true" }, `Loan Ledger — ${tr.dataset.p}`))
+    );
+  }
+
+  const pBody = document.querySelector("#table-pending tbody");
+  if (pBody) {
+    pBody.innerHTML = (dl.highest_pending || [])
+      .map((b) => `<tr class="clickable" data-p="${escapeHtml(b.person)}"><td><strong>${escapeHtml(b.person)}</strong></td><td class="num">${fmtINR(b.lent)}</td><td class="num neg"><strong>${fmtINR(b.net_pending)}</strong></td><td class="num warn">${b.return_rate}%</td><td>${escapeHtml(b.status)}</td></tr>`)
+      .join("");
+    pBody.querySelectorAll("tr.clickable").forEach((tr) =>
+      tr.addEventListener("click", () => openDrawer({ payee: tr.dataset.p, kind: "loan", exclude_loans: "false", exclude_transfers: "true" }, `Loan Ledger — ${tr.dataset.p}`))
+    );
+  }
+}
+
+const BUCKET_COLORS = { Needs: "#38bdf8", Wants: "#f59e0b", Luxury: "#a78bfa", Savings: "#10b981" };
+let _lastBucketCats = [];
+let _bucketFilter = "ALL";
+
+async function renderBuckets() {
+  const data = await apiGet(`/api/budget-buckets?${queryParams()}`);
+  _lastBucketCats = data.categories || [];
+
+  document.getElementById("bucket-kpis").innerHTML = (data.summary || [])
+    .map((s) => `
+      <div class="kpi" style="border-top: 3px solid ${BUCKET_COLORS[s.bucket] || "#38bdf8"}">
+        <div class="kpi-label">${escapeHtml(s.bucket)}</div>
+        <div class="kpi-value">${fmtINR(s.amount)}</div>
+        <div class="kpi-sub">${s.pct_outflow}% of outflow · ${s.pct_income}% of income</div>
+      </div>`)
+    .join("");
+
+  drawBucketDonut(data.summary || [], data.total_outflow || 1);
+  drawBenchmarkBars(data.benchmark || []);
+  drawBucketYearlyStacked(data.yearly || []);
+  renderBucketTable();
+
+  document.querySelectorAll("#bucket-filter-pills .viz-pill").forEach((btn) => {
+    btn.onclick = () => {
+      document.querySelectorAll("#bucket-filter-pills .viz-pill").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      _bucketFilter = btn.dataset.bk;
+      renderBucketTable();
+    };
+  });
+}
+
+function renderBucketTable() {
+  const tbody = document.querySelector("#table-bucket-cats tbody");
+  if (!tbody) return;
+  const rows = _bucketFilter === "ALL" ? _lastBucketCats : _lastBucketCats.filter((r) => r.bucket === _bucketFilter);
+  tbody.innerHTML = rows
+    .map((r) => `
+      <tr class="clickable" data-cat="${escapeHtml(r.category)}">
+        <td><span class="swatch" style="display:inline-block;margin-right:6px;background:${BUCKET_COLORS[r.bucket]}"></span><strong>${escapeHtml(r.bucket)}</strong></td>
+        <td>${escapeHtml(r.category)}</td>
+        <td class="num">${fmtINR(r.amount)}</td>
+        <td class="num">${r.pct_outflow}%</td>
+        <td class="num">${r.tx_count.toLocaleString()}</td>
+      </tr>`)
+    .join("");
+  tbody.querySelectorAll("tr.clickable").forEach((tr) =>
+    tr.addEventListener("click", () => jumpToCategoryDrilldown(tr.dataset.cat, "expense"))
+  );
+}
+
+function drawBucketDonut(summary, total) {
+  const el = document.getElementById("chart-bucket-donut");
+  if (!el) return;
+  el.innerHTML = "";
+  const data = summary.filter((s) => s.amount > 0);
+  if (!data.length) return;
+
+  const width = Math.max(el.clientWidth, 400);
+  const height = 330;
+  const r = Math.min(width, height) / 2 - 22;
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+  const g = svg.append("g").attr("transform", `translate(${width / 2},${height / 2})`);
+
+  const pie = d3.pie().value((d) => d.amount).sort(null).padAngle(0.02);
+  const arc = d3.arc().innerRadius(r * 0.56).outerRadius(r).cornerRadius(6);
+  const arcH = d3.arc().innerRadius(r * 0.56).outerRadius(r + 8).cornerRadius(6);
+
+  g.append("text").attr("text-anchor", "middle").attr("dy", "-0.4em").attr("fill", "#8fa1c2").style("font-size", "11px").text("TOTAL OUTFLOW");
+  g.append("text").attr("text-anchor", "middle").attr("dy", "0.9em").attr("fill", "#e6edf7").style("font-size", "19px").style("font-weight", "700").text(fmtCompact(total));
+
+  g.selectAll("path").data(pie(data)).join("path")
+    .attr("d", arc).attr("fill", (d) => BUCKET_COLORS[d.data.bucket]).style("cursor", "pointer")
+    .on("mouseenter", function () { d3.select(this).transition().duration(120).attr("d", arcH); })
+    .on("mousemove", (evt, d) => showTip(evt, `<strong>${d.data.bucket}</strong><br/>${fmtINR(d.data.amount)} (${d.data.pct_outflow}%)<br/><em style="color:#8fa1c2">Click to filter table</em>`))
+    .on("mouseleave", function () { d3.select(this).transition().duration(120).attr("d", arc); hideTip(); })
+    .on("click", (_, d) => {
+      _bucketFilter = d.data.bucket;
+      document.querySelectorAll("#bucket-filter-pills .viz-pill").forEach((b) => b.classList.toggle("active", b.dataset.bk === _bucketFilter));
+      renderBucketTable();
+    });
+}
+
+function drawBenchmarkBars(bench) {
+  const el = document.getElementById("chart-bucket-bench");
+  if (!el) return;
+  el.innerHTML = "";
+  if (!bench.length) return;
+
+  const width = Math.max(el.clientWidth, 420);
+  const height = 330;
+  const m = { top: 24, right: 20, bottom: 34, left: 48 };
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+
+  const x0 = d3.scaleBand().domain(bench.map((d) => d.label)).range([m.left, width - m.right]).padding(0.28);
+  const x1 = d3.scaleBand().domain(["actual", "target"]).range([0, x0.bandwidth()]).padding(0.12);
+  const y = d3.scaleLinear().domain([0, Math.max(60, (d3.max(bench, (d) => Math.max(d.actual, d.target)) || 50) * 1.12)]).nice().range([height - m.bottom, m.top]);
+
+  svg.append("g").attr("transform", `translate(0,${height - m.bottom})`).call(d3.axisBottom(x0)).selectAll("text").attr("fill", "#cbd5e1");
+  svg.append("g").attr("transform", `translate(${m.left},0)`).call(d3.axisLeft(y).ticks(5).tickFormat((v) => `${v}%`)).selectAll("text").attr("fill", "#94a3b8");
+
+  const grp = svg.append("g").selectAll("g").data(bench).join("g").attr("transform", (d) => `translate(${x0(d.label)},0)`);
+  grp.append("rect").attr("x", x1("actual")).attr("y", (d) => y(d.actual)).attr("width", x1.bandwidth())
+    .attr("height", (d) => Math.max(0, y(0) - y(d.actual))).attr("fill", (d) => BUCKET_COLORS[d.label]).attr("rx", 4)
+    .on("mousemove", (evt, d) => showTip(evt, `<strong>${d.label}</strong><br/>Your Actual: <strong>${d.actual}%</strong><br/>Target: ${d.target}%`))
+    .on("mouseleave", hideTip);
+  grp.append("rect").attr("x", x1("target")).attr("y", (d) => y(d.target)).attr("width", x1.bandwidth())
+    .attr("height", (d) => Math.max(0, y(0) - y(d.target))).attr("fill", "#475569").attr("fill-opacity", 0.7).attr("rx", 4)
+    .on("mousemove", (evt, d) => showTip(evt, `<strong>${d.label} Target</strong>: ${d.target}%`))
+    .on("mouseleave", hideTip);
+}
+
+function drawBucketYearlyStacked(yearly) {
+  const el = document.getElementById("chart-bucket-yearly");
+  if (!el) return;
+  el.innerHTML = "";
+  if (!yearly.length) return;
+
+  const keys = ["Needs", "Wants", "Luxury", "Savings"];
+  const width = Math.max(el.clientWidth, 700);
+  const height = 330;
+  const m = { top: 26, right: 20, bottom: 34, left: 66 };
+  const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+
+  const stack = d3.stack().keys(keys)(yearly);
+  const x = d3.scaleBand().domain(yearly.map((d) => String(d.year))).range([m.left, width - m.right]).padding(0.24);
+  const y = d3.scaleLinear().domain([0, (d3.max(stack, (s) => d3.max(s, (d) => d[1])) || 1) * 1.08]).nice().range([height - m.bottom, m.top]);
+
+  svg.append("g").attr("transform", `translate(0,${height - m.bottom})`).call(d3.axisBottom(x)).selectAll("text").attr("fill", "#94a3b8");
+  svg.append("g").attr("transform", `translate(${m.left},0)`).call(d3.axisLeft(y).ticks(5).tickFormat(fmtCompact)).selectAll("text").attr("fill", "#94a3b8");
+
+  svg.append("g").selectAll("g").data(stack).join("g").attr("fill", (d) => BUCKET_COLORS[d.key])
+    .selectAll("rect").data((d) => d.map((pt) => ({ ...pt, key: d.key }))).join("rect")
+    .attr("x", (d) => x(String(d.data.year))).attr("y", (d) => y(d[1]))
+    .attr("width", x.bandwidth()).attr("height", (d) => Math.max(0, y(d[0]) - y(d[1]))).attr("rx", 2)
+    .on("mousemove", (evt, d) => showTip(evt, `<strong>${d.data.year} · ${d.key}</strong><br/>${fmtINR(d.data[d.key])}`))
+    .on("mouseleave", hideTip);
+
+  const lg = svg.append("g").attr("transform", `translate(${m.left}, 12)`);
+  keys.forEach((k, i) => {
+    const g = lg.append("g").attr("transform", `translate(${i * 105}, 0)`);
+    g.append("rect").attr("width", 9).attr("height", 9).attr("y", -7).attr("fill", BUCKET_COLORS[k]).attr("rx", 2);
+    g.append("text").attr("x", 13).attr("y", 1).attr("fill", "#cbd5e1").style("font-size", "11px").text(k);
+  });
+}
+
+async function exportFullPdf() {
+  const btn = document.getElementById("btn-pdf");
+  btn.disabled = true;
+  btn.textContent = "Generating PDF...";
+  try {
+    const qs = new URLSearchParams({
+      year: state.year,
+      month: state.month,
+      account: state.account,
+      exclude_transfers: String(state.excludeTransfers),
+      exclude_loans: String(state.excludeLoans),
+      drill_viz: state.drillViz,
+      drill_flow: state.drillFlow,
+      horizon: String(state.fcHorizon),
+      expense_delta_pct: String(state.fcExpDelta),
+      income_delta_pct: String(state.fcIncDelta),
+      robust_outliers: String(state.fcRobust),
+    }).toString();
+    const res = await fetch(`/api/export-pdf?${qs}`);
+    if (!res.ok) throw new Error(await res.text());
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const today = new Date().toISOString().slice(0, 10);
+    a.href = url;
+    a.download = `budgetpulse_report_${today}.pdf`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  } catch (err) {
+    alert(`PDF export failed: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Export Full PDF";
+  }
+}
+
+window.addEventListener("resize", () => {
+  clearTimeout(window.__bpResize);
+  window.__bpResize = setTimeout(() => refreshActiveTab(), 180);
+});
+
+init();
+
