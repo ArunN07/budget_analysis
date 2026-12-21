@@ -20,7 +20,31 @@ const state = {
   fcIncDelta: 0,
   fcRobust: true,
   isPrintMode: false,
+  theme: "dark",
 };
+
+const ICON_SUN = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`;
+const ICON_MOON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`;
+
+function applyTheme(theme, { persist = true, rerender = false } = {}) {
+  const next = theme === "light" ? "light" : "dark";
+  state.theme = next;
+  document.documentElement.dataset.theme = next;
+  if (persist) {
+    try { localStorage.setItem("bp_theme", next); } catch (_) {}
+  }
+  const btn = document.getElementById("btn-theme");
+  const iconEl = document.getElementById("theme-icon");
+  const labelEl = document.getElementById("theme-label");
+  if (iconEl) iconEl.innerHTML = next === "dark" ? ICON_SUN : ICON_MOON;
+  if (labelEl) labelEl.textContent = next === "dark" ? "Light" : "Dark";
+  if (btn) {
+    const tip = next === "dark" ? "Switch to Light Theme" : "Switch to Dark Theme";
+    btn.title = tip;
+    btn.setAttribute("aria-label", tip);
+  }
+  if (rerender) refreshActiveTab();
+}
 
 const fmtINR = (v) => {
   const num = Number(v || 0);
@@ -144,6 +168,10 @@ async function init() {
   const urlP = new URLSearchParams(window.location.search);
   const isPrintMode = urlP.get("print_mode") === "1";
   state.isPrintMode = isPrintMode;
+  const initialTheme = urlP.get("theme") || (() => {
+    try { return localStorage.getItem("bp_theme"); } catch (_) { return null; }
+  })() || "dark";
+  applyTheme(initialTheme, { persist: !isPrintMode, rerender: false });
   if (isPrintMode) {
     document.body.classList.remove("sidebar-open");
     if (urlP.get("year")) state.year = urlP.get("year");
@@ -208,6 +236,10 @@ async function init() {
   };
   document.getElementById("btn-menu")?.addEventListener("click", () => toggleSidebar());
   document.getElementById("btn-menu-close")?.addEventListener("click", () => toggleSidebar(false));
+
+  document.getElementById("btn-theme")?.addEventListener("click", () => {
+    applyTheme(state.theme === "dark" ? "light" : "dark", { persist: true, rerender: true });
+  });
 
   const settingsBtn = document.getElementById("btn-settings");
   const settingsMenu = document.getElementById("settings-menu");
@@ -1077,7 +1109,7 @@ async function renderForecast() {
   document.getElementById("diag-pillars").innerHTML = Object.entries(diag.pillars || {})
     .map(([k, v]) => `
       <div class="pillar-row">
-        <span style="width:96px;color:#94a3b8">${pillarNames[k] || k}</span>
+        <span style="width:96px;color:var(--muted)">${pillarNames[k] || k}</span>
         <div class="pillar-bar"><div class="pillar-fill" style="width:${(v.score / v.max) * 100}%"></div></div>
         <span style="width:36px;text-align:right">${v.score}/${v.max}</span>
       </div>`)
@@ -1089,8 +1121,8 @@ async function renderForecast() {
         (it) => `
       <div class="issue-card ${it.severity}">
         <div><span class="sev-tag sev-${it.severity}">${escapeHtml(it.severity)}</span><strong>${escapeHtml(it.title)}</strong></div>
-        <div style="margin-top:4px;color:#cbd5e1;font-size:13px">${escapeHtml(it.finding)}</div>
-        <div style="margin-top:4px;color:#38bdf8;font-size:12px"><strong>Action:</strong> ${escapeHtml(it.fix)}</div>
+        <div style="margin-top:4px;color:var(--text);font-size:13px">${escapeHtml(it.finding)}</div>
+        <div style="margin-top:4px;color:var(--accent);font-size:12px"><strong>Action:</strong> ${escapeHtml(it.fix)}</div>
       </div>`
       )
       .join("") +
@@ -1277,8 +1309,8 @@ function renderCreditHealth(ch) {
         (f) => `
       <div class="issue-card ${f.severity}">
         <div><span class="sev-tag sev-${f.severity}">${escapeHtml(f.severity)}</span><strong>${escapeHtml(f.title)}</strong></div>
-        <div style="margin-top:4px;color:#cbd5e1;font-size:13px">${escapeHtml(f.finding)}</div>
-        <div style="margin-top:4px;color:#38bdf8;font-size:12px"><strong>Action:</strong> ${escapeHtml(f.fix)}</div>
+        <div style="margin-top:4px;color:var(--text);font-size:13px">${escapeHtml(f.finding)}</div>
+        <div style="margin-top:4px;color:var(--accent);font-size:12px"><strong>Action:</strong> ${escapeHtml(f.fix)}</div>
       </div>`
       )
       .join("") +
@@ -1698,7 +1730,7 @@ function drawAccountsBarChart(accounts) {
           </tr>`;
         })
         .join("") +
-      `<tr style="background:#11182c;font-weight:700">
+      `<tr style="background:var(--bg-elev);font-weight:700">
         <td colspan="2">Net Worth (Assets ${fmtCompact(totalAssets)} − Debt ${fmtCompact(totalDebt)})</td>
         <td class="num ${netWorth >= 0 ? "info" : "neg"}" colspan="2">${fmtINR(netWorth)}</td>
       </tr>`;
@@ -2662,6 +2694,7 @@ async function exportFullPdf() {
       expense_delta_pct: String(state.fcExpDelta),
       income_delta_pct: String(state.fcIncDelta),
       robust_outliers: String(state.fcRobust),
+      theme: state.theme,
     }).toString();
     const res = await fetch(`/api/export-pdf?${qs}`);
     if (!res.ok) throw new Error(await res.text());

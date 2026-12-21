@@ -159,8 +159,8 @@ function renderPcTable() {
       <td class="num">${r.share_pct}%</td>
       <td class="num ${r.yoy_pct > 15 ? "neg" : r.yoy_pct < -5 ? "pos" : ""}">${r.yoy_pct > 0 ? "+" : ""}${r.yoy_pct}%</td>
       <td class="num">${r.cv}%</td>
-      <td style="color:#6ee7b7">${escapeHtml(r.pro)}</td>
-      <td style="color:#fda4af">${escapeHtml(r.con)}</td>
+      <td style="color:var(--green)">${escapeHtml(r.pro)}</td>
+      <td style="color:var(--red)">${escapeHtml(r.con)}</td>
     </tr>`).join("");
   tbody.querySelectorAll("tr.clickable").forEach((tr) =>
     tr.addEventListener("click", () => jumpToCategoryDrilldown(tr.dataset.cat, flowName))
@@ -173,7 +173,7 @@ window.renderEqTab = async function renderEqTab() {
   document.getElementById("eq-kpis").innerHTML = `
     <div class="kpi"><div class="kpi-label">Family &amp; People Care</div><div class="kpi-value info">${fmtINR(k.family_care)}</div><div class="kpi-sub">${k.family_pct}% of income</div></div>
     <div class="kpi"><div class="kpi-label">Social Service &amp; Dharma</div><div class="kpi-value pos">${fmtINR(k.social_service)}</div><div class="kpi-sub">${k.social_pct}% of income</div></div>
-    <div class="kpi"><div class="kpi-label">Religious &amp; Spiritual</div><div class="kpi-value" style="color:#a78bfa">${fmtINR(k.religious_spend)}</div><div class="kpi-sub">${k.religious_pct}% of income</div></div>
+    <div class="kpi"><div class="kpi-label">Religious &amp; Spiritual</div><div class="kpi-value" style="color:var(--violet)">${fmtINR(k.religious_spend)}</div><div class="kpi-sub">${k.religious_pct}% of income</div></div>
     <div class="kpi"><div class="kpi-label">Wealth &amp; Protection</div><div class="kpi-value pos">${fmtINR(k.wealth_built)}</div><div class="kpi-sub">${k.wealth_pct}% of income</div></div>
     <div class="kpi"><div class="kpi-label">EQ &amp; Purpose Score</div><div class="kpi-value info">${data.eq_score} / 100</div><div class="kpi-sub">5-pillar balance</div></div>
   `;
@@ -292,8 +292,8 @@ window.renderCoachTab = async function renderCoachTab() {
         <div><span class="pill">${escapeHtml(a.horizon)}</span><strong>${escapeHtml(a.title)}</strong></div>
         <strong class="pos">Impact: ${fmtINR(a.annual_impact)} / yr (Effort ${a.effort}/10)</strong>
       </div>
-      <div style="margin-top:5px;color:#cbd5e1;font-size:13px"><strong>Now:</strong> ${escapeHtml(a.current)} → <strong>Target:</strong> ${escapeHtml(a.target)}</div>
-      <div style="margin-top:4px;color:#94a3b8;font-size:12px">${escapeHtml(a.why)}</div>
+      <div style="margin-top:5px;color:var(--text);font-size:13px"><strong>Now:</strong> ${escapeHtml(a.current)} → <strong>Target:</strong> ${escapeHtml(a.target)}</div>
+      <div style="margin-top:4px;color:var(--muted);font-size:12px">${escapeHtml(a.why)}</div>
     </div>`).join("");
 };
 const _PANEL_SUMMARIES = {
@@ -409,8 +409,8 @@ window.renderCfpTab = async function renderCfpTab() {
   document.getElementById("cfp-memo").innerHTML = (data.memo || []).map((m) => `
     <div class="issue-card ${m.status === "good" ? "" : m.status}" style="${m.status === "good" ? "border-left-color:#10b981" : ""}">
       <div><strong>${escapeHtml(m.pillar)}</strong></div>
-      <div style="margin-top:4px;color:#cbd5e1;font-size:13px">${escapeHtml(m.detail)}</div>
-      <div style="margin-top:4px;color:#38bdf8;font-size:12px"><strong>CFP Recommendation:</strong> ${escapeHtml(m.action)}</div>
+      <div style="margin-top:4px;color:var(--text);font-size:13px">${escapeHtml(m.detail)}</div>
+      <div style="margin-top:4px;color:var(--accent);font-size:12px"><strong>CFP Recommendation:</strong> ${escapeHtml(m.action)}</div>
     </div>`).join("");
 };
 
