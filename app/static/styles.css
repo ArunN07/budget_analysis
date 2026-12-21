@@ -205,6 +205,34 @@ body.sidebar-open .container { margin-left: 260px; max-width: calc(100% - 260px)
 .menu-item:hover { background: var(--card-hover); color: var(--accent); }
 .menu-item:disabled { opacity: 0.5; cursor: not-allowed; }
 .menu-sub { font-size: 11px; font-weight: 400; color: var(--muted); }
+.menu-divider { height: 1px; background: var(--border); margin: 4px 6px; }
+
+.modal-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.58); z-index: 90; display: none; }
+.modal-backdrop.open { display: block; }
+.modal-box {
+  position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  width: min(760px, 94vw); max-height: 88vh; overflow: hidden;
+  background: var(--card); color: var(--text); border: 1px solid var(--border);
+  border-radius: var(--radius); box-shadow: var(--shadow-menu);
+  z-index: 95; display: none; flex-direction: column;
+}
+.modal-box.open { display: flex; }
+.modal-head {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  padding: 14px 18px; border-bottom: 1px solid var(--border);
+}
+.modal-tabs { display: flex; gap: 8px; padding: 10px 18px 0; }
+.modal-body { padding: 14px 18px 18px; overflow-y: auto; flex: 1; }
+.map-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+.m-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.m-field select, .m-field input {
+  background: var(--bg-elev); color: var(--text); border: 1px solid var(--border);
+  border-radius: 8px; padding: 7px 9px; font-size: 13px; outline: none; width: 100%;
+}
+.m-field select:focus, .m-field input:focus { border-color: var(--accent); }
+.modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; }
+.modal-msg { margin-top: 10px; font-size: 12.5px; color: var(--accent); min-height: 18px; }
+.modal-msg.err { color: var(--red); }
 
 .kpi-grid {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(205px, 1fr));
@@ -416,7 +444,7 @@ body.printing-all-pages .print-section-title {
     width: 100% !important; min-height: 100% !important;
     margin: 0 !important; padding: 22px 26px !important; font-size: 12px !important;
   }
-  .topbar, .sidebar, .sidebar-backdrop, .settings-menu, .slider-bar, .viz-pills, .drawer, .drawer-backdrop, .d3-tooltip { display: none !important; }
+  .topbar, .sidebar, .sidebar-backdrop, .settings-menu, .slider-bar, .viz-pills, .drawer, .drawer-backdrop, .modal-backdrop, .modal-box, .d3-tooltip { display: none !important; }
   .container, body.sidebar-open .container { margin-left: 0 !important; max-width: 100% !important; width: 100% !important; padding: 0 !important; }
   .print-banner {
     background: var(--print-banner-bg) !important;

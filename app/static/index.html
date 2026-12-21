@@ -73,6 +73,15 @@
             <span>Full Sync</span>
             <span class="menu-sub">Re-download all 20 accounts</span>
           </button>
+          <div class="menu-divider"></div>
+          <button id="btn-import-csv" class="menu-item">
+            <span>Import Generic CSV</span>
+            <span class="menu-sub">Load any bank or finance CSV (isolated)</span>
+          </button>
+          <button id="btn-data-source" class="menu-item">
+            <span>Data Source &amp; Currency</span>
+            <span class="menu-sub">Switch BudgetPulse ↔ CSV · INR/USD/EUR/GBP</span>
+          </button>
         </div>
       </div>
     </div>
@@ -936,9 +945,63 @@
     </div>
   </aside>
 
+  <div id="generic-modal-backdrop" class="modal-backdrop"></div>
+  <div id="generic-modal" class="modal-box" role="dialog" aria-modal="true" aria-labelledby="generic-modal-title">
+    <div class="modal-head">
+      <div>
+        <strong id="generic-modal-title">Generic CSV &amp; Data Source</strong>
+        <div class="card-hint">BudgetPulse data &amp; sync remain untouched — Generic CSV runs in an isolated ledger.</div>
+      </div>
+      <button id="generic-modal-close" class="icon-btn" title="Close">&times;</button>
+    </div>
+    <div class="modal-tabs">
+      <button class="viz-pill active" data-mtab="import">Import Any CSV</button>
+      <button class="viz-pill" data-mtab="source">Data Source &amp; Currency</button>
+    </div>
+    <div id="mtab-import" class="modal-body">
+      <div class="map-grid">
+        <label class="m-field"><span>Select CSV File</span><input id="csv-file-input" type="file" accept=".csv,text/csv" /></label>
+        <label class="m-field"><span>Currency Preset</span><select id="csv-currency"><option value="INR">INR ₹ (Indian k/L/Cr)</option><option value="USD">USD $ (k/M/B)</option><option value="EUR">EUR € (k/M/B)</option><option value="GBP">GBP £ (k/M/B)</option></select></label>
+      </div>
+      <div id="csv-mapper-area" style="display:none;margin-top:12px;">
+        <div class="map-grid">
+          <label class="m-field"><span>Amount Mode</span><select id="map-amt-mode"><option value="single">Single Signed Amount</option><option value="split">Separate Debit / Credit Columns</option></select></label>
+          <label class="m-field"><span>Date Format</span><select id="map-date-fmt"><option value="AUTO">Auto-Detect</option><option value="YMD">YYYY-MM-DD</option><option value="DMY">DD/MM/YYYY</option><option value="MDY">MM/DD/YYYY</option></select></label>
+          <label class="m-field"><span>Date Column *</span><select id="map-date"></select></label>
+          <label class="m-field" id="wrap-map-amount"><span>Amount Column *</span><select id="map-amount"></select></label>
+          <label class="m-field" id="wrap-map-debit" style="display:none;"><span>Debit / Outflow Column</span><select id="map-debit"></select></label>
+          <label class="m-field" id="wrap-map-credit" style="display:none;"><span>Credit / Inflow Column</span><select id="map-credit"></select></label>
+          <label class="m-field"><span>Category Column</span><select id="map-category"></select></label>
+          <label class="m-field"><span>Description Column</span><select id="map-description"></select></label>
+          <label class="m-field"><span>Account Column</span><select id="map-account"></select></label>
+          <label class="m-field"><span>Default Account Name</span><input id="map-default-account" type="text" value="Primary Account" /></label>
+          <label class="m-field"><span>Payee / Merchant Column</span><select id="map-payee"></select></label>
+          <label class="m-field"><span>Note Column</span><select id="map-note"></select></label>
+        </div>
+        <label class="toggle-chip" style="margin-top:10px;"><input type="checkbox" id="map-invert" /> Invert Amount Sign (check if expenses are positive numbers)</label>
+        <div id="csv-preview-wrap" class="table-wrap" style="max-height:160px;margin-top:10px;"></div>
+        <div class="modal-actions">
+          <button id="btn-commit-csv" class="btn">Import &amp; Load Generic CSV</button>
+        </div>
+      </div>
+      <div id="csv-status-msg" class="modal-msg"></div>
+    </div>
+    <div id="mtab-source" class="modal-body" style="display:none;">
+      <div class="map-grid">
+        <label class="m-field"><span>Active Data Source</span><select id="src-select"><option value="budgetpulse">BudgetPulse (Live Sync)</option><option value="imported_csv">Imported Generic CSV</option></select></label>
+        <label class="m-field"><span>Currency &amp; Numbering</span><select id="src-currency"><option value="INR">INR ₹ (Indian k/L/Cr)</option><option value="USD">USD $ (k/M/B)</option><option value="EUR">EUR € (k/M/B)</option><option value="GBP">GBP £ (k/M/B)</option></select></label>
+      </div>
+      <div class="modal-actions">
+        <button id="btn-save-source" class="btn">Save &amp; Switch</button>
+      </div>
+      <div id="src-status-msg" class="modal-msg"></div>
+    </div>
+  </div>
+
   <div id="tooltip" class="d3-tooltip"></div>
   <script src="/static/app.js"></script>
   <script src="/static/deep_tabs.js"></script>
+  <script src="/static/generic_import.js"></script>
 </body>
 </html>
 

@@ -56,19 +56,21 @@ sequenceDiagram
     BP-->>API: Live Opening & Current Balances
     API->>API: Diff against data/account_initial_balances.csv
     loop Only Accounts Whose Balance Changed
-        API->>BP: POST /tools/export_submit (account=<id>)
-        BP-->>API: Per-Account CSV
+        API->>BP: POST /tools/export_submit (account=<id>, transaction=expense)
+        BP-->>API: Per-Account Expense CSV
+        API->>BP: POST /tools/export_submit (account=<id>, transaction=income)
+        BP-->>API: Per-Account Income CSV
     end
     API->>API: Merge CSVs & engine.reload()
     API-->>UI: {updated_accounts, elapsed_sec}
     UI->>API: Refresh Active Tab + ML Models
 
     User->>UI: Click ⚙ → Export Full PDF
-    UI->>API: GET /api/export-pdf?year=...&month=...
+    UI->>API: GET /api/export-pdf?theme=dark|light&year=...&month=...
     API->>Chrome: Launch --headless=new --user-data-dir=<tmp>
-    Chrome->>API: GET /?print_mode=1 + all /api/* endpoints
+    Chrome->>API: GET /?print_mode=1&theme=dark|light + all /api/* endpoints
     API-->>Chrome: Live JSON & Offline D3 v7 Assets
-    Chrome-->>API: Widescreen Vector PDF (Dark Obsidian)
+    Chrome-->>API: Widescreen Vector PDF (Active Theme)
     API-->>UI: Download budgetpulse_report_YYYY-MM-DD.pdf
 ```
 
@@ -76,16 +78,19 @@ sequenceDiagram
 
 | Path | Responsibility |
 |---|---|
-| `export_budgetpulse.py` | Smart & Full sync CLI (`budget-export`); CakePHP auth, per-account partitioning, Windows SSPI fallback, balance extraction, CSV merging |
-| `app/analytics.py` | `BudgetEngine`: CSV loader, global filter engine (`year`, `month`, `account`, `transfers`, `loans`), 4-level drilldown tree, 4-pillar buckets, daily/heatmap/D3 gallery data |
+| `export_budgetpulse.py` | Smart & Full sync CLI (`budget-export`); CakePHP auth, per-account split `expense` + `income` export, Windows SSPI fallback, balance extraction, CSV merging |
+| `app/profile.py` | Externalized `FinanceProfile` (`data/profile.json`), currency/locale presets (`INR`/`USD`/`EUR`/`GBP`), configurable taxonomy & isolated data-source switching |
+| `app/adapters.py` | Pluggable Generic CSV adapter (`inspect_csv`, `normalize_csv_to_canonical`) supporting single signed or split Debit/Credit bank statements → `data/imported_ledger.csv` |
+| `app/analytics.py` | `BudgetEngine`: CSV loader, profile-driven classification & dynamic account synthesis, global filter engine, 4-level drilldown tree, 4-pillar buckets, daily/heatmap/D3 gallery data |
 | `app/ml_engine.py` | Auto-tuned Holt-Winters + MAD outlier winsorization, 500-path Monte Carlo, K-Means++ clustering, Pearson correlations, Credit Card Health, Debt Loyalty & Luxury Audit |
 | `app/deep_insights.py` | Loan Utilization ML, Category Pros & Cons (A/B/C), EQ/Values/Purpose, Self-Improvement Coach, Time-Series Signals (Rolling 12M, Depletion Curve, Momentum), CFP Wealth Advisory |
-| `app/server.py` | FastAPI app (`budget-app`), 21 REST endpoints, live `/api/sync`, and cross-platform headless Chrome/Edge `/api/export-pdf` |
+| `app/server.py` | FastAPI app (`budget-app`), REST endpoints, live `/api/sync`, generic `/api/profile` & `/api/import/*`, and theme-aware headless Chrome/Edge `/api/export-pdf` |
 | `app/static/vendor/` | Offline-bundled `d3.v7.min.js` and `d3-sankey.min.js` (zero external CDN dependencies) |
-| `app/static/index.html` | 12-tab SPA with docked collapsible left sidebar, top-right `⚙` action menu, and slide-over Transaction Ledger drawer |
-| `app/static/styles.css` | Obsidian Dark Fintech theme + edge-to-edge Dark Replica `@media print` CSS |
-| `app/static/app.js` | Core state, filter sync, drawer, PDF trigger, and D3 renderers for Tabs 1–6 & Gallery |
+| `app/static/index.html` | 12-tab SPA with Light/Dark theme switch, docked collapsible left sidebar, top-right `⚙` action menu, Generic CSV modal, and slide-over Transaction Ledger drawer |
+| `app/static/styles.css` | Obsidian Dark & Crisp Light themes (CSS variables + Light SVG contrast remapping) + theme-aware `@media print` CSS |
+| `app/static/app.js` | Core state, theme persistence, dynamic currency formatting, filter sync, drawer, PDF trigger, and D3 renderers for Tabs 1–6 & Gallery |
 | `app/static/deep_tabs.js` | D3 renderers for Loan ML, Pros & Cons, EQ, Self-Improvement, CFP, Time-Series, plus automatic Scope Badges & Panel Summaries |
+| `app/static/generic_import.js` | Isolated Generic CSV Import column-mapper & Data Source / Currency switcher modal controller |
 | `run_app.*` | Cross-platform launchers: `run_app.ps1` / `run_app.bat` (Windows), `run_app.sh` / `run_app.command` (macOS/Linux) |
 | `apm.yml` + `.apm/` | Agent Package Manager manifest, coding instructions, 4 sub-agents, 4 skills, and scaffolding prompts |
 

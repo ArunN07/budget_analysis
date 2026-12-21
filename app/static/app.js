@@ -21,6 +21,7 @@ const state = {
   fcRobust: true,
   isPrintMode: false,
   theme: "dark",
+  currency: { code: "INR", symbol: "₹", locale: "en-IN", compactStyle: "indian" },
 };
 
 const ICON_SUN = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`;
@@ -49,17 +50,62 @@ function applyTheme(theme, { persist = true, rerender = false } = {}) {
 const fmtINR = (v) => {
   const num = Number(v || 0);
   const sign = num < 0 ? "-" : "";
-  return `${sign}₹${Math.abs(num).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
+  const cur = state.currency || { symbol: "₹", locale: "en-IN" };
+  return `${sign}${cur.symbol}${Math.abs(num).toLocaleString(cur.locale, { maximumFractionDigits: 0 })}`;
 };
 
 const fmtCompact = (v) => {
   const num = Number(v || 0);
   const abs = Math.abs(num);
   const sign = num < 0 ? "-" : "";
-  if (abs >= 1e7) return `${sign}₹${(abs / 1e7).toFixed(2)}Cr`;
-  if (abs >= 1e5) return `${sign}₹${(abs / 1e5).toFixed(1)}L`;
-  if (abs >= 1e3) return `${sign}₹${(abs / 1e3).toFixed(1)}k`;
-  return `${sign}₹${abs.toFixed(0)}`;
+  const cur = state.currency || { symbol: "₹", compactStyle: "indian" };
+  if (cur.compactStyle === "indian") {
+    if (abs >= 1e7) return `${sign}${cur.symbol}${(abs / 1e7).toFixed(2)}Cr`;
+    if (abs >= 1e5) return `${sign}${cur.symbol}${(abs / 1e5).toFixed(1)}L`;
+    if (abs >= 1e3) return `${sign}${cur.symbol}${(abs / 1e3).toFixed(1)}k`;
+    return `${sign}${cur.symbol}${abs.toFixed(0)}`;
+  }
+  if (abs >= 1e9) return `${sign}${cur.symbol}${(abs / 1e9).toFixed(2)}B`;
+  if (abs >= 1e6) return `${sign}${cur.symbol}${(abs / 1e6).toFixed(1)}M`;
+  if (abs >= 1e3) return `${sign}${cur.symbol}${(abs / 1e3).toFixed(1)}k`;
+  return `${sign}${cur.symbol}${abs.toFixed(0)}`;
+};
+
+function applyMetaState(meta) {
+  state.currency = {
+    code: meta.currency || "INR",
+    symbol: meta.currency_symbol || "₹",
+    locale: meta.locale || "en-IN",
+    compactStyle: meta.compact_style || "indian",
+  };
+  const srcTag = meta.active_source === "imported_csv" ? "Generic CSV · " : "";
+  document.getElementById("meta-badge").textContent =
+    `${srcTag}${(meta.total_transactions || 0).toLocaleString()} txns · ${meta.min_date || "-"} → ${meta.max_date || "-"}`;
+}
+
+window.reloadDashboardFromMeta = async function reloadDashboardFromMeta(meta) {
+  applyMetaState(meta);
+  const monthsByYear = meta.months_by_year || {};
+  if (meta.years && meta.years.length) {
+    const latestYr = String(meta.years[meta.years.length - 1]);
+    state.year = latestYr;
+    const yrMonths = monthsByYear[latestYr] || [];
+    state.month = yrMonths.length ? String(yrMonths[yrMonths.length - 1]) : "ALL";
+  } else {
+    state.year = "ALL";
+    state.month = "ALL";
+  }
+  state.account = "ALL";
+  const yearSel = document.getElementById("filter-year");
+  yearSel.innerHTML = `<option value="ALL">All Years</option>` +
+    [...(meta.years || [])].reverse().map((y) => `<option value="${y}">${y}</option>`).join("");
+  yearSel.value = state.year;
+  syncMonthOptions(monthsByYear);
+  const accSel = document.getElementById("filter-account");
+  accSel.innerHTML = `<option value="ALL">All Accounts (${(meta.accounts || []).length})</option>` +
+    (meta.accounts || []).map((a) => `<option value="${escapeHtml(a)}">${escapeHtml(a)}</option>`).join("");
+  accSel.value = "ALL";
+  await refreshActiveTab();
 };
 
 const tooltip = d3.select("#tooltip");
@@ -188,8 +234,7 @@ async function init() {
   }
 
   const meta = await apiGet("/api/meta");
-  document.getElementById("meta-badge").textContent =
-    `${meta.total_transactions.toLocaleString()} txns · ${meta.min_date} → ${meta.max_date}`;
+  applyMetaState(meta);
 
   const monthsByYear = meta.months_by_year || {};
   if (!isPrintMode && meta.years && meta.years.length) {

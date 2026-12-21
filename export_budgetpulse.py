@@ -192,44 +192,23 @@ def _download_via_requests(
             old.unlink()
         safe_name = _sanitize_filename(acc_name)
         csv_paths: list[Path] = []
-        resp = session.post(
-            EXPORT_URL,
-            data={
-                "_method": "POST",
-                "data[Tools][account]": acc_id,
-                "data[Tools][transaction]": "all",
-            },
-            timeout=120,
-        )
-        if resp.status_code == 200:
-            out_path = accounts_dir / f"{acc_id}_{safe_name}.csv"
-            out_path.write_bytes(resp.content)
-            csv_paths.append(out_path)
-            print(f"  [UPDATED] {acc_name} ({acc_id}) -> {len(resp.content):,} bytes")
-        elif resp.status_code == 500:
-            print(
-                f"  [FALLBACK] {acc_name} ({acc_id}) returned 500 for 'all'; "
-                "splitting into expense + income..."
+        for txn_type in ("expense", "income"):
+            sub_resp = session.post(
+                EXPORT_URL,
+                data={
+                    "_method": "POST",
+                    "data[Tools][account]": acc_id,
+                    "data[Tools][transaction]": txn_type,
+                },
+                timeout=120,
             )
-            for txn_type in ("expense", "income"):
-                sub_resp = session.post(
-                    EXPORT_URL,
-                    data={
-                        "_method": "POST",
-                        "data[Tools][account]": acc_id,
-                        "data[Tools][transaction]": txn_type,
-                    },
-                    timeout=120,
-                )
-                sub_resp.raise_for_status()
-                out_path = accounts_dir / f"{acc_id}_{safe_name}_{txn_type}.csv"
-                out_path.write_bytes(sub_resp.content)
-                csv_paths.append(out_path)
-                print(
-                    f"    [UPDATED] {acc_name} ({txn_type}) -> {len(sub_resp.content):,} bytes"
-                )
-        else:
-            resp.raise_for_status()
+            sub_resp.raise_for_status()
+            out_path = accounts_dir / f"{acc_id}_{safe_name}_{txn_type}.csv"
+            out_path.write_bytes(sub_resp.content)
+            csv_paths.append(out_path)
+            print(
+                f"  [UPDATED] {acc_name} ({acc_id}, {txn_type}) -> {len(sub_resp.content):,} bytes"
+            )
 
         results.append((acc_id, acc_name, csv_paths, True))
     return results, r_accounts.text
@@ -296,18 +275,11 @@ foreach ($tr in $trMatches) {
     foreach ($cf in $cached) { Remove-Item -LiteralPath $cf -Force -ErrorAction SilentlyContinue }
     $safeName = ($accName -replace '[^A-Za-z0-9._-]+', '_').Trim('_')
     $files = @()
-    try {
-        $outFile = Join-Path $outDir "${accId}_${safeName}.csv"
-        $null = Invoke-WebRequest -Uri 'https://www.budgetpulse.com/tools/export_submit' -Method Post -Body @{ '_method'='POST'; 'data[Tools][account]'=$accId; 'data[Tools][transaction]'='all' } -UseBasicParsing @proxyArgs -WebSession $sess -TimeoutSec 120 -OutFile $outFile
-        [Console]::Error.WriteLine("  [UPDATED] $accName ($accId) -> $((Get-Item $outFile).Length) bytes")
+    foreach ($txnType in @('expense', 'income')) {
+        $outFile = Join-Path $outDir "${accId}_${safeName}_${txnType}.csv"
+        $null = Invoke-WebRequest -Uri 'https://www.budgetpulse.com/tools/export_submit' -Method Post -Body @{ '_method'='POST'; 'data[Tools][account]'=$accId; 'data[Tools][transaction]'=$txnType } -UseBasicParsing @proxyArgs -WebSession $sess -TimeoutSec 120 -OutFile $outFile
+        [Console]::Error.WriteLine("  [UPDATED] $accName ($accId, $txnType) -> $((Get-Item $outFile).Length) bytes")
         $files += $outFile
-    } catch {
-        foreach ($txnType in @('expense', 'income')) {
-            $outFile = Join-Path $outDir "${accId}_${safeName}_${txnType}.csv"
-            $null = Invoke-WebRequest -Uri 'https://www.budgetpulse.com/tools/export_submit' -Method Post -Body @{ '_method'='POST'; 'data[Tools][account]'=$accId; 'data[Tools][transaction]'=$txnType } -UseBasicParsing @proxyArgs -WebSession $sess -TimeoutSec 120 -OutFile $outFile
-            [Console]::Error.WriteLine("    [UPDATED] $accName ($txnType) -> $((Get-Item $outFile).Length) bytes")
-            $files += $outFile
-        }
     }
     $manifest += [PSCustomObject]@{ id = $accId; name = $accName; files = $files; updated = $true }
 }

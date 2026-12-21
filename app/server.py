@@ -18,7 +18,9 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 
+from app.adapters import inspect_csv, normalize_csv_to_canonical
 from app.analytics import BudgetEngine
 from app.deep_insights import (
     build_category_pros_cons,
@@ -33,13 +35,50 @@ from app.ml_engine import (
     build_credit_card_health,
     run_ml_analysis,
 )
+from app.profile import (
+    CURRENCY_PRESETS,
+    IMPORTED_LEDGER_PATH,
+    FinanceProfile,
+    load_profile,
+    save_profile,
+)
 from export_budgetpulse import FULL_EXPORT_PATH, INITIAL_BALANCES_PATH, run_smart_sync
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 app = FastAPI(title="BudgetPulse Analytics & Forecasting", version="1.0.0")
-engine = BudgetEngine(FULL_EXPORT_PATH, INITIAL_BALANCES_PATH)
+profile: FinanceProfile = load_profile()
+
+
+def _resolve_source_paths(prof: FinanceProfile) -> tuple[Path, Path | None]:
+    if prof.active_source == "imported_csv" and IMPORTED_LEDGER_PATH.exists():
+        return IMPORTED_LEDGER_PATH, None
+    return FULL_EXPORT_PATH, INITIAL_BALANCES_PATH
+
+
+_tx_path, _bal_path = _resolve_source_paths(profile)
+engine = BudgetEngine(_tx_path, _bal_path, profile=profile)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+class CsvPreviewPayload(BaseModel):
+    csv_text: str
+
+
+class CsvCommitPayload(BaseModel):
+    csv_text: str
+    mapping: dict[str, Any]
+    currency_code: str | None = None
+    profile_name: str | None = None
+
+
+class ProfileUpdatePayload(BaseModel):
+    active_source: str | None = None
+    currency_code: str | None = None
+    profile_name: str | None = None
+    transfer_categories: list[str] | None = None
+    loan_categories: list[str] | None = None
+    category_overrides: dict[str, str] | None = None
 
 
 def _parse_int_opt(val: str | None) -> int | None:
@@ -478,7 +517,8 @@ async def api_export_pdf(
 def api_sync(full: bool = Query(default=False)) -> dict[str, Any]:
     try:
         summary = run_smart_sync(force_full=full)
-        engine.reload()
+        if profile.active_source == "budgetpulse":
+            engine.reload()
         return {
             "status": "ok",
             "mode": summary["mode"],
@@ -491,6 +531,69 @@ def api_sync(full: bool = Query(default=False)) -> dict[str, Any]:
         }
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.get("/api/profile")
+def api_get_profile() -> dict[str, Any]:
+    return {
+        "profile": profile.to_dict(),
+        "presets": CURRENCY_PRESETS,
+        "sources": {
+            "budgetpulse": {"available": FULL_EXPORT_PATH.exists(), "label": "BudgetPulse (Live Sync)"},
+            "imported_csv": {"available": IMPORTED_LEDGER_PATH.exists(), "label": "Imported Generic CSV"},
+        },
+    }
+
+
+@app.post("/api/profile")
+def api_update_profile(payload: ProfileUpdatePayload) -> dict[str, Any]:
+    if payload.active_source in {"budgetpulse", "imported_csv"}:
+        if payload.active_source == "imported_csv" and not IMPORTED_LEDGER_PATH.exists():
+            raise HTTPException(status_code=400, detail="No imported CSV ledger found yet. Import a CSV first.")
+        profile.active_source = payload.active_source
+    if payload.currency_code:
+        profile.apply_currency_preset(payload.currency_code)
+    if payload.profile_name is not None and payload.profile_name.strip():
+        profile.profile_name = payload.profile_name.strip()
+    if payload.transfer_categories is not None:
+        profile.transfer_categories = [c.strip() for c in payload.transfer_categories if c.strip()]
+    if payload.loan_categories is not None:
+        profile.loan_categories = [c.strip() for c in payload.loan_categories if c.strip()]
+    if payload.category_overrides is not None:
+        profile.category_overrides = {
+            k.strip(): v.strip()
+            for k, v in payload.category_overrides.items()
+            if k.strip() and v.strip() in {"Needs", "Wants", "Luxury", "Savings"}
+        }
+    save_profile(profile)
+    tx_p, bal_p = _resolve_source_paths(profile)
+    engine.switch_source(tx_p, bal_p, profile=profile)
+    return {"status": "ok", "profile": profile.to_dict(), "meta": engine.get_metadata()}
+
+
+@app.post("/api/import/preview")
+def api_import_preview(payload: CsvPreviewPayload) -> dict[str, Any]:
+    try:
+        return inspect_csv(payload.csv_text)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/import/commit")
+def api_import_commit(payload: CsvCommitPayload) -> dict[str, Any]:
+    try:
+        result = normalize_csv_to_canonical(payload.csv_text, payload.mapping, IMPORTED_LEDGER_PATH)
+        if payload.currency_code:
+            profile.apply_currency_preset(payload.currency_code)
+        if payload.profile_name and payload.profile_name.strip():
+            profile.profile_name = payload.profile_name.strip()
+        profile.active_source = "imported_csv"
+        save_profile(profile)
+        tx_p, bal_p = _resolve_source_paths(profile)
+        engine.switch_source(tx_p, bal_p, profile=profile)
+        return {"status": "ok", "import": result, "profile": profile.to_dict(), "meta": engine.get_metadata()}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 def main() -> None:

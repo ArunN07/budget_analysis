@@ -1,0 +1,67 @@
+Date,Account,Category,Description,Amount,Merchant,Note
+2025-01-01,Chase Checking,Salary,Monthly Payroll,6200.00,Acme Tech,Direct deposit
+2025-01-03,Chase Checking,Rent,Apartment Rent,-1850.00,Skyline Apts,Jan rent
+2025-01-05,Chase Checking,Groceries,Weekly Groceries,-210.40,Whole Foods,Produce
+2025-01-08,Chase Checking,Investment,Monthly ETF SIP,-1100.00,Vanguard,VOO index
+2025-01-12,Amex Credit Card,Dining,Weekend Dinner,-92.50,Bistro Verde,Date night
+2025-01-18,Chase Checking,Utilities,Electric & Internet,-145.00,ConEd,Bills
+2025-01-22,Amex Credit Card,Shopping,Winter Jacket,-185.00,Patagonia,Gear
+2025-01-26,Chase Checking,Transfer,Credit Card Payment,-277.50,Amex,Settlement
+2025-02-01,Chase Checking,Salary,Monthly Payroll,6200.00,Acme Tech,Direct deposit
+2025-02-03,Chase Checking,Rent,Apartment Rent,-1850.00,Skyline Apts,Feb rent
+2025-02-06,Chase Checking,Groceries,Weekly Groceries,-235.10,Trader Joes,Pantry
+2025-02-08,Chase Checking,Investment,Monthly ETF SIP,-1100.00,Vanguard,VOO index
+2025-02-14,Amex Credit Card,Gift,Anniversary Gift,-160.00,Local Florist,Flowers
+2025-02-20,Chase Checking,Medical,Dental Checkup,-120.00,City Dental,Routine
+2025-03-01,Chase Checking,Salary,Monthly Payroll,6200.00,Acme Tech,Direct deposit
+2025-03-03,Chase Checking,Rent,Apartment Rent,-1850.00,Skyline Apts,Mar rent
+2025-03-08,Chase Checking,Investment,Monthly ETF SIP,-1150.00,Vanguard,VOO index
+2025-03-15,Amex Credit Card,Vacation Trip,Spring Flight,-540.00,Delta,Round trip
+2025-03-19,Chase Checking,Loan To,Short-term help,-400.00,Alex Rivera,Personal loan
+2025-04-01,Chase Checking,Salary,Monthly Payroll,6400.00,Acme Tech,Raise
+2025-04-03,Chase Checking,Rent,Apartment Rent,-1850.00,Skyline Apts,Apr rent
+2025-04-08,Chase Checking,Investment,Monthly ETF SIP,-1200.00,Vanguard,VOO index
+2025-04-10,Chase Checking,Loan From,Repayment,400.00,Alex Rivera,Settled
+2025-04-14,Amex Credit Card,Subscriptions,Cloud & Streaming,-48.00,Apple,Monthly
+2025-05-01,Chase Checking,Salary,Monthly Payroll,6400.00,Acme Tech,Direct deposit
+2025-05-03,Chase Checking,Rent,Apartment Rent,-1850.00,Skyline Apts,May rent
+2025-05-08,Chase Checking,Investment,Monthly ETF SIP,-1200.00,Vanguard,VOO index
+2025-05-12,Chase Checking,Freelance Income,Advisory Workshop,850.00,TechConf,Side income
+2025-05-18,Amex Credit Card,Gadgets,Headphones,-299.00,Sony,Work
+2025-06-01,Chase Checking,Salary,Monthly Payroll,6400.00,Acme Tech,Direct deposit
+2025-06-03,Chase Checking,Rent,Apartment Rent,-1850.00,Skyline Apts,Jun rent
+2025-06-08,Chase Checking,Investment,Monthly ETF SIP,-1200.00,Vanguard,VOO index
+2025-06-15,Chase Checking,Charity,Community Food Bank,-150.00,Local NGO,Giving
+2025-07-01,Chase Checking,Salary,Monthly Payroll,6400.00,Acme Tech,Direct deposit
+2025-07-03,Chase Checking,Rent,Apartment Rent,-1850.00,Skyline Apts,Jul rent
+2025-07-08,Chase Checking,Investment,Monthly ETF SIP,-1250.00,Vanguard,VOO index
+2025-07-16,Amex Credit Card,Vacation Trip,Summer Hotel,-680.00,Marriott,3 nights
+2025-08-01,Chase Checking,Salary,Monthly Payroll,6400.00,Acme Tech,Direct deposit
+2025-08-03,Chase Checking,Rent,Apartment Rent,-1850.00,Skyline Apts,Aug rent
+2025-08-08,Chase Checking,Investment,Monthly ETF SIP,-1250.00,Vanguard,VOO index
+2025-08-19,Chase Checking,Utilities,Electric & Internet,-162.00,ConEd,Summer AC
+2025-09-01,Chase Checking,Salary,Monthly Payroll,6400.00,Acme Tech,Direct deposit
+2025-09-03,Chase Checking,Rent,Apartment Rent,-1850.00,Skyline Apts,Sep rent
+2025-09-08,Chase Checking,Investment,Monthly ETF SIP,-1250.00,Vanguard,VOO index
+2025-09-14,Amex Credit Card,Shopping,Running Shoes,-140.00,Nike,Fitness
+2025-10-01,Chase Checking,Salary,Monthly Payroll,6400.00,Acme Tech,Direct deposit
+2025-10-03,Chase Checking,Rent,Apartment Rent,-1850.00,Skyline Apts,Oct rent
+2025-10-08,Chase Checking,Investment,Monthly ETF SIP,-1300.00,Vanguard,VOO index
+2025-10-18,Chase Checking,Family Care,Parents Insurance,-320.00,BlueCross,Health
+2025-11-01,Chase Checking,Salary,Monthly Payroll,6400.00,Acme Tech,Direct deposit
+2025-11-03,Chase Checking,Rent,Apartment Rent,-1850.00,Skyline Apts,Nov rent
+2025-11-08,Chase Checking,Investment,Monthly ETF SIP,-1300.00,Vanguard,VOO index
+2025-11-22,Amex Credit Card,Gift,Holiday Gifts,-260.00,Amazon,Family
+2025-12-01,Chase Checking,Salary,Monthly Payroll,6400.00,Acme Tech,Direct deposit
+2025-12-02,Chase Checking,Bonus,Year-End Bonus,3200.00,Acme Tech,Bonus
+2025-12-03,Chase Checking,Rent,Apartment Rent,-1850.00,Skyline Apts,Dec rent
+2025-12-08,Chase Checking,Investment,Year-End ETF Top-Up,-2500.00,Vanguard,Bonus SIP
+2025-12-20,Amex Credit Card,Vacation Trip,Holiday Flight,-620.00,United,Family visit
+2026-01-01,Chase Checking,Salary,Monthly Payroll,6650.00,Acme Tech,2026 payroll
+2026-01-03,Chase Checking,Rent,Apartment Rent,-1900.00,Skyline Apts,New lease
+2026-01-08,Chase Checking,Investment,Monthly ETF SIP,-1400.00,Vanguard,VOO index
+2026-01-16,Chase Checking,Groceries,Weekly Groceries,-238.00,Whole Foods,Weekly
+2026-02-01,Chase Checking,Salary,Monthly Payroll,6650.00,Acme Tech,Direct deposit
+2026-02-03,Chase Checking,Rent,Apartment Rent,-1900.00,Skyline Apts,Feb rent
+2026-02-08,Chase Checking,Investment,Monthly ETF SIP,-1400.00,Vanguard,VOO index
+2026-02-14,Amex Credit Card,Dining,Valentine Dinner,-130.00,La Maison,Dinner

@@ -12,10 +12,11 @@
 - Always bootstrap via `window.addEventListener("DOMContentLoaded", () => init())` so `deep_tabs.js` is fully loaded before `init()` executes.
 
 ## UX & Layout Rules
-- **Theme:** Obsidian Dark Fintech palette (`--bg: #090e1a`, `--card: #111827`, `--border: #1f2d47`, emerald `#10b981`, sky `#38bdf8`, amber `#f59e0b`, coral `#f43f5e`, indigo `#818cf8`).
+- **Theme:** Supports both **Obsidian Dark Fintech** (`data-theme="dark"`, default) and **Light** (`data-theme="light"`) via topbar `#btn-theme` toggle, persisted in `localStorage["bp_theme"]`, with CSS-variable tokens and Light-mode D3 SVG contrast remapping.
 - **Default Scope:** Automatically select the **latest Year** and **latest available Month** on load (unless `?print_mode=1` URL params override them). Keep `#filter-month` dynamically synced to `#filter-year` via `months_by_year`.
 - **Navigation:** Docked collapsible left sidebar (`<body class="sidebar-open">`) grouped into `Core Analytics`, `Advisory & ML`, and `Purpose & Explore`. Keep sidebar open across tab switches; user can unslide via `☰` / `×`.
-- **Top-Right Actions:** Keep `Transaction Ledger`, `Export Full PDF`, `Smart Sync`, and `Full Sync` inside the `⚙` settings dropdown.
+- **Top-Right Actions:** Keep `Transaction Ledger`, `Export Full PDF`, `Smart Sync`, `Full Sync`, `Import Generic CSV`, and `Data Source & Currency` inside the `⚙` settings dropdown (and `#btn-theme` beside `⚙`).
+- **Modular JS:** Keep `app.js`, `deep_tabs.js`, and `generic_import.js` cleanly separated.
 - **Drilldown Tab:** Maintain two independent stacked panels (`Expense Drilldown` and `Income Drilldown`) supporting all 7 D3 chart styles (`Donut`, `Pie`, `Bar`, `Treemap`, `Sunburst` [full-panel 600px+], `Circle Pack`, `Icicle`) through `Category -> Description -> Payee -> Note`.
 
 ## Mandatory Panel Metadata
@@ -24,4 +25,4 @@
 
 ## PDF Export Rules (`?print_mode=1` & `@media print`)
 - When `state.isPrintMode === true`, skip all D3 transitions and set final `d` / `width` attributes synchronously (no `width="0"` bars or mid-tween arcs).
-- Keep `@page { size: 16in 10.5in; margin: 0; }` with edge-to-edge `#090e1a` dark obsidian theme so the PDF is an exact replica of the screen with zero white borders and unclipped tables (`max-height: none`).
+- Keep `@page { size: 16in 10.5in; margin: 0; }` with theme-aware CSS variables (`var(--bg)`, `var(--card)`, `var(--text)`) and `?theme=dark|light` so the PDF is an exact replica of the active screen theme with zero white borders and unclipped tables (`max-height: none`).

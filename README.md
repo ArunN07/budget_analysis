@@ -6,31 +6,42 @@ An executable, cross-platform (Windows & macOS) personal-finance analytics, ML f
 
 ```mermaid
 flowchart LR
-    BP[BudgetPulse.com<br/>CakePHP /accounts & /tools] -->|Smart Sync<br/>Changed Accounts Only| EXP[export_budgetpulse.py]
+    BP[BudgetPulse.com<br/>CakePHP /accounts & /tools] -->|Smart Sync<br/>Expense + Income Split| EXP[export_budgetpulse.py]
+    CSV[Any Bank / Finance CSV] -->|Column Mapper| ADP[app/adapters.py]
     EXP --> BAL[(data/account_initial_balances.csv)]
     EXP --> TXN[(data/budgetpulse_full_export.csv)]
-    BAL --> ENG[BudgetEngine<br/>Pure Python Stdlib]
+    ADP --> IMP[(data/imported_ledger.csv)]
+    BAL --> ENG[BudgetEngine + FinanceProfile<br/>Pure Python Stdlib]
     TXN --> ENG
+    IMP -.->|Isolated Mode| ENG
     ENG --> ML[ML & CFP Advisory<br/>Holt-Winters · Monte Carlo · K-Means++]
     ML --> API[FastAPI Server<br/>127.0.0.1:8050]
-    API --> UI[12-Tab D3.js v7 SPA<br/>Docked Sidebar · Scope Badges]
-    API --> PDF[Headless Chrome/Edge<br/>1-Click Dark Replica PDF]
+    API --> UI[12-Tab D3.js v7 SPA<br/>Light/Dark Theme · Docked Sidebar]
+    API --> PDF[Headless Chrome/Edge<br/>Theme-Aware Vector PDF]
 ```
 
 ## Documentation
 
 - [System Architecture](docs/ARCHITECTURE.md)
 - [Financial Domain Rules](docs/DOMAIN_RULES.md)
+- [Generic CSV Import & Column Guide](docs/GENERIC_CSV_GUIDE.md)
 - [REST API Reference](docs/API_REFERENCE.md)
 - [Development & APM Agent Guide](docs/DEVELOPMENT_GUIDE.md)
 
 ## Key Features
 
 1. **Smart & Full Exporter (`budget-export` / `export_budgetpulse.py`)**
-   - Bypasses BudgetPulse's `HTTP 500` limit on `All Accounts` by exporting per-account CSVs (with automatic `expense` + `income` fallback) and merging them into `data/budgetpulse_full_export.csv`.
+   - Bypasses BudgetPulse's `HTTP 500` and timeout limits by exporting every updated account in **two separate requests (`expense` + `income`)** and merging them into `data/budgetpulse_full_export.csv`.
    - Extracts opening/initial and live balances from `/accounts` into `data/account_initial_balances.csv`.
    - **Smart / Incremental Sync (default):** Compares live balances from `/accounts` against the cached snapshot and only re-downloads accounts that changed (~17× faster). Use `--full` or the **Full Sync** button to force a complete refresh.
-2. **7 Interactive D3.js v7 Dashboard Tabs (`budget-app` / `run_app.ps1` / `run_app.bat`)**
+2. **Isolated Generic CSV & Multi-Currency Mode (`app/adapters.py`, `app/profile.py`)**
+   - Upload **any** bank or finance app CSV via `⚙ → Import Generic CSV` with automatic column detection (supports single signed `Amount` or split `Debit`/`Credit` columns and 10+ date formats).
+   - Ready-to-upload sample CSVs are included in [`examples/`](examples/):
+     - `examples/sample_generic_single_amount_usd.csv` (single signed `Amount`, multi-account USD dataset)
+     - `examples/sample_bank_statement_split_debit_credit.csv` (bank statement with separate `Withdrawal` / `Deposit` columns & `DD/MM/YYYY` dates)
+   - Stores imported data in an isolated `data/imported_ledger.csv` without affecting BudgetPulse files or sync.
+   - Switch anytime between **BudgetPulse (Live Sync)** and **Imported Generic CSV**, with dynamic currency/locale presets (`INR ₹`, `USD $`, `EUR €`, `GBP £`).
+3. **12 Interactive D3.js v7 Dashboard Tabs + Light/Dark Theme (`budget-app` / `run_app.ps1` / `run_app.bat`)**
    - **Overview & Cash Flow:** Expense & Income Donut/Bar charts, Monthly Cash Flow & Running Net Worth, Yearly Income/Expense/Savings Rate Combo, Monthly Surplus/Deficit Streak, and Cash Flow Sankey.
    - **Category Drilldown (D3):** Full 4-level **`Category → Description → Payee → Note`** drilldown across **Donut, Pie, Bar, Treemap, Sunburst, Circle Pack, and Icicle** + Top 6 Categories Multi-Year Trends.
    - **Needs · Wants · Luxury · Savings:** 4-pillar segregation (`LIC Premium` in Savings), Donut, 50/20/10/20 Benchmark Bars, Multi-Year Stacked Bars, and filterable Category Table.
@@ -38,8 +49,8 @@ flowchart LR
    - **ML, Forecast & Diagnostics:** Financial Health Score Gauge, "Where You Are Going Wrong" diagnostics, live **Credit Card Health & Risk Report**, Holt-Winters + 500-path Monte Carlo Fan Charts, K-Means++ Month & Category Clusters, and Pearson Correlation Matrix.
    - **Insights & Accounts:** Borrower **Debt Return Loyalty** (All-Time), Money Leaks, Luxury Audit, Pareto 80/20 Curve, Transaction Size Histogram, Assets vs. Debt Area, **D3 Net Worth Waterfall + Live Active Accounts Table**, and Full Account Reconciliation.
    - **D3 Gallery Insights:** Streamgraph, 12-Month Polar Seasonality Radar, Prior-12M → Recent-12M Slopegraph, 365-Day Calendar Grid, Account Transfer Chord Diagram, Avg vs. Peak Dumbbell, 100% Normalized Share-of-Wallet, and Yearly Box Plots.
-3. **1-Click Full PDF Export (`GET /api/export-pdf`)**
-   - Generates an exact widescreen dark-theme vector PDF replica of all tabs (with complete unclipped tables) using headless Chrome/Edge.
+4. **1-Click Theme-Aware Full PDF Export (`GET /api/export-pdf?theme=dark|light`)**
+   - Generates an exact widescreen Dark or Light vector PDF replica of all 12 tabs matching your active theme (with complete unclipped tables) using headless Chrome/Edge.
 
 ## Quick Start
 
