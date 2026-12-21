@@ -20,6 +20,14 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from app.analytics import BudgetEngine
+from app.deep_insights import (
+    build_category_pros_cons,
+    build_cfp_advisory,
+    build_eq_report,
+    build_loan_analytics,
+    build_self_improvement_plan,
+    build_timeseries_management,
+)
 from app.ml_engine import (
     build_behavioral_intelligence,
     build_credit_card_health,
@@ -237,6 +245,76 @@ def api_behavioral_insights(
     )
 
 
+@app.get("/api/loan-analytics")
+def api_loan_analytics(
+    year: str | None = Query(default="ALL"),
+    month: str | None = Query(default="ALL"),
+    account: str | None = Query(default="ALL"),
+) -> dict[str, Any]:
+    return build_loan_analytics(
+        engine,
+        year=_parse_int_opt(year),
+        month=_parse_int_opt(month),
+        account=account,
+    )
+
+
+@app.get("/api/category-pros-cons")
+def api_category_pros_cons(
+    year: str | None = Query(default="ALL"),
+    month: str | None = Query(default="ALL"),
+    account: str | None = Query(default="ALL"),
+    exclude_transfers: bool = Query(default=True),
+    exclude_loans: bool = Query(default=True),
+) -> dict[str, Any]:
+    return build_category_pros_cons(
+        engine,
+        year=_parse_int_opt(year),
+        month=_parse_int_opt(month),
+        account=account,
+        exclude_transfers=exclude_transfers,
+        exclude_loans=exclude_loans,
+    )
+
+
+@app.get("/api/eq-report")
+def api_eq_report(
+    year: str | None = Query(default="ALL"),
+    month: str | None = Query(default="ALL"),
+    account: str | None = Query(default="ALL"),
+) -> dict[str, Any]:
+    return build_eq_report(
+        engine,
+        year=_parse_int_opt(year),
+        month=_parse_int_opt(month),
+        account=account,
+    )
+
+
+@app.get("/api/self-improvement")
+def api_self_improvement() -> dict[str, Any]:
+    return build_self_improvement_plan(engine)
+
+
+@app.get("/api/cfp-advisory")
+def api_cfp_advisory() -> dict[str, Any]:
+    return build_cfp_advisory(engine)
+
+
+@app.get("/api/timeseries-management")
+def api_timeseries_management(
+    account: str | None = Query(default="ALL"),
+    exclude_transfers: bool = Query(default=True),
+    exclude_loans: bool = Query(default=True),
+) -> dict[str, Any]:
+    return build_timeseries_management(
+        engine,
+        account=account,
+        exclude_transfers=exclude_transfers,
+        exclude_loans=exclude_loans,
+    )
+
+
 @app.get("/api/insights")
 def api_insights(
     year: str | None = Query(default="ALL"),
@@ -358,22 +436,26 @@ async def api_export_pdf(
     )
     target_url = f"{str(request.base_url).rstrip('/')}/?{qs}"
 
-    with tempfile.TemporaryDirectory(prefix="bp_pdf_") as tmp_dir:
+    with tempfile.TemporaryDirectory(prefix="bp_pdf_", ignore_cleanup_errors=True) as tmp_dir:
         pdf_path = Path(tmp_dir) / "report.pdf"
+        profile_dir = Path(tmp_dir) / "chrome_profile"
+        profile_dir.mkdir(exist_ok=True)
         proc = await asyncio.create_subprocess_exec(
             browser,
             "--headless=new",
             "--disable-gpu",
             "--no-sandbox",
+            "--disable-extensions",
+            f"--user-data-dir={profile_dir}",
             "--window-size=1540,1000",
-            "--virtual-time-budget=6000",
+            "--virtual-time-budget=9000",
             "--no-pdf-header-footer",
             f"--print-to-pdf={pdf_path}",
             target_url,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        _, stderr = await asyncio.wait_for(proc.communicate(), timeout=60)
+        _, stderr = await asyncio.wait_for(proc.communicate(), timeout=90)
         if not pdf_path.exists() or pdf_path.stat().st_size == 0:
             raise HTTPException(
                 status_code=500,

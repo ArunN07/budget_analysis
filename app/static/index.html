@@ -8,11 +8,13 @@
   <script src="/static/vendor/d3.v7.min.js"></script>
   <script src="/static/vendor/d3-sankey.min.js"></script>
 </head>
-<body>
+<body class="sidebar-open">
   <header class="topbar">
     <div class="brand">
+      <button id="btn-menu" class="icon-btn" title="Open Navigation Menu" aria-label="Open Navigation Menu">&#9776;</button>
       <span class="brand-dot"></span>
       <h1>BudgetPulse Analytics</h1>
+      <span id="active-tab-pill" class="badge">Overview &amp; Cash Flow</span>
       <span id="meta-badge" class="badge">Loading...</span>
     </div>
     <div class="controls">
@@ -41,22 +43,54 @@
         <input type="checkbox" id="toggle-loans" checked />
         Exclude Loans
       </label>
-      <button id="btn-ledger" class="btn btn-ghost">Ledger</button>
-      <button id="btn-pdf" class="btn btn-ghost" title="Render all 5 pages and export as a single vector PDF">Export Full PDF</button>
-      <button id="btn-sync" class="btn" title="Only re-downloads accounts whose balance changed">Smart Sync</button>
-      <button id="btn-full-sync" class="btn btn-ghost" title="Force re-download all 20 accounts">Full Sync</button>
+      <div class="settings-wrap">
+        <button id="btn-settings" class="icon-btn" title="Actions &amp; Settings" aria-label="Actions &amp; Settings">&#9881;</button>
+        <div id="settings-menu" class="settings-menu">
+          <button id="btn-ledger" class="menu-item">
+            <span>Transaction Ledger</span>
+            <span class="menu-sub">Search &amp; inspect all filtered records</span>
+          </button>
+          <button id="btn-pdf" class="menu-item">
+            <span>Export Full PDF</span>
+            <span class="menu-sub">Download widescreen vector report</span>
+          </button>
+          <button id="btn-sync" class="menu-item">
+            <span>Smart Sync</span>
+            <span class="menu-sub">Fast update (only changed accounts)</span>
+          </button>
+          <button id="btn-full-sync" class="menu-item">
+            <span>Full Sync</span>
+            <span class="menu-sub">Re-download all 20 accounts</span>
+          </button>
+        </div>
+      </div>
     </div>
   </header>
 
-  <nav class="tabs">
-    <button class="tab active" data-tab="overview">Overview &amp; Cash Flow</button>
-    <button class="tab" data-tab="drilldown">Category Drilldown (D3)</button>
-    <button class="tab" data-tab="buckets">Needs · Wants · Luxury · Savings</button>
-    <button class="tab" data-tab="heatmap">Heatmap &amp; High-Expense Dates</button>
-    <button class="tab" data-tab="forecast">ML, Forecast &amp; Diagnostics</button>
-    <button class="tab" data-tab="insights">Insights &amp; Accounts</button>
-    <button class="tab" data-tab="gallery">D3 Gallery Insights</button>
-  </nav>
+  <div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+  <aside id="nav-sidebar" class="sidebar">
+    <div class="sidebar-head">
+      <strong>Dashboard Pages</strong>
+      <button id="btn-menu-close" class="icon-btn" title="Close Menu">&times;</button>
+    </div>
+    <nav class="sidebar-nav">
+      <div class="sidebar-group">Core Analytics</div>
+      <button class="tab active" data-tab="overview">Overview &amp; Cash Flow</button>
+      <button class="tab" data-tab="drilldown">Category Drilldown (D3)</button>
+      <button class="tab" data-tab="buckets">Needs · Wants · Luxury · Savings</button>
+      <button class="tab" data-tab="heatmap">Heatmap &amp; High-Expense Dates</button>
+      <button class="tab" data-tab="insights">Insights &amp; Accounts</button>
+      <div class="sidebar-group">Advisory &amp; ML</div>
+      <button class="tab" data-tab="cfp">CFP Wealth Advisory</button>
+      <button class="tab" data-tab="forecast">ML, Forecast &amp; Diagnostics</button>
+      <button class="tab" data-tab="loans">Loan Analytics (ML)</button>
+      <button class="tab" data-tab="proscons">Category Pros &amp; Cons</button>
+      <button class="tab" data-tab="coach">Self-Improvement</button>
+      <div class="sidebar-group">Purpose &amp; Explore</div>
+      <button class="tab" data-tab="eq">EQ, Values &amp; Purpose</button>
+      <button class="tab" data-tab="gallery">D3 Gallery</button>
+    </nav>
+  </aside>
 
   <main class="container">
     <div id="print-banner" class="print-banner">
@@ -131,10 +165,10 @@
     </section>
 
     <section id="tab-drilldown" class="tab-panel">
-      <div class="print-section-title">2. Category → Description → Payee → Note Drilldown</div>
+      <div class="print-section-title">2. Category → Description → Payee → Note Drilldown (Expenses &amp; Income)</div>
       <div class="card">
         <div class="card-header">
-          <h2 class="card-title">Interactive Category → Description → Payee → Note Drilldown</h2>
+          <h2 class="card-title">Expense Drilldown: Category → Description → Payee → Note</h2>
           <div class="controls">
             <div id="drill-viz-pills" class="viz-pills">
               <button class="viz-pill active" data-viz="donut">Donut</button>
@@ -145,16 +179,34 @@
               <button class="viz-pill" data-viz="pack">Circle Pack</button>
               <button class="viz-pill" data-viz="icicle">Icicle</button>
             </div>
-            <select id="drill-flow">
-              <option value="expense">Expenses</option>
-              <option value="income">Income</option>
-            </select>
           </div>
         </div>
         <div id="drill-breadcrumbs" class="breadcrumbs"></div>
         <div class="drill-split">
           <div id="chart-drilldown" class="chart-box tall"></div>
           <div id="drill-side-list" class="drill-list"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Income Drilldown: Category → Description → Payee → Note</h2>
+          <div class="controls">
+            <div id="drill-inc-viz-pills" class="viz-pills">
+              <button class="viz-pill active" data-viz="donut">Donut</button>
+              <button class="viz-pill" data-viz="pie">Pie</button>
+              <button class="viz-pill" data-viz="bar">Bar</button>
+              <button class="viz-pill" data-viz="treemap">Treemap</button>
+              <button class="viz-pill" data-viz="sunburst">Sunburst</button>
+              <button class="viz-pill" data-viz="pack">Circle Pack</button>
+              <button class="viz-pill" data-viz="icicle">Icicle</button>
+            </div>
+          </div>
+        </div>
+        <div id="drill-inc-breadcrumbs" class="breadcrumbs"></div>
+        <div class="drill-split">
+          <div id="chart-drilldown-inc" class="chart-box tall"></div>
+          <div id="drill-inc-side-list" class="drill-list"></div>
         </div>
       </div>
       <div class="card">
@@ -368,6 +420,31 @@
         </div>
       </div>
 
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Time-Series Financial Management Signals (Auto-Recalculated)</h2>
+          <span class="card-hint">Payday velocity, 3M vs. 12M burn momentum, and rolling 12M savings rate</span>
+        </div>
+        <div id="ts-insights-strip" style="margin-bottom:12px;"></div>
+        <div class="grid-2">
+          <div>
+            <div class="card-hint" style="margin-bottom:6px;">Rolling 12-Month Savings Rate % (Target ≥ 20% — click any dot)</div>
+            <div id="chart-ts-rolling" class="chart-box" style="min-height:280px;"></div>
+          </div>
+          <div>
+            <div class="card-hint" style="margin-bottom:6px;">Payday-to-Payday Cash Depletion Curve (Day 1 → Day 31 Cumulative %)</div>
+            <div id="chart-ts-depletion" class="chart-box" style="min-height:280px;"></div>
+          </div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Expense Momentum Crossover (3-Month vs. 12-Month Moving Average)</h2>
+          <span class="card-hint">Red shaded = spending accelerating above 12M trend · Green = tightening — click any month</span>
+        </div>
+        <div id="chart-ts-momentum" class="chart-box" style="min-height:300px;"></div>
+      </div>
+
       <div class="grid-2">
         <div class="card">
           <div class="card-header">
@@ -569,6 +646,189 @@
       </div>
     </section>
 
+    <section id="tab-loans" class="tab-panel">
+      <div class="print-section-title">Loan Expenditure &amp; Utilization ML Analytics</div>
+      <div id="loan-kpis" class="kpi-grid"></div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">How Loan Funds Were Utilized (D3 Utilization Donut)</h2>
+            <span class="card-hint">Spending purpose breakdown during active loan months</span>
+          </div>
+          <div id="chart-loan-util" class="chart-box" style="min-height:330px;"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">EMI / Loan Repayments by Description (D3 Bar Chart)</h2>
+            <span class="card-hint">Click any loan bar to inspect its transactions</span>
+          </div>
+          <div id="chart-loan-emi" class="chart-box" style="min-height:330px;"></div>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Yearly EMI Burden vs. Debt-to-Income Ratio % (D3 Combo)</h2>
+            <span class="card-hint">Bars = EMI paid · Purple line = Debt-to-Income %</span>
+          </div>
+          <div id="chart-loan-dti" class="chart-box" style="min-height:320px;"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">K-Means++ Borrower Risk Clusters (Lent vs. Return Rate %)</h2>
+            <span class="card-hint">Click any borrower bubble to inspect their Loan Ledger</span>
+          </div>
+          <div id="chart-loan-clusters" class="chart-box" style="min-height:320px;"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-proscons" class="tab-panel">
+      <div class="print-section-title">ML Category Pros &amp; Cons Scorecard (Expense &amp; Income)</div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Expense Category Risk Quadrant (YoY Growth % vs. Volatility CV%)</h2>
+            <span class="card-hint">Green = controlled · Red = inflating/volatile — click any bubble to drill down</span>
+          </div>
+          <div id="chart-pc-quad" class="chart-box" style="min-height:350px;"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Income Streams Stability &amp; Growth (D3 Bar Chart)</h2>
+            <span class="card-hint">Click any income bar to drill down into sources</span>
+          </div>
+          <div id="chart-pc-inc" class="chart-box" style="min-height:350px;"></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Per-Category Pros &amp; Cons Scorecard (Click Any Row to Drill Down)</h2>
+          <div id="pc-pills" class="viz-pills">
+            <button class="viz-pill active" data-flow="expenses">Expense Categories</button>
+            <button class="viz-pill" data-flow="incomes">Income Categories</button>
+          </div>
+        </div>
+        <div class="table-wrap" style="max-height:460px;">
+          <table id="table-proscons">
+            <thead>
+              <tr>
+                <th>Grade</th>
+                <th>Category</th>
+                <th class="num">Total</th>
+                <th class="num">Share</th>
+                <th class="num">YoY %</th>
+                <th class="num">CV %</th>
+                <th>Pros (Strengths)</th>
+                <th>Cons (Watchouts)</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-eq" class="tab-panel">
+      <div class="print-section-title">Emotional Quotient (EQ), Values, Family Care &amp; Purpose</div>
+      <div id="eq-kpis" class="kpi-grid"></div>
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Did You Prove the Worth of Your Salary &amp; Take Care of Your People?</h2>
+          <span id="eq-score-badge" class="badge">EQ Score</span>
+        </div>
+        <div id="eq-verdicts"></div>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">5-Pillar Emotional Quotient Radar (D3 Polar Radar)</h2>
+            <span class="card-hint">Family Care · Social/Dharma · Spiritual · Wealth Building · Self-Care</span>
+          </div>
+          <div id="chart-eq-radar" class="chart-box" style="min-height:350px;"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Taking Care of Your People (D3 Family Care Breakdown)</h2>
+            <span class="card-hint">Click any family category bar to view its transactions</span>
+          </div>
+          <div id="chart-eq-family" class="chart-box" style="min-height:350px;"></div>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Social Service, Dharma &amp; Religious Devotion (D3 Bar Chart)</h2>
+            <span class="card-hint">Click any category bar to inspect giving &amp; spiritual records</span>
+          </div>
+          <div id="chart-eq-social" class="chart-box" style="min-height:310px;"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Values &amp; Purpose Over Time (D3 Multi-Year Stacked Area)</h2>
+            <span class="card-hint">Family Care, Wealth, Social/Dharma &amp; Spiritual evolution (2013–2026)</span>
+          </div>
+          <div id="chart-eq-yearly" class="chart-box" style="min-height:310px;"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-coach" class="tab-panel">
+      <div class="print-section-title">Personalized Self-Improvement Roadmap</div>
+      <div id="coach-kpis" class="kpi-grid"></div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">12-Month Net Worth: Current Path vs. With Improvements (D3 Comparison)</h2>
+            <span class="card-hint">Red dashed = current trajectory · Emerald solid = if you apply the roadmap</span>
+          </div>
+          <div id="chart-coach-nw" class="chart-box" style="min-height:330px;"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Action Priority Matrix: Effort vs. Annual ₹ Impact (D3 Bubble Chart)</h2>
+            <span class="card-hint">Top-left bubbles = Quickest Wins (low effort, highest ₹/year gain)</span>
+          </div>
+          <div id="chart-coach-matrix" class="chart-box" style="min-height:330px;"></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Step-by-Step Personalized Action Plan (Recalculated on Every Sync)</h2>
+          <span class="card-hint">Concrete targets built directly from your live spending, credit &amp; loan metrics</span>
+        </div>
+        <div id="coach-actions"></div>
+      </div>
+    </section>
+
+    <section id="tab-cfp" class="tab-panel">
+      <div class="print-section-title">CFP Private Wealth Advisory Report</div>
+      <div id="cfp-kpis" class="kpi-grid"></div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Emergency Fund Runway Meter (CFP 3M &amp; 6M Safety Targets)</h2>
+            <span class="card-hint">Liquid cash buffer compared against 3-month and 6-month essential living expenses</span>
+          </div>
+          <div id="chart-cfp-runway" class="chart-box" style="min-height:280px;"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">5-Year Wealth Compounding: Status Quo vs. CFP Plan (12% CAGR)</h2>
+            <span class="card-hint">Projected wealth growth with automated Day-1 SIP + leak recovery</span>
+          </div>
+          <div id="chart-cfp-5y" class="chart-box" style="min-height:280px;"></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Certified Financial Planner (CFP) Executive Memo</h2>
+          <span class="card-hint">Boardroom-grade liquidity, commitment, and wealth recommendations recalculated on every sync</span>
+        </div>
+        <div id="cfp-memo"></div>
+      </div>
+    </section>
+
     <section id="tab-gallery" class="tab-panel">
       <div class="print-section-title">6. D3 Gallery Visual Insights</div>
       <div class="card">
@@ -667,6 +927,7 @@
 
   <div id="tooltip" class="d3-tooltip"></div>
   <script src="/static/app.js"></script>
+  <script src="/static/deep_tabs.js"></script>
 </body>
 </html>
 

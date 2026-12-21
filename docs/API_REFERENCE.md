@@ -1,0 +1,36 @@
+# REST API Reference (`app/server.py`)
+
+Base URL (local): `http://127.0.0.1:8050`
+
+Common query parameters supported by filtered endpoints:
+- `year`: `"ALL"` or 4-digit year (e.g. `"2026"`)
+- `month`: `"ALL"` or `"1"`–`"12"`
+- `account`: `"ALL"` or exact Account Name (e.g. `"HDFC Bank"`)
+- `exclude_transfers`: `true` | `false` (default `true`)
+- `exclude_loans`: `true` | `false` (default `true` on analytics, `false` on raw ledger)
+
+| Method & Path | Module | Purpose |
+|---|---|---|
+| `GET /` | `server.py` | Serves `app/static/index.html` (supports `?print_mode=1&...` for PDF capture) |
+| `GET /api/meta` | `analytics.py` | Available `years`, `months_by_year`, `accounts`, date range, total transaction count |
+| `GET /api/overview` | `analytics.py` | Filtered KPIs, monthly `cashflow` (income, expense, 3M avg, running Net Worth), and 14-year `yearly` evolution |
+| `GET /api/accounts` | `analytics.py` | All 20 accounts (`signed_initial_balance`, `transactions_net`, `computed_balance`, `budgetpulse_balance`, `reconciliation_diff`), live totals, and 48M `assets_vs_debt` |
+| `GET /api/drilldown` | `analytics.py` | 4-level `Category → Description → Payee → Note` hierarchy (`flow=expense|income`) + top-6 multi-year `trends` |
+| `GET /api/budget-buckets` | `analytics.py` | 4-pillar (`Needs`, `Wants`, `Luxury`, `Savings`) totals, 50/20/10/20 benchmark, yearly stacked evolution, and full category mapping |
+| `GET /api/heatmap` | `analytics.py` | Year × Month spending intensity cells (filtered by `year`, `month`, `account`) |
+| `GET /api/daily-expenses` | `analytics.py` | Top 25 highest-expense dates, daily timeline (`1–31` when single Year+Month selected), and Day-of-Month (1–31) pattern |
+| `GET /api/sankey` | `analytics.py` | Income Categories → Cash Pool → Top 14 Expense Categories + `Other Expenses (N)` + Net Savings |
+| `GET /api/forecast` | `analytics.py` | Legacy seasonal damped-trend forecast (kept for backwards compatibility) |
+| `GET /api/ml-analysis` | `ml_engine.py` | Auto-tuned Holt-Winters + MAD outlier winsorization + 500-path Monte Carlo, K-Means++ Month & Category clusters, Pearson correlations, Financial Health Score, Credit Health, and Behavioral Intelligence |
+| `GET /api/credit-health` | `ml_engine.py` | Live Credit Health Score (0–100), per-card scorecard, risk flags, and top 12M CC categories |
+| `GET /api/behavioral-insights` | `ml_engine.py` | Borrower Debt Return Loyalty (All-Time), ranked Money Leaks, and Luxury Audit verdict |
+| `GET /api/loan-analytics` | `deep_insights.py` | Bank/EMI breakdown, Debt-to-Income % trend, Loan-month Utilization Donut, and K-Means++ Borrower Risk Clusters |
+| `GET /api/category-pros-cons` | `deep_insights.py` | A/B/C graded Pros & Cons scorecard for every Expense and Income category (YoY %, CV %, share %) |
+| `GET /api/eq-report` | `deep_insights.py` | Emotional Quotient 5-pillar radar, Family Care, Social/Dharma & Religious breakdown, and Salary Worth verdict |
+| `GET /api/self-improvement` | `deep_insights.py` | Prioritized 30d/90d/12m action plan with Effort vs. Impact matrix and 12M Current vs. Improved Net Worth curve |
+| `GET /api/timeseries-management` | `deep_insights.py` | Rolling 12M Savings Rate %, Day 1–31 Payday Cash Depletion Curve, and 3M vs. 12M Momentum Crossover |
+| `GET /api/cfp-advisory` | `deep_insights.py` | Emergency Fund Runway, Fixed Commitment Ratio, FI 25× Progress, Income Dependency, 5-Year 12% CAGR Plan, and CFP Memo |
+| `GET /api/d3-gallery` | `analytics.py` | Streamgraph, 12M Polar Radar, Prior→Recent Slopegraph, 365-Day Calendar, Transfer Chord Matrix, Avg-vs-Peak Dumbbell, and Yearly Box Plots |
+| `GET /api/transactions` | `analytics.py` | Paginated ledger search supporting `year`, `month`, `ym`, `date`, `account`, `category`, `description`, `payee`, `note`, `kind`, `flow`, `search` |
+| `POST /api/sync` | `server.py` | Runs `run_smart_sync(force_full=full)` (`?full=false|true`) and reloads `engine` live |
+| `GET /api/export-pdf` | `server.py` | Headless Chrome/Edge widescreen dark-obsidian vector PDF download across all 12 tabs |
