@@ -4,6 +4,13 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>BudgetPulse Analytics &amp; Forecasting</title>
+  <script>
+    (function () {
+      var p = new URLSearchParams(window.location.search);
+      var t = p.get("theme") || localStorage.getItem("bp_theme") || "dark";
+      document.documentElement.dataset.theme = t === "light" ? "light" : "dark";
+    })();
+  </script>
   <link rel="stylesheet" href="/static/styles.css" />
   <script src="/static/vendor/d3.v7.min.js"></script>
   <script src="/static/vendor/d3-sankey.min.js"></script>
@@ -43,6 +50,10 @@
         <input type="checkbox" id="toggle-loans" checked />
         Exclude Loans
       </label>
+      <button id="btn-theme" class="icon-btn theme-btn" title="Switch to Light Theme" aria-label="Switch Theme">
+        <span id="theme-icon" class="theme-icon" aria-hidden="true"></span>
+        <span id="theme-label" class="theme-label">Light</span>
+      </button>
       <div class="settings-wrap">
         <button id="btn-settings" class="icon-btn" title="Actions &amp; Settings" aria-label="Actions &amp; Settings">&#9881;</button>
         <div id="settings-menu" class="settings-menu">

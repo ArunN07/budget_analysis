@@ -410,6 +410,7 @@ async def api_export_pdf(
     expense_delta_pct: float = Query(default=0.0),
     income_delta_pct: float = Query(default=0.0),
     robust_outliers: bool = Query(default=True),
+    theme: str = Query(default="dark"),
 ) -> Response:
     browser = _find_browser_exe()
     if not browser:
@@ -418,9 +419,11 @@ async def api_export_pdf(
             detail="Chrome or Edge browser not found for PDF rendering.",
         )
 
+    theme_val = "light" if theme.strip().lower() == "light" else "dark"
     qs = urlencode(
         {
             "print_mode": "1",
+            "theme": theme_val,
             "year": year,
             "month": month,
             "account": account,
