@@ -35,6 +35,9 @@ flowchart LR
    - **Smart / Incremental Sync (default):** Compares live balances from `/accounts` against the cached snapshot and only re-downloads accounts that changed (~17× faster). Use `--full` or the **Full Sync** button to force a complete refresh.
 2. **Isolated Generic CSV & Multi-Currency Mode (`app/adapters.py`, `app/profile.py`)**
    - Upload **any** bank or finance app CSV via `⚙ → Import Generic CSV` with automatic column detection (supports single signed `Amount` or split `Debit`/`Credit` columns and 10+ date formats).
+   - Ready-to-upload sample CSVs are included in [`examples/`](examples/):
+     - `examples/sample_generic_single_amount_usd.csv` (single signed `Amount`, multi-account USD dataset)
+     - `examples/sample_bank_statement_split_debit_credit.csv` (bank statement with separate `Withdrawal` / `Deposit` columns & `DD/MM/YYYY` dates)
    - Stores imported data in an isolated `data/imported_ledger.csv` without affecting BudgetPulse files or sync.
    - Switch anytime between **BudgetPulse (Live Sync)** and **Imported Generic CSV**, with dynamic currency/locale presets (`INR ₹`, `USD $`, `EUR €`, `GBP £`).
 3. **12 Interactive D3.js v7 Dashboard Tabs + Light/Dark Theme (`budget-app` / `run_app.ps1` / `run_app.bat`)**
