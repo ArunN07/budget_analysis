@@ -8,14 +8,18 @@ const state = {
   excludeTransfers: true,
   excludeLoans: true,
   drillViz: "donut",
+  drillIncViz: "donut",
   drillFlow: "expense",
   drillData: null,
   drillNode: null,
+  drillIncData: null,
+  drillIncNode: null,
   drawerFilter: {},
   fcHorizon: 12,
   fcExpDelta: 0,
   fcIncDelta: 0,
   fcRobust: true,
+  isPrintMode: false,
 };
 
 const fmtINR = (v) => {
@@ -139,7 +143,9 @@ async function loadDrawerTransactions() {
 async function init() {
   const urlP = new URLSearchParams(window.location.search);
   const isPrintMode = urlP.get("print_mode") === "1";
+  state.isPrintMode = isPrintMode;
   if (isPrintMode) {
+    document.body.classList.remove("sidebar-open");
     if (urlP.get("year")) state.year = urlP.get("year");
     if (urlP.get("month")) state.month = urlP.get("month");
     if (urlP.get("account")) state.account = urlP.get("account");
@@ -195,6 +201,31 @@ async function init() {
     state.excludeLoans = e.target.checked; refreshActiveTab();
   });
 
+  const toggleSidebar = (forceOpen) => {
+    const willOpen = typeof forceOpen === "boolean" ? forceOpen : !document.body.classList.contains("sidebar-open");
+    document.body.classList.toggle("sidebar-open", willOpen);
+    setTimeout(() => refreshActiveTab(), 220);
+  };
+  document.getElementById("btn-menu")?.addEventListener("click", () => toggleSidebar());
+  document.getElementById("btn-menu-close")?.addEventListener("click", () => toggleSidebar(false));
+
+  const settingsBtn = document.getElementById("btn-settings");
+  const settingsMenu = document.getElementById("settings-menu");
+  settingsBtn?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    settingsMenu?.classList.toggle("open");
+  });
+  document.addEventListener("click", (e) => {
+    if (settingsMenu?.classList.contains("open") && !settingsMenu.contains(e.target) && e.target !== settingsBtn) {
+      settingsMenu.classList.remove("open");
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      settingsMenu?.classList.remove("open");
+    }
+  });
+
   document.querySelectorAll(".tab").forEach((btn) => {
     btn.addEventListener("click", () => {
       document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
@@ -202,6 +233,8 @@ async function init() {
       btn.classList.add("active");
       state.activeTab = btn.dataset.tab;
       document.getElementById(`tab-${state.activeTab}`).classList.add("active");
+      const pill = document.getElementById("active-tab-pill");
+      if (pill) pill.textContent = btn.textContent.replace(/^\d+\.\s*/, "");
       refreshActiveTab();
     });
   });
@@ -211,11 +244,16 @@ async function init() {
       document.querySelectorAll("#drill-viz-pills .viz-pill").forEach((p) => p.classList.remove("active"));
       pill.classList.add("active");
       state.drillViz = pill.dataset.viz;
-      drawDrilldownViz();
+      drawDrilldownViz("expense");
     });
   });
-  document.getElementById("drill-flow").addEventListener("change", (e) => {
-    state.drillFlow = e.target.value; renderDrilldown();
+  document.querySelectorAll("#drill-inc-viz-pills .viz-pill").forEach((pill) => {
+    pill.addEventListener("click", () => {
+      document.querySelectorAll("#drill-inc-viz-pills .viz-pill").forEach((p) => p.classList.remove("active"));
+      pill.classList.add("active");
+      state.drillIncViz = pill.dataset.viz;
+      drawDrilldownViz("income");
+    });
   });
 
   const bindFc = () => {
@@ -239,18 +277,29 @@ async function init() {
     bindFc();
   });
 
-  document.getElementById("btn-ledger").addEventListener("click", () => openDrawer({}, "Transaction Ledger"));
-  document.getElementById("btn-pdf").addEventListener("click", exportFullPdf);
+  document.getElementById("btn-ledger").addEventListener("click", () => {
+    settingsMenu?.classList.remove("open");
+    openDrawer({}, "Transaction Ledger");
+  });
+  document.getElementById("btn-pdf").addEventListener("click", () => {
+    settingsMenu?.classList.remove("open");
+    exportFullPdf();
+  });
   document.getElementById("drawer-close").addEventListener("click", closeDrawer);
   document.getElementById("drawer-backdrop").addEventListener("click", closeDrawer);
   document.getElementById("drawer-search").addEventListener("input", () => loadDrawerTransactions());
 
+  const setBtnLabel = (btn, text) => {
+    const sp = btn.querySelector("span");
+    if (sp) sp.textContent = text;
+    else btn.textContent = text;
+  };
   const triggerSync = async (isFull) => {
     const smartBtn = document.getElementById("btn-sync");
     const fullBtn = document.getElementById("btn-full-sync");
     smartBtn.disabled = true;
     fullBtn.disabled = true;
-    (isFull ? fullBtn : smartBtn).textContent = isFull ? "Full Syncing..." : "Syncing...";
+    setBtnLabel(isFull ? fullBtn : smartBtn, isFull ? "Full Syncing..." : "Syncing...");
     try {
       const res = await fetch(`/api/sync?full=${isFull ? "true" : "false"}`, { method: "POST" });
       if (!res.ok) throw new Error(await res.text());
@@ -259,13 +308,14 @@ async function init() {
       const meta = await apiGet("/api/meta");
       document.getElementById("meta-badge").textContent =
         `${meta.total_transactions.toLocaleString()} txns · ${info.mode} sync: ${info.updated_accounts} updated (${info.elapsed_sec}s)`;
+      settingsMenu?.classList.remove("open");
     } catch (err) {
       alert(`Sync failed: ${err.message}`);
     } finally {
       smartBtn.disabled = false;
       fullBtn.disabled = false;
-      smartBtn.textContent = "Smart Sync";
-      fullBtn.textContent = "Full Sync";
+      setBtnLabel(smartBtn, "Smart Sync");
+      setBtnLabel(fullBtn, "Full Sync");
     }
   };
   document.getElementById("btn-sync").addEventListener("click", () => triggerSync(false));
@@ -273,6 +323,7 @@ async function init() {
 
   if (isPrintMode) {
     document.body.classList.add("printing-all-pages");
+    if (window.updateScopeBadges) window.updateScopeBadges();
     const mName = state.month === "ALL" ? "All Months" : MONTH_NAMES[Number(state.month)];
     document.getElementById("print-meta").textContent =
       `Scope: Year ${state.year} · ${mName} · Account: ${state.account} · Transfers Excluded: ${state.excludeTransfers} · Loans Excluded: ${state.excludeLoans} · Generated: ${new Date().toLocaleString()}`;
@@ -284,6 +335,11 @@ async function init() {
       renderForecast(),
       renderInsights(),
       renderGallery(),
+      window.renderLoansTab ? window.renderLoansTab() : Promise.resolve(),
+      window.renderProsConsTab ? window.renderProsConsTab() : Promise.resolve(),
+      window.renderEqTab ? window.renderEqTab() : Promise.resolve(),
+      window.renderCoachTab ? window.renderCoachTab() : Promise.resolve(),
+      window.renderCfpTab ? window.renderCfpTab() : Promise.resolve(),
     ]);
     window.__PRINT_READY = true;
     return;
@@ -293,6 +349,7 @@ async function init() {
 }
 
 async function refreshActiveTab() {
+  if (window.updateScopeBadges) window.updateScopeBadges();
   if (state.activeTab === "overview") await renderOverview();
   else if (state.activeTab === "drilldown") await renderDrilldown();
   else if (state.activeTab === "buckets") await renderBuckets();
@@ -300,6 +357,11 @@ async function refreshActiveTab() {
   else if (state.activeTab === "forecast") await renderForecast();
   else if (state.activeTab === "insights") await renderInsights();
   else if (state.activeTab === "gallery") await renderGallery();
+  else if (state.activeTab === "loans" && window.renderLoansTab) await window.renderLoansTab();
+  else if (state.activeTab === "proscons" && window.renderProsConsTab) await window.renderProsConsTab();
+  else if (state.activeTab === "eq" && window.renderEqTab) await window.renderEqTab();
+  else if (state.activeTab === "coach" && window.renderCoachTab) await window.renderCoachTab();
+  else if (state.activeTab === "cfp" && window.renderCfpTab) await window.renderCfpTab();
 }
 
 /* ---------- TAB 1: OVERVIEW, CASHFLOW TIMELINE & SANKEY ---------- */
@@ -382,17 +444,16 @@ async function renderOverview() {
 
 async function jumpToOtherDrilldown(categoryNames, label = "Other Expenses") {
   state.activeTab = "drilldown";
-  state.drillFlow = "expense";
-  document.getElementById("drill-flow").value = "expense";
   document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === "drilldown"));
   document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === "tab-drilldown"));
-  state.drillData = await apiGet(`/api/drilldown?${queryParams({ flow: "expense" })}`);
+  const pill = document.getElementById("active-tab-pill");
+  if (pill) pill.textContent = "Category Drilldown (D3)";
+  await renderDrilldown();
   const root = d3.hierarchy(state.drillData).sum((d) => d.value || 0).sort((a, b) => b.value - a.value);
   const nameSet = new Set(categoryNames);
   const subset = (root.children || []).filter((c) => nameSet.has(c.data.name));
   state.drillNode = makeOtherGroupNode(root, subset, label);
-  drawDrilldownViz();
-  drawCategoryTrendsChart(state.drillData.trends || [], state.drillData.trend_years || []);
+  drawDrilldownViz("expense");
 }
 
 function makeOtherGroupNode(parentNode, subset, label) {
@@ -411,16 +472,23 @@ function makeOtherGroupNode(parentNode, subset, label) {
 
 async function jumpToCategoryDrilldown(categoryName, flow = "expense") {
   state.activeTab = "drilldown";
-  state.drillFlow = flow;
-  document.getElementById("drill-flow").value = flow;
   document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === "drilldown"));
   document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === "tab-drilldown"));
-  state.drillData = await apiGet(`/api/drilldown?${queryParams({ flow })}`);
-  const root = d3.hierarchy(state.drillData).sum((d) => d.value || 0).sort((a, b) => b.value - a.value);
+  const pill = document.getElementById("active-tab-pill");
+  if (pill) pill.textContent = "Category Drilldown (D3)";
+  await renderDrilldown();
+  const isInc = flow === "income";
+  const raw = isInc ? state.drillIncData : state.drillData;
+  const root = d3.hierarchy(raw).sum((d) => d.value || 0).sort((a, b) => b.value - a.value);
   const target = (root.children || []).find((c) => c.data.name === categoryName);
-  state.drillNode = target || root;
-  drawDrilldownViz();
-  drawCategoryTrendsChart(state.drillData.trends || [], state.drillData.trend_years || []);
+  if (isInc) {
+    state.drillIncNode = target || root;
+    drawDrilldownViz("income");
+    document.getElementById("chart-drilldown-inc")?.scrollIntoView({ behavior: "smooth", block: "center" });
+  } else {
+    state.drillNode = target || root;
+    drawDrilldownViz("expense");
+  }
 }
 
 function drawCashflowChart(data) {
@@ -528,24 +596,45 @@ function drawSankeyChart(sk) {
     .text((d) => `${d.name} (${fmtCompact(d.value)})`);
 }
 
-/* ---------- TAB 2: CATEGORY -> PAYEE -> DESCRIPTION DRILLDOWN ---------- */
+/* ---------- TAB 2: CATEGORY -> DESCRIPTION -> PAYEE -> NOTE DRILLDOWN ---------- */
 async function renderDrilldown() {
-  state.drillData = await apiGet(`/api/drilldown?${queryParams({ flow: state.drillFlow })}`);
-  const root = d3.hierarchy(state.drillData).sum((d) => d.value || 0).sort((a, b) => b.value - a.value);
-  state.drillNode = root;
-  drawDrilldownViz();
-  drawCategoryTrendsChart(state.drillData.trends || [], state.drillData.trend_years || []);
+  const [expData, incData] = await Promise.all([
+    apiGet(`/api/drilldown?${queryParams({ flow: "expense" })}`),
+    apiGet(`/api/drilldown?${queryParams({ flow: "income" })}`),
+  ]);
+  state.drillData = expData;
+  state.drillIncData = incData;
+  state.drillNode = d3.hierarchy(expData).sum((d) => d.value || 0).sort((a, b) => b.value - a.value);
+  state.drillIncNode = d3.hierarchy(incData).sum((d) => d.value || 0).sort((a, b) => b.value - a.value);
+  drawDrilldownViz("expense");
+  drawDrilldownViz("income");
+  drawCategoryTrendsChart(expData.trends || [], expData.trend_years || []);
 }
 
-function renderBreadcrumbs(node) {
+function _drillCtx(flow = "expense") {
+  const isInc = flow === "income";
+  return {
+    flow,
+    chartId: isInc ? "chart-drilldown-inc" : "chart-drilldown",
+    crumbId: isInc ? "drill-inc-breadcrumbs" : "drill-breadcrumbs",
+    listId: isInc ? "drill-inc-side-list" : "drill-side-list",
+    viz: isInc ? state.drillIncViz : state.drillViz,
+    getNode: () => (isInc ? state.drillIncNode : state.drillNode),
+    setNode: (n) => { if (isInc) state.drillIncNode = n; else state.drillNode = n; },
+  };
+}
+
+function renderBreadcrumbs(node, flow = "expense") {
+  const ctx = _drillCtx(flow);
   const trail = node.ancestors().reverse();
-  const box = document.getElementById("drill-breadcrumbs");
+  const box = document.getElementById(ctx.crumbId);
+  if (!box) return;
   box.innerHTML = "";
   trail.forEach((n, idx) => {
     const span = document.createElement("span");
     span.className = "crumb";
     span.textContent = `${n.data.name} (${fmtCompact(n.value)})`;
-    span.onclick = () => { state.drillNode = n; drawDrilldownViz(); };
+    span.onclick = () => { ctx.setNode(n); drawDrilldownViz(flow); };
     box.appendChild(span);
     if (idx < trail.length - 1) {
       const sep = document.createElement("span");
@@ -559,14 +648,14 @@ function renderBreadcrumbs(node) {
     btn.className = "btn btn-ghost";
     btn.style.marginLeft = "auto";
     btn.textContent = "View Matching Transactions";
-    btn.onclick = () => openDrillTransactions(node);
+    btn.onclick = () => openDrillTransactions(node, flow);
     box.appendChild(btn);
   }
 }
 
-function openDrillTransactions(node) {
+function openDrillTransactions(node, flow = "expense") {
   const d = node.data;
-  const f = { flow: state.drillFlow };
+  const f = { flow };
   if (d.level === "category") {
     f.category = d.name;
   } else if (d.level === "description") {
@@ -582,7 +671,7 @@ function openDrillTransactions(node) {
     f.payee = d.payee;
     f.note = d.name;
   }
-  openDrawer(f, `${d.name} (${state.drillFlow})`);
+  openDrawer(f, `${d.name} (${flow})`);
 }
 
 const PALETTE = [
@@ -591,40 +680,45 @@ const PALETTE = [
   "#2dd4bf", "#f97316", "#c084fc", "#60a5fa", "#94a3b8",
 ];
 
-function handleDrillSelect(node) {
+function handleDrillSelect(node, flow = "expense") {
+  const ctx = _drillCtx(flow);
   if (node.children && node.children.length) {
-    state.drillNode = node;
-    drawDrilldownViz();
+    ctx.setNode(node);
+    drawDrilldownViz(flow);
   } else {
-    openDrillTransactions(node);
+    openDrillTransactions(node, flow);
   }
 }
 
-function drawDrilldownViz() {
-  if (!state.drillNode) return;
-  const chartEl = document.getElementById("chart-drilldown");
+function drawDrilldownViz(flow = "expense") {
+  const ctx = _drillCtx(flow);
+  const focusNode = ctx.getNode();
+  if (!focusNode) return;
+  const chartEl = document.getElementById(ctx.chartId);
   if (chartEl) { chartEl.style.maxHeight = ""; chartEl.style.overflowY = ""; }
-  renderBreadcrumbs(state.drillNode);
-  renderDrillSideList(state.drillNode);
-  if (state.drillViz === "donut") {
-    drawPieOrDonut("chart-drilldown", state.drillNode, { isDonut: true, height: 460, onSelect: handleDrillSelect });
-  } else if (state.drillViz === "pie") {
-    drawPieOrDonut("chart-drilldown", state.drillNode, { isDonut: false, height: 460, onSelect: handleDrillSelect });
-  } else if (state.drillViz === "bar") {
-    drawDrillBarChart("chart-drilldown", state.drillNode, { height: 460, maxBars: null, onSelect: handleDrillSelect });
-  } else if (state.drillViz === "sunburst") {
-    drawSunburst(state.drillNode);
-  } else if (state.drillViz === "pack") {
-    drawCirclePack(state.drillNode);
-  } else if (state.drillViz === "icicle") {
-    drawIcicle(state.drillNode);
+  renderBreadcrumbs(focusNode, flow);
+  renderDrillSideList(focusNode, flow);
+  const onSelect = (n) => handleDrillSelect(n, flow);
+  if (ctx.viz === "donut") {
+    drawPieOrDonut(ctx.chartId, focusNode, { isDonut: true, height: 460, onSelect });
+  } else if (ctx.viz === "pie") {
+    drawPieOrDonut(ctx.chartId, focusNode, { isDonut: false, height: 460, onSelect });
+  } else if (ctx.viz === "bar") {
+    drawDrillBarChart(ctx.chartId, focusNode, { height: 460, maxBars: null, onSelect });
+  } else if (ctx.viz === "sunburst") {
+    drawSunburst(focusNode, ctx.chartId, flow);
+  } else if (ctx.viz === "pack") {
+    drawCirclePack(focusNode, ctx.chartId, flow);
+  } else if (ctx.viz === "icicle") {
+    drawIcicle(focusNode, ctx.chartId, flow);
   } else {
-    drawTreemap(state.drillNode);
+    drawTreemap(focusNode, ctx.chartId, flow);
   }
 }
 
-function renderDrillSideList(focusNode) {
-  const box = document.getElementById("drill-side-list");
+function renderDrillSideList(focusNode, flow = "expense") {
+  const ctx = _drillCtx(flow);
+  const box = document.getElementById(ctx.listId);
   if (!box) return;
   const kids = focusNode.children || [];
   const total = focusNode.value || 1;
@@ -650,12 +744,12 @@ function renderDrillSideList(focusNode) {
     })
     .join("");
   box.querySelectorAll(".drill-row").forEach((row) => {
-    row.addEventListener("click", () => handleDrillSelect(kids[Number(row.dataset.idx)]));
+    row.addEventListener("click", () => handleDrillSelect(kids[Number(row.dataset.idx)], flow));
   });
 }
 
-function drawTreemap(focusNode) {
-  const el = document.getElementById("chart-drilldown");
+function drawTreemap(focusNode, containerId = "chart-drilldown", flow = "expense") {
+  const el = document.getElementById(containerId);
   el.innerHTML = "";
   const children = focusNode.children || [];
   if (!children.length) { el.innerHTML = "<p class='card-hint'>No items at this level.</p>"; return; }
@@ -678,12 +772,7 @@ function drawTreemap(focusNode) {
     .on("mouseleave", hideTip)
     .on("click", (_, d) => {
       const match = (focusNode.children || []).find((c) => c.data.name === d.data.name);
-      if (match && match.children && match.children.length) {
-        state.drillNode = match;
-        drawDrilldownViz();
-      } else if (match) {
-        openDrillTransactions(match);
-      }
+      if (match) handleDrillSelect(match, flow);
     });
 
   tiles.append("rect")
@@ -699,35 +788,36 @@ function drawTreemap(focusNode) {
     .text((d) => (d.x1 - d.x0 > 75 && d.y1 - d.y0 > 46 ? fmtCompact(d.value) : ""));
 }
 
-function drawSunburst(focusNode) {
-  const el = document.getElementById("chart-drilldown");
+function drawSunburst(focusNode, containerId = "chart-drilldown", flow = "expense") {
+  const el = document.getElementById(containerId);
   el.innerHTML = "";
   const children = focusNode.children || [];
   if (!children.length) { el.innerHTML = "<p class='card-hint'>No items at this level.</p>"; return; }
 
-  const width = Math.max(el.clientWidth, 680);
-  const height = 470;
-  const radius = Math.min(width, height) / 2 - 18;
+  const width = Math.max(el.clientWidth || 720, 680);
+  const height = Math.max(600, Math.min(720, Math.round(width * 0.82)));
+  const radius = Math.min(width, height) / 2 - 10;
   const sub = d3.hierarchy(focusNode.data).sum((d) => d.value || 0).sort((a, b) => b.value - a.value);
   d3.partition().size([2 * Math.PI, radius])(sub);
 
-  const color = d3.scaleOrdinal(d3.schemeTableau10);
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
   const g = svg.append("g").attr("transform", `translate(${width / 2},${height / 2})`);
 
   const arc = d3.arc()
     .startAngle((d) => d.x0).endAngle((d) => d.x1)
-    .padAngle(0.008).padRadius(radius / 2)
-    .innerRadius((d) => Math.max(42, d.y0)).outerRadius((d) => Math.max(42, d.y1 - 2));
+    .padAngle(0.006).padRadius(radius / 2)
+    .innerRadius((d) => Math.max(62, d.y0)).outerRadius((d) => Math.max(62, d.y1 - 2));
 
-  g.selectAll("path").data(sub.descendants().filter((d) => d.depth > 0 && d.depth <= 2)).join("path")
+  const descendants = sub.descendants().filter((d) => d.depth > 0 && d.depth <= 2);
+  g.selectAll("path").data(descendants).join("path")
     .attr("d", arc)
-    .attr("fill", (d) => { let a = d; while (a.depth > 1) a = a.parent; return color(a.data.name); })
-    .attr("fill-opacity", (d) => (d.depth === 1 ? 0.88 : 0.58))
+    .attr("fill", (d) => { let a = d; while (a.depth > 1) a = a.parent; const idx = (sub.children || []).indexOf(a); return PALETTE[Math.max(0, idx) % PALETTE.length]; })
+    .attr("fill-opacity", (d) => (d.depth === 1 ? 0.9 : 0.6))
+    .attr("stroke", "#0b1020").attr("stroke-width", 1)
     .style("cursor", "pointer")
     .on("mousemove", (evt, d) => {
       const pct = ((d.value / (sub.value || 1)) * 100).toFixed(1);
-      showTip(evt, `<strong>${escapeHtml(d.data.name)}</strong><br/>${fmtINR(d.value)} (${pct}%)`);
+      showTip(evt, `<strong>${escapeHtml(d.data.name)}</strong><br/>${fmtINR(d.value)} (${pct}%)<br/><em style="color:#8fa1c2">Click to drill down</em>`);
     })
     .on("mouseleave", hideTip)
     .on("click", (_, d) => {
@@ -737,14 +827,24 @@ function drawSunburst(focusNode) {
         const nxt = (cur.children || []).find((c) => c.data.name === nm);
         if (nxt) cur = nxt;
       }
-      if (cur.children && cur.children.length) { state.drillNode = cur; drawDrilldownViz(); }
-      else openDrillTransactions(cur);
+      handleDrillSelect(cur, flow);
     });
 
-  g.append("text").attr("text-anchor", "middle").attr("dy", "-0.2em").attr("fill", "#e6edf7")
-    .style("font-size", "13px").style("font-weight", "700").text(focusNode.data.name.slice(0, 18));
+  g.selectAll("text.sb-lbl").data(descendants.filter((d) => (d.x1 - d.x0) > 0.14)).join("text")
+    .attr("class", "sb-lbl")
+    .attr("transform", (d) => {
+      const ang = ((d.x0 + d.x1) / 2) * (180 / Math.PI) - 90;
+      const rMid = (Math.max(62, d.y0) + Math.max(62, d.y1)) / 2;
+      return `rotate(${ang}) translate(${rMid},0) rotate(${ang > 90 ? 180 : 0})`;
+    })
+    .attr("text-anchor", "middle").attr("dy", "0.35em")
+    .attr("fill", "#0b1020").style("font-size", "10px").style("font-weight", "700").style("pointer-events", "none")
+    .text((d) => d.data.name.slice(0, 12));
+
+  g.append("text").attr("text-anchor", "middle").attr("dy", "-0.3em").attr("fill", "#e6edf7")
+    .style("font-size", "15px").style("font-weight", "700").text(focusNode.data.name.slice(0, 18));
   g.append("text").attr("text-anchor", "middle").attr("dy", "1.2em").attr("fill", "#38bdf8")
-    .style("font-size", "12px").text(fmtCompact(focusNode.value));
+    .style("font-size", "14px").style("font-weight", "700").text(fmtCompact(focusNode.value));
 }
 
 
@@ -1011,6 +1111,7 @@ async function renderForecast() {
   drawForecastChart(fc.history || [], fc.forecast || []);
   drawMonteCarloNWChart(fc.history || [], fc.forecast || []);
   renderCreditHealth(ml.credit_health || {});
+  if (window.renderTimeSeriesPanels) await window.renderTimeSeriesPanels();
   drawMonthClustersChart(ml.clusters || {});
   drawCategoryClustersChart((ml.clusters || {}).categories || []);
   drawCorrelationMatrix(st.correlation_labels || [], st.correlation_matrix || []);
@@ -1493,10 +1594,14 @@ function drawPieOrDonut(containerId, focusNode, { isDonut = true, height = 420, 
     })
     .on("click", (_, d) => { if (d.data.node && onSelect) onSelect(d.data.node); });
 
-  paths.transition().duration(420).attrTween("d", (d) => {
-    const interp = d3.interpolate({ startAngle: d.startAngle, endAngle: d.startAngle }, d);
-    return (t) => arc(interp(t));
-  });
+  if (state.isPrintMode) {
+    paths.attr("d", arc);
+  } else {
+    paths.transition().duration(420).attrTween("d", (d) => {
+      const interp = d3.interpolate({ startAngle: d.startAngle, endAngle: d.startAngle }, d);
+      return (t) => arc(interp(t));
+    });
+  }
 
   g.selectAll("text.slice-pct").data(pie(slices)).join("text")
     .attr("class", "slice-pct").attr("transform", (d) => `translate(${labelArc.centroid(d)})`)
@@ -1546,12 +1651,15 @@ function drawDrillBarChart(containerId, focusNode, { height = 420, maxBars = 12,
     .attr("width", Math.max(0, width - m.left - m.right)).attr("height", y.bandwidth())
     .attr("fill", "#1e293b").attr("rx", 5);
 
-  rows.append("rect")
+  const barRects = rows.append("rect")
     .attr("x", m.left).attr("y", (d) => y(d.data.name))
     .attr("height", y.bandwidth()).attr("rx", 5)
-    .attr("fill", (d, i) => (d.data.level === "other_group" ? "#64748b" : PALETTE[i % PALETTE.length])).attr("fill-opacity", 0.88)
-    .attr("width", 0).transition().duration(380)
-    .attr("width", (d) => Math.max(2, x(d.value) - m.left));
+    .attr("fill", (d, i) => (d.data.level === "other_group" ? "#64748b" : PALETTE[i % PALETTE.length])).attr("fill-opacity", 0.88);
+  if (state.isPrintMode) {
+    barRects.attr("width", (d) => Math.max(2, x(d.value) - m.left));
+  } else {
+    barRects.attr("width", 0).transition().duration(380).attr("width", (d) => Math.max(2, x(d.value) - m.left));
+  }
 
   rows.append("text")
     .attr("x", (d) => x(d.value) + 8)
@@ -1909,8 +2017,8 @@ function drawAssetsDebtChart(series) {
 }
 
 /* ---------- D3 GALLERY CHARTS ---------- */
-function drawCirclePack(focusNode) {
-  const el = document.getElementById("chart-drilldown");
+function drawCirclePack(focusNode, containerId = "chart-drilldown", flow = "expense") {
+  const el = document.getElementById(containerId);
   el.innerHTML = "";
   const kids = focusNode.children || [];
   if (!kids.length) { el.innerHTML = "<p class='card-hint'>No items at this level.</p>"; return; }
@@ -1935,7 +2043,7 @@ function drawCirclePack(focusNode) {
         const nxt = (cur.children || []).find((c) => c.data.name === nm);
         if (nxt) cur = nxt;
       }
-      handleDrillSelect(cur);
+      handleDrillSelect(cur, flow);
     });
 
   g.append("circle")
@@ -2128,8 +2236,8 @@ function drawYearlyBoxplots(boxes) {
     .attr("stroke", "#f59e0b").attr("stroke-width", 2.8);
 }
 
-function drawIcicle(focusNode) {
-  const el = document.getElementById("chart-drilldown");
+function drawIcicle(focusNode, containerId = "chart-drilldown", flow = "expense") {
+  const el = document.getElementById(containerId);
   el.innerHTML = "";
   const kids = focusNode.children || [];
   if (!kids.length) { el.innerHTML = "<p class='card-hint'>No items at this level.</p>"; return; }
@@ -2152,7 +2260,7 @@ function drawIcicle(focusNode) {
         const nxt = (cur.children || []).find((c) => c.data.name === nm);
         if (nxt) cur = nxt;
       }
-      handleDrillSelect(cur);
+      handleDrillSelect(cur, flow);
     });
 
   cells.append("rect")
@@ -2538,8 +2646,9 @@ function drawBucketYearlyStacked(yearly) {
 
 async function exportFullPdf() {
   const btn = document.getElementById("btn-pdf");
+  const lbl = btn.querySelector("span");
   btn.disabled = true;
-  btn.textContent = "Generating PDF...";
+  if (lbl) lbl.textContent = "Generating PDF..."; else btn.textContent = "Generating PDF...";
   try {
     const qs = new URLSearchParams({
       year: state.year,
@@ -2570,7 +2679,7 @@ async function exportFullPdf() {
     alert(`PDF export failed: ${err.message}`);
   } finally {
     btn.disabled = false;
-    btn.textContent = "Export Full PDF";
+    if (lbl) lbl.textContent = "Export Full PDF"; else btn.textContent = "Export Full PDF";
   }
 }
 
@@ -2579,5 +2688,5 @@ window.addEventListener("resize", () => {
   window.__bpResize = setTimeout(() => refreshActiveTab(), 180);
 });
 
-init();
+window.addEventListener("DOMContentLoaded", () => init());
 

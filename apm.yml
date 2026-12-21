@@ -1,0 +1,20 @@
+name: budget-analysis
+version: 1.0.0
+description: Personal finance analytics, BudgetPulse Smart Sync exporter, pure-Python ML forecasting, CFP wealth advisory, and 12-tab interactive D3.js v7 drilldown dashboard with 1-click PDF export.
+author: Arun Nagaraju
+targets:
+  - copilot
+  - claude
+  - agent-skills
+
+dependencies:
+  apm: []
+  mcp: []
+includes: auto
+scripts:
+  run-app: "uv run budget-app"
+  sync: "uv run budget-export"
+  full-sync: "uv run budget-export --full"
+  check-py: "uv run python -m py_compile export_budgetpulse.py app/analytics.py app/ml_engine.py app/deep_insights.py app/server.py"
+  check-js: "node --check app/static/app.js && node --check app/static/deep_tabs.js"
+  validate-apm: "apm compile --validate"

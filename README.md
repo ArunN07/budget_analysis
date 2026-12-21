@@ -1,6 +1,28 @@
 # BudgetPulse Analytics & Forecasting App
 
-An executable local personal-finance analytics, ML forecasting, credit health, and interactive **D3.js v7** drilldown dashboard built on top of your complete BudgetPulse history.
+An executable, cross-platform (Windows & macOS) personal-finance analytics, ML forecasting, CFP wealth advisory, and interactive **D3.js v7** drilldown dashboard built on top of your complete BudgetPulse history.
+
+## System Overview
+
+```mermaid
+flowchart LR
+    BP[BudgetPulse.com<br/>CakePHP /accounts & /tools] -->|Smart Sync<br/>Changed Accounts Only| EXP[export_budgetpulse.py]
+    EXP --> BAL[(data/account_initial_balances.csv)]
+    EXP --> TXN[(data/budgetpulse_full_export.csv)]
+    BAL --> ENG[BudgetEngine<br/>Pure Python Stdlib]
+    TXN --> ENG
+    ENG --> ML[ML & CFP Advisory<br/>Holt-Winters · Monte Carlo · K-Means++]
+    ML --> API[FastAPI Server<br/>127.0.0.1:8050]
+    API --> UI[12-Tab D3.js v7 SPA<br/>Docked Sidebar · Scope Badges]
+    API --> PDF[Headless Chrome/Edge<br/>1-Click Dark Replica PDF]
+```
+
+## Documentation
+
+- [System Architecture](docs/ARCHITECTURE.md)
+- [Financial Domain Rules](docs/DOMAIN_RULES.md)
+- [REST API Reference](docs/API_REFERENCE.md)
+- [Development & APM Agent Guide](docs/DEVELOPMENT_GUIDE.md)
 
 ## Key Features
 
