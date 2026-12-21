@@ -392,6 +392,7 @@ async function jumpToOtherDrilldown(categoryNames, label = "Other Expenses") {
   const subset = (root.children || []).filter((c) => nameSet.has(c.data.name));
   state.drillNode = makeOtherGroupNode(root, subset, label);
   drawDrilldownViz();
+  drawCategoryTrendsChart(state.drillData.trends || [], state.drillData.trend_years || []);
 }
 
 function makeOtherGroupNode(parentNode, subset, label) {
@@ -419,6 +420,7 @@ async function jumpToCategoryDrilldown(categoryName, flow = "expense") {
   const target = (root.children || []).find((c) => c.data.name === categoryName);
   state.drillNode = target || root;
   drawDrilldownViz();
+  drawCategoryTrendsChart(state.drillData.trends || [], state.drillData.trend_years || []);
 }
 
 function drawCashflowChart(data) {
@@ -1785,36 +1787,59 @@ function drawCategoryTrendsChart(trends, years) {
   const el = document.getElementById("chart-cat-trends");
   if (!el) return;
   el.innerHTML = "";
-  if (!trends.length || !years.length) { el.innerHTML = "<p class='card-hint'>No trend data.</p>"; return; }
+  if (!trends || !trends.length || !years || !years.length) {
+    el.innerHTML = "<p class='card-hint'>No trend data available for current filters.</p>";
+    return;
+  }
 
-  const width = Math.max(el.clientWidth, 680);
-  const height = 320;
-  const m = { top: 30, right: 20, bottom: 34, left: 66 };
+  // Responsive HTML legend pills (no horizontal SVG clipping)
+  const legendBar = document.createElement("div");
+  legendBar.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;";
+  el.appendChild(legendBar);
+
+  const width = Math.max(el.clientWidth || 720, 680);
+  const height = 310;
+  const m = { top: 14, right: 24, bottom: 34, left: 68 };
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
 
-  const x = d3.scalePoint().domain(years.map(String)).range([m.left, width - m.right]);
+  const x = d3.scalePoint().domain(years.map(String)).range([m.left, width - m.right]).padding(0.2);
   const maxY = d3.max(trends, (tr) => d3.max(tr.series, (d) => d.value)) || 1;
   const y = d3.scaleLinear().domain([0, maxY * 1.12]).nice().range([height - m.bottom, m.top]);
 
-  svg.append("g").attr("transform", `translate(0,${height - m.bottom})`).call(d3.axisBottom(x)).selectAll("text").attr("fill", "#94a3b8").style("font-size", "10px");
-  svg.append("g").attr("transform", `translate(${m.left},0)`).call(d3.axisLeft(y).ticks(5).tickFormat(fmtCompact)).selectAll("text").attr("fill", "#94a3b8");
+  // Subtle horizontal gridlines
+  svg.append("g").attr("transform", `translate(${m.left},0)`)
+    .call(d3.axisLeft(y).ticks(5).tickSize(-(width - m.left - m.right)).tickFormat(""))
+    .call((g) => g.select(".domain").remove())
+    .selectAll("line").attr("stroke", "#1e293b").attr("stroke-dasharray", "3,3");
+
+  svg.append("g").attr("transform", `translate(0,${height - m.bottom})`)
+    .call(d3.axisBottom(x)).selectAll("text").attr("fill", "#94a3b8").style("font-size", "11px");
+  svg.append("g").attr("transform", `translate(${m.left},0)`)
+    .call(d3.axisLeft(y).ticks(5).tickFormat(fmtCompact)).selectAll("text").attr("fill", "#94a3b8");
 
   const line = d3.line().x((d) => x(String(d.year))).y((d) => y(d.value)).curve(d3.curveMonotoneX);
-  const lg = svg.append("g").attr("transform", `translate(${m.left}, 12)`);
+  const seriesGroups = [];
 
   trends.forEach((tr, i) => {
     const col = PALETTE[i % PALETTE.length];
-    svg.append("path").datum(tr.series).attr("fill", "none").attr("stroke", col).attr("stroke-width", 2.2).attr("d", line);
-    svg.append("g").selectAll("circle").data(tr.series).join("circle")
-      .attr("cx", (d) => x(String(d.year))).attr("cy", (d) => y(d.value)).attr("r", 3).attr("fill", col)
-      .on("mousemove", (evt, d) => showTip(evt, `<strong>${escapeHtml(tr.category)} (${d.year})</strong><br/>${fmtINR(d.value)}`))
-      .on("mouseleave", hideTip);
+    const sg = svg.append("g").attr("class", `trend-series-${i}`);
+    sg.append("path").datum(tr.series).attr("fill", "none").attr("stroke", col).attr("stroke-width", 2.4).attr("d", line);
+    sg.selectAll("circle").data(tr.series).join("circle")
+      .attr("cx", (d) => x(String(d.year))).attr("cy", (d) => y(d.value)).attr("r", 3.6)
+      .attr("fill", col).attr("stroke", "#0b1020").attr("stroke-width", 1).style("cursor", "pointer")
+      .on("mousemove", (evt, d) => showTip(evt, `<strong>${escapeHtml(tr.category)} (${d.year})</strong><br/>${fmtINR(d.value)}<br/><em style="color:#8fa1c2">Click legend to drill down</em>`))
+      .on("mouseleave", hideTip)
+      .on("click", () => jumpToCategoryDrilldown(tr.category, state.drillFlow));
+    seriesGroups.push(sg);
 
-    const g = lg.append("g").attr("transform", `translate(${i * 125}, 0)`).style("cursor", "pointer")
-      .on("click", () => jumpToCategoryDrilldown(tr.category));
-    g.append("rect").attr("width", 9).attr("height", 9).attr("y", -7).attr("fill", col).attr("rx", 2);
-    g.append("text").attr("x", 13).attr("y", 1).attr("fill", "#cbd5e1").style("font-size", "10px")
-      .text(tr.category.length > 14 ? tr.category.slice(0, 13) + "…" : tr.category);
+    const pill = document.createElement("span");
+    pill.className = "viz-pill";
+    pill.style.cssText = "display:inline-flex;align-items:center;gap:6px;padding:4px 9px;";
+    pill.innerHTML = `<span class="swatch" style="background:${col}"></span>${escapeHtml(tr.category)}`;
+    pill.onmouseenter = () => seriesGroups.forEach((g, idx) => g.attr("opacity", idx === i ? 1 : 0.18));
+    pill.onmouseleave = () => seriesGroups.forEach((g) => g.attr("opacity", 1));
+    pill.onclick = () => jumpToCategoryDrilldown(tr.category, state.drillFlow);
+    legendBar.appendChild(pill);
   });
 }
 
