@@ -11,8 +11,8 @@ Common query parameters supported by filtered endpoints:
 
 | Method & Path | Module | Purpose |
 |---|---|---|
-| `GET /` | `server.py` | Serves `app/static/index.html` (supports `?print_mode=1&...` for PDF capture) |
-| `GET /api/meta` | `analytics.py` | Available `years`, `months_by_year`, `accounts`, date range, total transaction count |
+| `GET /` | `server.py` | Serves `app/static/index.html` (supports `?print_mode=1&theme=dark|light&...` for PDF capture) |
+| `GET /api/meta` | `analytics.py` | Available `years`, `months_by_year`, `accounts`, date range, total transaction count, active `currency`/`locale`/`compact_style`, and `active_source` |
 | `GET /api/overview` | `analytics.py` | Filtered KPIs, monthly `cashflow` (income, expense, 3M avg, running Net Worth), and 14-year `yearly` evolution |
 | `GET /api/accounts` | `analytics.py` | All 20 accounts (`signed_initial_balance`, `transactions_net`, `computed_balance`, `budgetpulse_balance`, `reconciliation_diff`), live totals, and 48M `assets_vs_debt` |
 | `GET /api/drilldown` | `analytics.py` | 4-level `Category → Description → Payee → Note` hierarchy (`flow=expense|income`) + top-6 multi-year `trends` |
@@ -32,5 +32,9 @@ Common query parameters supported by filtered endpoints:
 | `GET /api/cfp-advisory` | `deep_insights.py` | Emergency Fund Runway, Fixed Commitment Ratio, FI 25× Progress, Income Dependency, 5-Year 12% CAGR Plan, and CFP Memo |
 | `GET /api/d3-gallery` | `analytics.py` | Streamgraph, 12M Polar Radar, Prior→Recent Slopegraph, 365-Day Calendar, Transfer Chord Matrix, Avg-vs-Peak Dumbbell, and Yearly Box Plots |
 | `GET /api/transactions` | `analytics.py` | Paginated ledger search supporting `year`, `month`, `ym`, `date`, `account`, `category`, `description`, `payee`, `note`, `kind`, `flow`, `search` |
-| `POST /api/sync` | `server.py` | Runs `run_smart_sync(force_full=full)` (`?full=false|true`) and reloads `engine` live |
-| `GET /api/export-pdf` | `server.py` | Headless Chrome/Edge widescreen dark-obsidian vector PDF download across all 12 tabs |
+| `POST /api/sync` | `server.py` | Runs `run_smart_sync(force_full=full)` (`?full=false|true`, exports `expense` + `income` per changed account) and reloads `engine` live |
+| `GET /api/export-pdf` | `server.py` | Headless Chrome/Edge widescreen theme-aware (`?theme=dark|light`) vector PDF download across all 12 tabs |
+| `GET /api/profile` | `server.py` | Returns active `FinanceProfile`, currency presets (`INR`/`USD`/`EUR`/`GBP`), and available data sources (`budgetpulse`, `imported_csv`) |
+| `POST /api/profile` | `server.py` | Switches `active_source` (`budgetpulse` ↔ `imported_csv`), updates currency preset or taxonomy overrides, persists `data/profile.json`, and reloads `engine` |
+| `POST /api/import/preview` | `adapters.py` | Inspects uploaded CSV text and returns detected headers, 5 sample rows, and auto-suggested column mapping (single `amount` or split `debit`/`credit`) |
+| `POST /api/import/commit` | `adapters.py` | Normalizes mapped CSV to isolated `data/imported_ledger.csv`, switches active source to `imported_csv`, and reloads `engine` |

@@ -11,6 +11,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from app.profile import IMPORTED_LEDGER_PATH, FinanceProfile
+
 TRANSFER_CATEGORIES = {"transfer"}
 LOAN_CATEGORIES = {"loan to", "loan from"}
 
@@ -67,17 +69,35 @@ def _classify(category: str, amount: float) -> str:
 class BudgetEngine:
     """In-memory budget analytics engine backed by CSV files."""
 
-    def __init__(self, transactions_csv: Path, balances_csv: Path) -> None:
+    def __init__(
+        self,
+        transactions_csv: Path,
+        balances_csv: Path | None,
+        profile: FinanceProfile | None = None,
+    ) -> None:
         self.transactions_csv = transactions_csv
         self.balances_csv = balances_csv
+        self.profile = profile or FinanceProfile()
         self.accounts: dict[str, AccountInfo] = {}
         self.transactions: list[Transaction] = []
         self.years: list[int] = []
         self.reload()
 
+    def switch_source(
+        self,
+        transactions_csv: Path,
+        balances_csv: Path | None,
+        profile: FinanceProfile | None = None,
+    ) -> None:
+        self.transactions_csv = transactions_csv
+        self.balances_csv = balances_csv
+        if profile is not None:
+            self.profile = profile
+        self.reload()
+
     def reload(self) -> None:
         self.accounts = {}
-        if self.balances_csv.exists():
+        if self.balances_csv and self.balances_csv.exists():
             with self.balances_csv.open("r", encoding="utf-8", newline="") as fh:
                 for row in csv.DictReader(fh):
                     acc_type = row.get("Account Type", "Savings Accounts").strip()
@@ -99,7 +119,7 @@ class BudgetEngine:
             with self.transactions_csv.open("r", encoding="utf-8", errors="replace", newline="") as fh:
                 for row in csv.DictReader(fh):
                     dt = _parse_date(row.get("Date", ""))
-                    if dt.year < 2000:
+                    if dt.year < 1990:
                         continue
                     amt = float(row.get("Amount", 0) or 0)
                     cat = (row.get("Category") or "").strip() or "Uncategorized"
@@ -121,10 +141,31 @@ class BudgetEngine:
                             check=(row.get("Check") or "").strip(),
                             payee=payee,
                             note=(row.get("Note") or "").strip(),
-                            kind=_classify(cat, amt),
+                            kind=self.profile.classify_kind(cat, amt),
                         )
                     )
         txns.sort(key=lambda t: t.date)
+        # Synthesize account entries for any accounts not present in balances_csv (e.g. Generic CSV mode)
+        acc_sums: dict[str, float] = defaultdict(float)
+        acc_first: dict[str, str] = {}
+        for t in txns:
+            acc_sums[t.account] += t.amount
+            acc_first.setdefault(t.account, t.date_str)
+        for idx, acc_name in enumerate(sorted(acc_sums.keys()), start=1):
+            if acc_name not in self.accounts:
+                is_cc = "credit" in acc_name.lower() or "card" in acc_name.lower()
+                net = round(acc_sums[acc_name], 2)
+                self.accounts[acc_name] = AccountInfo(
+                    account_id=f"csv-{idx}",
+                    name=acc_name,
+                    account_type="Credit Card" if is_cc else "Bank Account",
+                    opening_date=acc_first.get(acc_name, ""),
+                    initial_balance=0.0,
+                    signed_initial_balance=0.0,
+                    bp_current_balance=net,
+                    signed_current_balance=net,
+                    is_credit=is_cc,
+                )
         self.transactions = txns
         self.years = sorted({t.year for t in txns})
 
@@ -172,8 +213,13 @@ class BudgetEngine:
             "total_transactions": len(self.transactions),
             "min_date": self.transactions[0].date_str if self.transactions else None,
             "max_date": self.transactions[-1].date_str if self.transactions else None,
-            "currency": "INR",
-            "currency_symbol": "₹",
+            "currency": self.profile.currency_code,
+            "currency_symbol": self.profile.currency_symbol,
+            "locale": self.profile.locale,
+            "compact_style": self.profile.compact_style,
+            "active_source": self.profile.active_source,
+            "profile_name": self.profile.profile_name,
+            "has_imported_csv": IMPORTED_LEDGER_PATH.exists(),
         }
 
     def get_account_balances(self) -> dict[str, Any]:
@@ -966,16 +1012,8 @@ class BudgetEngine:
                 "cum_pct": round((cum_p / total_exp * 100.0) if total_exp > 0 else 0.0, 1),
             })
 
-        # Transaction size distribution buckets
-        bucket_defs = [
-            ("≤₹100", 0, 100),
-            ("₹100–500", 100, 500),
-            ("₹500–2k", 500, 2000),
-            ("₹2k–10k", 2000, 10000),
-            ("₹10k–50k", 10000, 50000),
-            ("₹50k–2L", 50000, 200000),
-            (">₹2L", 200000, float("inf")),
-        ]
+        # Transaction size distribution buckets (profile currency-aware)
+        bucket_defs = self.profile.tx_size_buckets()
         b_cnt = [0] * len(bucket_defs)
         b_tot = [0.0] * len(bucket_defs)
         for t in txns:
@@ -1010,19 +1048,7 @@ class BudgetEngine:
         exclude_loans: bool = True,
     ) -> dict[str, Any]:
         """Segregate all expense categories into Needs, Wants, Luxury, and Savings & Investments."""
-        savings_kw = ("investment", "chit", "father's business", "saving", "mutual", "stock", "fd", "ppf", "nps", "lic")
-        luxury_kw = ("trip", "shopping", "gadget", "ornament", "entertainment", "movie", "party", "dining", "vacation", "hotel", "jewel", "luxury")
-        wants_kw = ("outside food", "gift", "personal expense", "dharma", "pooja", "homa", "temple", "pilgrimage", "internet payment loses", "transaction fee", "snacks", "hobby")
-
-        def classify_bucket(cat: str) -> str:
-            c = cat.lower()
-            if any(k in c for k in savings_kw):
-                return "Savings"
-            if any(k in c for k in luxury_kw):
-                return "Luxury"
-            if any(k in c for k in wants_kw):
-                return "Wants"
-            return "Needs"
+        classify_bucket = self.profile.classify_pillar
 
         txns = self._filter_txns(
             year=year,

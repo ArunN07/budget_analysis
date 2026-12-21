@@ -11,5 +11,4 @@ wheels/
 
 # Local secrets & exported data
 .env
-data/
 
