@@ -24,6 +24,7 @@ flowchart LR
 
 - [System Architecture](docs/ARCHITECTURE.md)
 - [Financial Domain Rules](docs/DOMAIN_RULES.md)
+- [Generic CSV Import & Column Guide](docs/GENERIC_CSV_GUIDE.md)
 - [REST API Reference](docs/API_REFERENCE.md)
 - [Development & APM Agent Guide](docs/DEVELOPMENT_GUIDE.md)
 
