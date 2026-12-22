@@ -226,6 +226,7 @@ async function init() {
     if (urlP.get("exclude_transfers")) state.excludeTransfers = urlP.get("exclude_transfers") === "true";
     if (urlP.get("exclude_loans")) state.excludeLoans = urlP.get("exclude_loans") === "true";
     if (urlP.get("drill_viz")) state.drillViz = urlP.get("drill_viz");
+    if (urlP.get("drill_inc_viz")) state.drillIncViz = urlP.get("drill_inc_viz");
     if (urlP.get("drill_flow")) state.drillFlow = urlP.get("drill_flow");
     if (urlP.get("horizon")) state.fcHorizon = Number(urlP.get("horizon"));
     if (urlP.get("expense_delta_pct")) state.fcExpDelta = Number(urlP.get("expense_delta_pct"));
@@ -397,6 +398,23 @@ async function init() {
   };
   document.getElementById("btn-sync").addEventListener("click", () => triggerSync(false));
   document.getElementById("btn-full-sync").addEventListener("click", () => triggerSync(true));
+  document.getElementById("btn-rebuild-meta")?.addEventListener("click", async () => {
+    const btn = document.getElementById("btn-rebuild-meta");
+    btn.disabled = true;
+    setBtnLabel(btn, "Rebuilding...");
+    try {
+      const res = await fetch("/api/reload", { method: "POST" });
+      if (!res.ok) throw new Error(await res.text());
+      const out = await res.json();
+      await window.reloadDashboardFromMeta(out.meta);
+      settingsMenu?.classList.remove("open");
+    } catch (err) {
+      alert(`Rebuild failed: ${err.message}`);
+    } finally {
+      btn.disabled = false;
+      setBtnLabel(btn, "Rebuild Metadata & Profile");
+    }
+  });
 
   if (isPrintMode) {
     document.body.classList.add("printing-all-pages");
@@ -414,6 +432,7 @@ async function init() {
       renderGallery(),
       window.renderLoansTab ? window.renderLoansTab() : Promise.resolve(),
       window.renderProsConsTab ? window.renderProsConsTab() : Promise.resolve(),
+      window.renderFamilyCareTab ? window.renderFamilyCareTab() : Promise.resolve(),
       window.renderEqTab ? window.renderEqTab() : Promise.resolve(),
       window.renderCoachTab ? window.renderCoachTab() : Promise.resolve(),
       window.renderCfpTab ? window.renderCfpTab() : Promise.resolve(),
@@ -436,6 +455,7 @@ async function refreshActiveTab() {
   else if (state.activeTab === "gallery") await renderGallery();
   else if (state.activeTab === "loans" && window.renderLoansTab) await window.renderLoansTab();
   else if (state.activeTab === "proscons" && window.renderProsConsTab) await window.renderProsConsTab();
+  else if (state.activeTab === "family" && window.renderFamilyCareTab) await window.renderFamilyCareTab();
   else if (state.activeTab === "eq" && window.renderEqTab) await window.renderEqTab();
   else if (state.activeTab === "coach" && window.renderCoachTab) await window.renderCoachTab();
   else if (state.activeTab === "cfp" && window.renderCfpTab) await window.renderCfpTab();
@@ -767,6 +787,23 @@ function handleDrillSelect(node, flow = "expense") {
   }
 }
 
+function groupNodeWithOther(focusNode, maxDirect = 10) {
+  const kids = focusNode.children || [];
+  if (kids.length <= maxDirect) return focusNode;
+  const top = kids.slice(0, maxDirect);
+  const rest = kids.slice(maxDirect);
+  const otherNode = makeOtherGroupNode(focusNode, rest, `Other (${rest.length}) ›`);
+  const groupedChildren = [...top, otherNode];
+  return {
+    data: { ...focusNode.data, children: groupedChildren.map((c) => c.data) },
+    value: focusNode.value,
+    depth: focusNode.depth,
+    parent: focusNode.parent,
+    children: groupedChildren,
+    ancestors: () => focusNode.ancestors(),
+  };
+}
+
 function drawDrilldownViz(flow = "expense") {
   const ctx = _drillCtx(flow);
   const focusNode = ctx.getNode();
@@ -774,22 +811,23 @@ function drawDrilldownViz(flow = "expense") {
   const chartEl = document.getElementById(ctx.chartId);
   if (chartEl) { chartEl.style.maxHeight = ""; chartEl.style.overflowY = ""; }
   renderBreadcrumbs(focusNode, flow);
-  renderDrillSideList(focusNode, flow);
+  const displayNode = groupNodeWithOther(focusNode, 10);
+  renderDrillSideList(displayNode, flow);
   const onSelect = (n) => handleDrillSelect(n, flow);
   if (ctx.viz === "donut") {
-    drawPieOrDonut(ctx.chartId, focusNode, { isDonut: true, height: 460, onSelect });
+    drawPieOrDonut(ctx.chartId, displayNode, { isDonut: true, height: 460, maxSlices: 11, onSelect });
   } else if (ctx.viz === "pie") {
-    drawPieOrDonut(ctx.chartId, focusNode, { isDonut: false, height: 460, onSelect });
+    drawPieOrDonut(ctx.chartId, displayNode, { isDonut: false, height: 460, maxSlices: 11, onSelect });
   } else if (ctx.viz === "bar") {
-    drawDrillBarChart(ctx.chartId, focusNode, { height: 460, maxBars: null, onSelect });
+    drawDrillBarChart(ctx.chartId, displayNode, { height: 460, maxBars: 11, includeOther: false, onSelect });
   } else if (ctx.viz === "sunburst") {
-    drawSunburst(focusNode, ctx.chartId, flow);
+    drawSunburst(displayNode, ctx.chartId, flow);
   } else if (ctx.viz === "pack") {
-    drawCirclePack(focusNode, ctx.chartId, flow);
+    drawCirclePack(displayNode, ctx.chartId, flow);
   } else if (ctx.viz === "icicle") {
-    drawIcicle(focusNode, ctx.chartId, flow);
+    drawIcicle(displayNode, ctx.chartId, flow);
   } else {
-    drawTreemap(focusNode, ctx.chartId, flow);
+    drawTreemap(displayNode, ctx.chartId, flow);
   }
 }
 
@@ -880,21 +918,30 @@ function drawSunburst(focusNode, containerId = "chart-drilldown", flow = "expens
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
   const g = svg.append("g").attr("transform", `translate(${width / 2},${height / 2})`);
 
+  const maxDepth = Math.min(2, Math.max(1, sub.height || 1));
+  const innerHole = 62;
+  const ringW = (radius - innerHole) / maxDepth;
+  const r0 = (d) => innerHole + (d.depth - 1) * ringW;
+  const r1 = (d) => innerHole + d.depth * ringW - 2;
+
   const arc = d3.arc()
     .startAngle((d) => d.x0).endAngle((d) => d.x1)
-    .padAngle(0.006).padRadius(radius / 2)
-    .innerRadius((d) => Math.max(62, d.y0)).outerRadius((d) => Math.max(62, d.y1 - 2));
+    .padAngle(0.006)
+    .padRadius(radius / 2)
+    .innerRadius(r0).outerRadius(r1);
 
-  const descendants = sub.descendants().filter((d) => d.depth > 0 && d.depth <= 2);
+  const depthOpacity = [0, 0.9, 0.62];
+  const descendants = sub.descendants().filter((d) => d.depth > 0 && d.depth <= 2 && (d.x1 - d.x0) >= 0.004);
   g.selectAll("path").data(descendants).join("path")
     .attr("d", arc)
     .attr("fill", (d) => { let a = d; while (a.depth > 1) a = a.parent; const idx = (sub.children || []).indexOf(a); return PALETTE[Math.max(0, idx) % PALETTE.length]; })
-    .attr("fill-opacity", (d) => (d.depth === 1 ? 0.9 : 0.6))
-    .attr("stroke", "#0b1020").attr("stroke-width", 1)
+    .attr("fill-opacity", (d) => depthOpacity[d.depth] || 0.4)
+    .attr("stroke", "#0b1020").attr("stroke-width", (d) => (d.depth <= 2 ? 1 : 0.6))
     .style("cursor", "pointer")
     .on("mousemove", (evt, d) => {
       const pct = ((d.value / (sub.value || 1)) * 100).toFixed(1);
-      showTip(evt, `<strong>${escapeHtml(d.data.name)}</strong><br/>${fmtINR(d.value)} (${pct}%)<br/><em style="color:#8fa1c2">Click to drill down</em>`);
+      const trail = d.ancestors().reverse().slice(1).map((x) => escapeHtml(x.data.name)).join(" → ");
+      showTip(evt, `<strong>${trail}</strong><br/>${fmtINR(d.value)} (${pct}%) · Layer ${d.depth}/${maxDepth}<br/><em style="color:var(--muted)">Click to drill down</em>`);
     })
     .on("mouseleave", hideTip)
     .on("click", (_, d) => {
@@ -907,16 +954,24 @@ function drawSunburst(focusNode, containerId = "chart-drilldown", flow = "expens
       handleDrillSelect(cur, flow);
     });
 
-  g.selectAll("text.sb-lbl").data(descendants.filter((d) => (d.x1 - d.x0) > 0.14)).join("text")
+  g.selectAll("text.sb-lbl")
+    .data(descendants.filter((d) => (d.x1 - d.x0) >= 0.085 && (d.x1 - d.x0) * ((r0(d) + r1(d)) / 2) >= 16 && ringW >= 34))
+    .join("text")
     .attr("class", "sb-lbl")
     .attr("transform", (d) => {
       const ang = ((d.x0 + d.x1) / 2) * (180 / Math.PI) - 90;
-      const rMid = (Math.max(62, d.y0) + Math.max(62, d.y1)) / 2;
+      const rMid = (r0(d) + r1(d)) / 2;
       return `rotate(${ang}) translate(${rMid},0) rotate(${ang > 90 ? 180 : 0})`;
     })
     .attr("text-anchor", "middle").attr("dy", "0.35em")
-    .attr("fill", "#0b1020").style("font-size", "10px").style("font-weight", "700").style("pointer-events", "none")
-    .text((d) => d.data.name.slice(0, 12));
+    .attr("fill", "#0b1020")
+    .style("font-size", (d) => (d.depth <= 2 ? "9px" : "8px"))
+    .style("font-weight", "700").style("pointer-events", "none")
+    .text((d) => {
+      const maxCh = Math.max(3, Math.floor((ringW - 10) / 6.0));
+      const nm = String(d.data.name || "");
+      return nm.length > maxCh ? nm.slice(0, maxCh - 1) + "…" : nm;
+    });
 
   g.append("text").attr("text-anchor", "middle").attr("dy", "-0.3em").attr("fill", "#e6edf7")
     .style("font-size", "15px").style("font-weight", "700").text(focusNode.data.name.slice(0, 18));
@@ -2605,6 +2660,7 @@ async function renderBuckets() {
       renderBucketTable();
     };
   });
+  if (window.renderBucketsUtilizationExtras) await window.renderBucketsUtilizationExtras();
 }
 
 function renderBucketTable() {
@@ -2734,6 +2790,7 @@ async function exportFullPdf() {
       exclude_transfers: String(state.excludeTransfers),
       exclude_loans: String(state.excludeLoans),
       drill_viz: state.drillViz,
+      drill_inc_viz: state.drillIncViz,
       drill_flow: state.drillFlow,
       horizon: String(state.fcHorizon),
       expense_delta_pct: String(state.fcExpDelta),

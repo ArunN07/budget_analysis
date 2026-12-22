@@ -1406,6 +1406,7 @@ class BudgetEngine:
         kind: str | None = None,
         flow: str | None = None,
         search: str | None = None,
+        member: str | None = None,
         exclude_transfers: bool = True,
         exclude_loans: bool = False,
         limit: int = 200,
@@ -1421,8 +1422,16 @@ class BudgetEngine:
             exclude_loans=exclude_loans,
         )
         q = (search or "").strip().lower()
+        mem_patterns = None
+        if member:
+            from app.family_insights import _compile_member_patterns, classify_family_member
+            mem_patterns = _compile_member_patterns(self.profile.family_members)
         filtered = []
         for t in reversed(txns):
+            if member and mem_patterns is not None:
+                matched_mem, _ = classify_family_member(t, mem_patterns)
+                if matched_mem != member:
+                    continue
             if category and t.category != category:
                 continue
             if description and t.description != description:

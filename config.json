@@ -1,0 +1,9 @@
+{
+  "paths": {
+    "data_dir": "data",
+    "profile_file": "data/profile.json",
+    "imported_ledger_file": "data/imported_ledger.csv",
+    "budgetpulse_export_file": "data/budgetpulse_full_export.csv",
+    "budgetpulse_balances_file": "data/account_initial_balances.csv"
+  }
+}

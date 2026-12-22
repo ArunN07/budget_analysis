@@ -41,16 +41,19 @@ flowchart LR
      - `examples/sample_bank_statement_split_debit_credit.csv` (bank statement with separate `Withdrawal` / `Deposit` columns & `DD/MM/YYYY` dates)
    - Stores imported data in an isolated `data/imported_ledger.csv` without affecting BudgetPulse files or sync.
    - Switch anytime between **BudgetPulse (Live Sync)** and **Imported Generic CSV**, with dynamic currency/locale presets (`INR ₹`, `USD $`, `EUR €`, `GBP £`).
-3. **12 Interactive D3.js v7 Dashboard Tabs + Light/Dark Theme (`budget-app` / `run_app.ps1` / `run_app.bat`)**
+3. **13 Interactive D3.js v7 Dashboard Tabs + Light/Dark Theme (`budget-app` / `run_app.ps1` / `run_app.bat`)**
    - **Overview & Cash Flow:** Expense & Income Donut/Bar charts, Monthly Cash Flow & Running Net Worth, Yearly Income/Expense/Savings Rate Combo, Monthly Surplus/Deficit Streak, and Cash Flow Sankey.
    - **Category Drilldown (D3):** Full 4-level **`Category → Description → Payee → Note`** drilldown across **Donut, Pie, Bar, Treemap, Sunburst, Circle Pack, and Icicle** + Top 6 Categories Multi-Year Trends.
-   - **Needs · Wants · Luxury · Savings:** 4-pillar segregation (`LIC Premium` in Savings), Donut, 50/20/10/20 Benchmark Bars, Multi-Year Stacked Bars, and filterable Category Table.
+   - **Needs · Wants · Luxury · Savings:** 4-pillar segregation (`LIC Premium` in Savings), Donut, 50/20/10/20 Benchmark Bars, Multi-Year Stacked Bars, **Week-of-Month Payday Utilization Stacked Bar**, **24-Month 100% Income Allocation Split**, and filterable Category Table.
    - **Heatmap & High-Expense Dates:** Top High-Expense Dates Bar Chart, Day-of-Month (1–31) Pattern, Year × Month Heatmap, and Dual-Axis Weekday Chart.
    - **ML, Forecast & Diagnostics:** Financial Health Score Gauge, "Where You Are Going Wrong" diagnostics, live **Credit Card Health & Risk Report**, Holt-Winters + 500-path Monte Carlo Fan Charts, K-Means++ Month & Category Clusters, and Pearson Correlation Matrix.
+   - **Self-Improvement & IT Job Uncertainty Shield:** Personalized 30d/90d/12m roadmap, **IT Layoff Survival Runway (3M/6M/12M)**, **Pay-Yourself-First Monthly Salary Blueprint**, and **24-Month +2%/Quarter Savings Step-Up Curve**.
+   - **Family Care & Support (Verifiable Evidence Tab):** Dedicated breakdown for **Shwetha**, **Mother**, **Father**, and **Marriage & Shared Family** (excluding internal transfers & separating loans from direct non-loan expenses), Donut share, Shwetha Category Breakdown, Shwetha Monthly + Cumulative Care Combo Chart, Multi-Year Family Care Timeline, and filterable Evidence Ledger (exported unclipped in PDF).
    - **Insights & Accounts:** Borrower **Debt Return Loyalty** (All-Time), Money Leaks, Luxury Audit, Pareto 80/20 Curve, Transaction Size Histogram, Assets vs. Debt Area, **D3 Net Worth Waterfall + Live Active Accounts Table**, and Full Account Reconciliation.
    - **D3 Gallery Insights:** Streamgraph, 12-Month Polar Seasonality Radar, Prior-12M → Recent-12M Slopegraph, 365-Day Calendar Grid, Account Transfer Chord Diagram, Avg vs. Peak Dumbbell, 100% Normalized Share-of-Wallet, and Yearly Box Plots.
-4. **1-Click Theme-Aware Full PDF Export (`GET /api/export-pdf?theme=dark|light`)**
-   - Generates an exact widescreen Dark or Light vector PDF replica of all 12 tabs matching your active theme (with complete unclipped tables) using headless Chrome/Edge.
+4. **1-Click Theme-Aware A4 Landscape PDF & Per-Panel Exports (`GET /api/export-pdf`, `POST /api/export-panel-pdf`, `panel_export.js`)**
+   - **Full Dashboard PDF:** Generates a compact A4 Landscape Dark or Light vector PDF replica of all 13 tabs with clean per-tab page breaks and side-by-side Drilldowns.
+   - **Per-Panel `↓ Export` Menu (every card):** Export any chart as **PNG (2× HiDPI)**, **SVG (Vector)**, or **Direct Panel PDF**, and any table (including 100% of Family Support Evidence Ledger rows) as **Full CSV**, **Excel (`.xls`)**, or **Direct Full-Table PDF**.
 
 ## Quick Start
 

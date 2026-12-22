@@ -38,6 +38,8 @@
   --sev-low-bg: rgba(56, 189, 248, 0.2);
   --sev-low-color: #7dd3fc;
   --print-banner-bg: linear-gradient(135deg, #0e1526, #172542);
+  --print-drill-min-h: 3.8in;
+  --print-drill-max-h: 5.1in;
 }
 
 :root[data-theme="light"] {
@@ -233,6 +235,27 @@ body.sidebar-open .container { margin-left: 260px; max-width: calc(100% - 260px)
 .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; }
 .modal-msg { margin-top: 10px; font-size: 12.5px; color: var(--accent); min-height: 18px; }
 .modal-msg.err { color: var(--red); }
+
+.panel-exp-wrap { position: relative; margin-left: auto; flex-shrink: 0; }
+.panel-exp-btn {
+  background: var(--bg-elev); color: var(--muted); border: 1px solid var(--border);
+  border-radius: 7px; padding: 3px 8px; font-size: 11.5px; font-weight: 700;
+  cursor: pointer; line-height: 1.2; transition: all 0.14s;
+}
+.panel-exp-btn:hover { color: var(--accent); border-color: var(--accent); background: var(--card-hover); }
+.panel-exp-menu {
+  position: absolute; top: calc(100% + 4px); right: 0; min-width: 165px;
+  background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+  padding: 4px; z-index: 85; box-shadow: var(--shadow-menu);
+  display: none; flex-direction: column; gap: 2px;
+}
+.panel-exp-menu.open { display: flex; }
+.panel-exp-item {
+  width: 100%; text-align: left; background: transparent; color: var(--text);
+  border: none; border-radius: 6px; padding: 6px 9px; font-size: 12px; font-weight: 600;
+  cursor: pointer;
+}
+.panel-exp-item:hover { background: var(--card-hover); color: var(--accent); }
 
 .kpi-grid {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(205px, 1fr));
@@ -433,8 +456,8 @@ body.printing-all-pages .print-section-title {
 .print-section-title { display: none; }
 
 @page {
-  size: 16in 10.5in;
-  margin: 0;
+  size: A4 landscape;
+  margin: 7mm;
 }
 
 @media print {
@@ -442,48 +465,62 @@ body.printing-all-pages .print-section-title {
   html, body {
     background: var(--bg) !important; color: var(--text) !important;
     width: 100% !important; min-height: 100% !important;
-    margin: 0 !important; padding: 22px 26px !important; font-size: 12px !important;
+    margin: 0 !important; padding: 0 !important; font-size: 10.5px !important; line-height: 1.35 !important;
   }
-  .topbar, .sidebar, .sidebar-backdrop, .settings-menu, .slider-bar, .viz-pills, .drawer, .drawer-backdrop, .modal-backdrop, .modal-box, .d3-tooltip { display: none !important; }
+  .topbar, .sidebar, .sidebar-backdrop, .settings-menu, .slider-bar, .viz-pills, .drawer, .drawer-backdrop, .modal-backdrop, .modal-box, .panel-exp-wrap, .d3-tooltip { display: none !important; }
   .container, body.sidebar-open .container { margin-left: 0 !important; max-width: 100% !important; width: 100% !important; padding: 0 !important; }
   .print-banner {
     background: var(--print-banner-bg) !important;
     color: var(--text) !important; border: 1px solid var(--border) !important;
-    padding: 16px 20px !important; margin-bottom: 14px !important;
+    padding: 8px 14px !important; margin-bottom: 8px !important;
   }
+  .print-banner h2 { font-size: 15px !important; margin: 0 0 2px !important; }
   .print-section-title {
     color: var(--accent) !important; border-bottom: 1px solid var(--border) !important;
+    font-size: 13.5px !important; margin: 0 0 6px !important; padding-bottom: 4px !important;
     page-break-after: avoid; break-after: avoid;
   }
-  .tab-panel { display: block !important; page-break-before: auto; break-before: auto; }
+  .tab-panel { display: block !important; break-before: page; page-break-before: always; }
+  #tab-overview { break-before: auto; page-break-before: auto; }
   .card {
     background: var(--card) !important; border: 1px solid var(--border) !important;
-    color: var(--text) !important; padding: 12px 14px !important; margin-bottom: 12px !important;
-    break-inside: auto; page-break-inside: auto;
+    color: var(--text) !important; padding: 8px 10px !important; margin-bottom: 8px !important;
+    break-inside: avoid; page-break-inside: avoid;
   }
-  .card-header { break-after: avoid; page-break-after: avoid; }
-  .kpi-grid { gap: 8px !important; margin-bottom: 10px !important; break-inside: avoid; page-break-inside: avoid; }
-  .kpi { background: var(--card) !important; border: 1px solid var(--border) !important; padding: 9px 11px !important; }
-  .kpi-value { font-size: 18px !important; }
-  .grid-2 { grid-template-columns: 1fr 1fr !important; gap: 12px !important; }
-  .diag-layout { grid-template-columns: 260px minmax(0, 1fr) !important; }
-  .drill-split { grid-template-columns: 1fr !important; gap: 10px !important; }
-  .chart-box { min-height: 240px !important; break-inside: avoid; page-break-inside: avoid; }
-  .chart-box.tall { min-height: 310px !important; }
-  .chart-box svg { max-height: 360px !important; }
+  .card:has(table) { break-inside: auto; page-break-inside: auto; }
+  .card-header { break-after: avoid; page-break-after: avoid; margin-bottom: 5px !important; gap: 6px !important; }
+  .card-title { font-size: 12px !important; }
+  .card-hint { font-size: 9.5px !important; }
+  .scope-badge { font-size: 9px !important; padding: 1px 6px !important; }
+  .panel-summary { margin-top: 5px !important; padding: 4px 8px !important; font-size: 9.5px !important; line-height: 1.3 !important; }
+  .kpi-grid { gap: 6px !important; margin-bottom: 7px !important; break-inside: avoid; page-break-inside: avoid; break-after: avoid; page-break-after: avoid; }
+  .kpi { background: var(--card) !important; border: 1px solid var(--border) !important; padding: 6px 8px !important; }
+  .kpi-label { font-size: 9.5px !important; }
+  .kpi-value { font-size: 14px !important; margin-top: 2px !important; }
+  .kpi-sub { font-size: 9.5px !important; margin-top: 1px !important; }
+  .grid-2 { grid-template-columns: 1fr 1fr !important; gap: 8px !important; break-inside: avoid; page-break-inside: avoid; }
+  .diag-layout { grid-template-columns: 220px minmax(0, 1fr) !important; gap: 10px !important; break-inside: avoid; page-break-inside: avoid; }
+  .drill-card { break-inside: avoid; page-break-inside: avoid; }
+  .drill-card + .drill-card { break-before: page; page-break-before: always; }
+  .drill-split { grid-template-columns: minmax(0, 1.45fr) minmax(240px, 0.85fr) !important; gap: 12px !important; align-items: start !important; }
+  .chart-box { min-height: 155px !important; break-inside: avoid; page-break-inside: avoid; }
+  .chart-box.tall { min-height: var(--print-drill-min-h) !important; }
+  .chart-box svg { max-height: 2.35in !important; width: 100% !important; height: auto !important; }
+  .grid-2 .chart-box svg { max-height: 2.15in !important; }
+  .drill-split .chart-box svg { max-height: var(--print-drill-max-h) !important; width: 100% !important; height: auto !important; }
   .table-wrap { max-height: none !important; overflow: visible !important; }
   .drill-list {
     max-height: none !important; overflow: visible !important;
     background: var(--bg-elev) !important; border: 1px solid var(--border) !important;
-    display: grid !important; grid-template-columns: 1fr 1fr 1fr !important;
+    display: flex !important; flex-direction: column !important;
   }
-  .drill-row { border: 1px solid var(--border) !important; padding: 5px 8px !important; font-size: 11px !important; }
+  .drill-row { border-bottom: 1px solid var(--border) !important; padding: 4px 8px !important; font-size: 10px !important; }
   thead { display: table-header-group; }
   th { background: var(--bg-elev) !important; color: var(--muted) !important; border-color: var(--border) !important; }
   td { border-color: var(--border) !important; }
   tr { break-inside: avoid; page-break-inside: avoid; }
-  th, td { padding: 5px 8px !important; font-size: 11px !important; }
-  .issue-card { padding: 8px 10px !important; margin-bottom: 6px !important; break-inside: avoid; page-break-inside: avoid; }
+  th, td { padding: 4px 6px !important; font-size: 10px !important; }
+  .issue-card { padding: 6px 8px !important; margin-bottom: 5px !important; font-size: 10.5px !important; break-inside: avoid; page-break-inside: avoid; }
 }
 
 .drawer.open { right: 0; }

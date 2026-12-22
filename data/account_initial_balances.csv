@@ -1,5 +1,5 @@
 Account ID,Account Name,Account Type,Opening Date,Initial Balance,Signed Initial Balance,BudgetPulse Current Balance,Signed Current Balance
-118367,HDFC Bank,Savings Accounts,06/01/2013,50587.65,50587.65,2467.59,2467.59
+118367,HDFC Bank,Savings Accounts,06/01/2013,50587.65,50587.65,1840.59,1840.59
 118368,HDFC Food Card,Savings Accounts,06/01/2013,591.52,591.52,0.52,0.52
 118369,Union Bank,Savings Accounts,06/01/2013,1081.86,1081.86,244.00,244.00
 118370,ICICI Bank,Savings Accounts,06/01/2013,18756.56,18756.56,2000.00,2000.00
@@ -12,10 +12,10 @@ Account ID,Account Name,Account Type,Opening Date,Initial Balance,Signed Initial
 223712,Airtel Money,Savings Accounts,01/11/2017,0.00,0.00,0.00,0.00
 235341,Pay Zapp,Savings Accounts,07/29/2017,0.00,0.00,0.66,0.66
 243618,Tez,Savings Accounts,01/13/2018,0.00,0.00,0.00,0.00
-244386,Amazon Pay,Savings Accounts,01/25/2018,212.50,212.50,0.00,0.00
+244386,Amazon Pay,Savings Accounts,01/25/2018,212.50,212.50,200.00,200.00
 246420,HSBC Credit Card,Credit Cards,03/02/2018,0.00,0.00,0.00,0.00
 255413,Mother's Account,Savings Accounts,10/20/2018,0.00,0.00,0.00,0.00
 272713,HDFC Jumbo Loan Card,Credit Cards,02/14/2024,0.00,0.00,0.00,0.00
-270313,ICICI Bank Credit Card,Credit Cards,12/25/2021,0.00,0.00,33974.71,-33974.71
-272710,ICICI RuPay Card,Credit Cards,03/11/2024,0.00,0.00,2925.00,-2925.00
+270313,ICICI Bank Credit Card,Credit Cards,12/25/2021,0.00,0.00,35747.71,-35747.71
+272710,ICICI RuPay Card,Credit Cards,03/11/2024,0.00,0.00,3035.00,-3035.00
 272195,Shwetha Google ACE Credit Card,Credit Cards,07/01/2023,0.00,0.00,0.00,0.00

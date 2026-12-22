@@ -22,6 +22,7 @@ from pydantic import BaseModel
 
 from app.adapters import inspect_csv, normalize_csv_to_canonical
 from app.analytics import BudgetEngine
+from app.config import settings
 from app.deep_insights import (
     build_category_pros_cons,
     build_cfp_advisory,
@@ -30,6 +31,7 @@ from app.deep_insights import (
     build_self_improvement_plan,
     build_timeseries_management,
 )
+from app.family_insights import build_family_care_report, build_utilization_and_savings_plan
 from app.ml_engine import (
     build_behavioral_intelligence,
     build_credit_card_health,
@@ -51,9 +53,9 @@ profile: FinanceProfile = load_profile()
 
 
 def _resolve_source_paths(prof: FinanceProfile) -> tuple[Path, Path | None]:
-    if prof.active_source == "imported_csv" and IMPORTED_LEDGER_PATH.exists():
-        return IMPORTED_LEDGER_PATH, None
-    return FULL_EXPORT_PATH, INITIAL_BALANCES_PATH
+    if prof.active_source == "imported_csv" and settings.imported_ledger_path.exists():
+        return settings.imported_ledger_path, None
+    return settings.budgetpulse_export_path, settings.budgetpulse_balances_path
 
 
 _tx_path, _bal_path = _resolve_source_paths(profile)
@@ -79,6 +81,17 @@ class ProfileUpdatePayload(BaseModel):
     transfer_categories: list[str] | None = None
     loan_categories: list[str] | None = None
     category_overrides: dict[str, str] | None = None
+    family_members: list[dict[str, Any]] | None = None
+    savings_targets: dict[str, Any] | None = None
+
+
+class PanelPdfPayload(BaseModel):
+    title: str
+    subtitle: str = ""
+    body_html: str
+    summary: str = ""
+    theme: str = "dark"
+    landscape: bool = True
 
 
 def _parse_int_opt(val: str | None) -> int | None:
@@ -330,6 +343,38 @@ def api_eq_report(
     )
 
 
+@app.get("/api/family-care")
+def api_family_care(
+    year: str | None = Query(default="ALL"),
+    month: str | None = Query(default="ALL"),
+    account: str | None = Query(default="ALL"),
+) -> dict[str, Any]:
+    return build_family_care_report(
+        engine,
+        year=_parse_int_opt(year),
+        month=_parse_int_opt(month),
+        account=account,
+    )
+
+
+@app.get("/api/utilization-savings")
+def api_utilization_savings(
+    year: str | None = Query(default="ALL"),
+    month: str | None = Query(default="ALL"),
+    account: str | None = Query(default="ALL"),
+    exclude_transfers: bool = Query(default=True),
+    exclude_loans: bool = Query(default=True),
+) -> dict[str, Any]:
+    return build_utilization_and_savings_plan(
+        engine,
+        year=_parse_int_opt(year),
+        month=_parse_int_opt(month),
+        account=account,
+        exclude_transfers=exclude_transfers,
+        exclude_loans=exclude_loans,
+    )
+
+
 @app.get("/api/self-improvement")
 def api_self_improvement() -> dict[str, Any]:
     return build_self_improvement_plan(engine)
@@ -385,6 +430,7 @@ def api_transactions(
     kind: str | None = Query(default=None),
     flow: str | None = Query(default=None),
     search: str | None = Query(default=None),
+    member: str | None = Query(default=None),
     exclude_transfers: bool = Query(default=True),
     exclude_loans: bool = Query(default=False),
     limit: int = Query(default=200, ge=1, le=1000),
@@ -403,6 +449,7 @@ def api_transactions(
         kind=kind,
         flow=flow,
         search=search,
+        member=member,
         exclude_transfers=exclude_transfers,
         exclude_loans=exclude_loans,
         limit=limit,
@@ -444,6 +491,7 @@ async def api_export_pdf(
     exclude_transfers: bool = Query(default=True),
     exclude_loans: bool = Query(default=True),
     drill_viz: str = Query(default="donut"),
+    drill_inc_viz: str = Query(default="donut"),
     drill_flow: str = Query(default="expense"),
     horizon: int = Query(default=12),
     expense_delta_pct: float = Query(default=0.0),
@@ -469,6 +517,7 @@ async def api_export_pdf(
             "exclude_transfers": str(exclude_transfers).lower(),
             "exclude_loans": str(exclude_loans).lower(),
             "drill_viz": drill_viz,
+            "drill_inc_viz": drill_inc_viz,
             "drill_flow": drill_flow,
             "horizon": str(horizon),
             "expense_delta_pct": str(expense_delta_pct),
@@ -490,7 +539,7 @@ async def api_export_pdf(
             "--disable-extensions",
             f"--user-data-dir={profile_dir}",
             "--window-size=1540,1000",
-            "--virtual-time-budget=9000",
+            "--virtual-time-budget=4500",
             "--no-pdf-header-footer",
             f"--print-to-pdf={pdf_path}",
             target_url,
@@ -506,6 +555,96 @@ async def api_export_pdf(
         pdf_bytes = pdf_path.read_bytes()
 
     filename = f"budgetpulse_report_{date.today().isoformat()}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.post("/api/export-panel-pdf")
+async def api_export_panel_pdf(payload: PanelPdfPayload) -> Response:
+    """Render a single chart or full table directly to a downloadable PDF via Headless Chrome/Edge."""
+    import html as _html
+    import re as _re
+
+    browser = _find_browser_exe()
+    if not browser:
+        raise HTTPException(status_code=500, detail="Chrome or Edge browser not found for PDF rendering.")
+
+    is_light = payload.theme.strip().lower() == "light"
+    bg = "#f4f7fb" if is_light else "#090e1a"
+    card_bg = "#ffffff" if is_light else "#111827"
+    elev = "#f1f5f9" if is_light else "#0e1526"
+    border = "#d8e2ee" if is_light else "#1f2d47"
+    text = "#0f172a" if is_light else "#e6edf7"
+    muted = "#475569" if is_light else "#8fa1c2"
+    accent = "#0284c7" if is_light else "#38bdf8"
+    page_sz = "A4 landscape" if payload.landscape else "A4 portrait"
+
+    safe_title = _html.escape(payload.title or "Panel Report")
+    safe_sub = _html.escape(payload.subtitle or f"Generated {date.today().isoformat()}")
+    summary_block = (
+        f'<div class="summary"><strong>Summary:</strong> {_html.escape(payload.summary)}</div>'
+        if payload.summary
+        else ""
+    )
+
+    doc_html = f"""<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8" /><style>
+      @page {{ size: {page_sz}; margin: 0.35in; }}
+      * {{ box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }}
+      html, body {{ margin: 0; padding: 0; background: {bg}; color: {text}; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; font-size: 12px; line-height: 1.45; }}
+      .wrap {{ background: {card_bg}; border: 1px solid {border}; border-radius: 12px; padding: 18px 20px; }}
+      .hdr {{ display: flex; justify-content: space-between; align-items: baseline; gap: 12px; border-bottom: 1px solid {border}; padding-bottom: 10px; margin-bottom: 14px; }}
+      .hdr h1 {{ margin: 0; font-size: 17px; color: {text}; }}
+      .hdr .sub {{ font-size: 11px; color: {muted}; white-space: nowrap; }}
+      .body svg {{ display: block; width: 100%; max-height: 6.8in; height: auto; }}
+      table {{ width: 100%; border-collapse: collapse; font-size: 11px; font-variant-numeric: tabular-nums; }}
+      thead {{ display: table-header-group; }}
+      th {{ background: {elev}; color: {muted}; text-align: left; padding: 7px 8px; border-bottom: 2px solid {border}; font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; }}
+      td {{ padding: 6px 8px; border-bottom: 1px solid {border}; vertical-align: top; overflow-wrap: anywhere; }}
+      tr {{ break-inside: avoid; page-break-inside: avoid; }}
+      tbody tr:nth-child(even) {{ background: {"#f8fafc" if is_light else "#0c1322"}; }}
+      .num {{ text-align: right; white-space: nowrap; font-weight: 600; }}
+      .neg {{ color: {"#e11d48" if is_light else "#f43f5e"}; }}
+      .pos {{ color: {"#059669" if is_light else "#10b981"}; }}
+      .summary {{ margin-top: 12px; padding: 9px 12px; border-radius: 8px; background: {elev}; border: 1px solid {border}; color: {muted}; font-size: 11.5px; }}
+      .summary strong {{ color: {accent}; }}
+    </style></head><body><div class="wrap">
+      <div class="hdr"><h1>{safe_title}</h1><div class="sub">{safe_sub}</div></div>
+      <div class="body">{payload.body_html}</div>
+      {summary_block}
+    </div></body></html>"""
+
+    with tempfile.TemporaryDirectory(prefix="bp_panel_pdf_", ignore_cleanup_errors=True) as tmp_dir:
+        html_path = Path(tmp_dir) / "panel.html"
+        pdf_path = Path(tmp_dir) / "panel.pdf"
+        profile_dir = Path(tmp_dir) / "chrome_profile"
+        profile_dir.mkdir(exist_ok=True)
+        html_path.write_text(doc_html, encoding="utf-8")
+        proc = await asyncio.create_subprocess_exec(
+            browser,
+            "--headless=new",
+            "--disable-gpu",
+            "--no-sandbox",
+            "--disable-extensions",
+            f"--user-data-dir={profile_dir}",
+            "--no-pdf-header-footer",
+            f"--print-to-pdf={pdf_path}",
+            html_path.as_uri(),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        _, stderr = await asyncio.wait_for(proc.communicate(), timeout=60)
+        if not pdf_path.exists() or pdf_path.stat().st_size == 0:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Panel PDF generation failed: {stderr.decode(errors='ignore')[:300]}",
+            )
+        pdf_bytes = pdf_path.read_bytes()
+
+    slug = _re.sub(r"[^a-z0-9]+", "_", (payload.title or "panel").lower()).strip("_")[:48] or "panel"
+    filename = f"{slug}_{date.today().isoformat()}.pdf"
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
@@ -533,14 +672,28 @@ def api_sync(full: bool = Query(default=False)) -> dict[str, Any]:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
+@app.post("/api/reload")
+def api_reload(reset_profile: bool = Query(default=False)) -> dict[str, Any]:
+    """Reload config.json & profile.json (regenerating if missing/reset) and rebuild in-memory engine."""
+    global profile
+    if reset_profile:
+        profile = FinanceProfile()
+        save_profile(profile, settings.profile_path)
+    else:
+        profile = load_profile(settings.profile_path)
+    tx_p, bal_p = _resolve_source_paths(profile)
+    engine.switch_source(tx_p, bal_p, profile=profile)
+    return {"status": "ok", "profile": profile.to_dict(), "meta": engine.get_metadata()}
+
+
 @app.get("/api/profile")
 def api_get_profile() -> dict[str, Any]:
     return {
         "profile": profile.to_dict(),
         "presets": CURRENCY_PRESETS,
         "sources": {
-            "budgetpulse": {"available": FULL_EXPORT_PATH.exists(), "label": "BudgetPulse (Live Sync)"},
-            "imported_csv": {"available": IMPORTED_LEDGER_PATH.exists(), "label": "Imported Generic CSV"},
+            "budgetpulse": {"available": settings.budgetpulse_export_path.exists(), "label": "BudgetPulse (Live Sync)"},
+            "imported_csv": {"available": settings.imported_ledger_path.exists(), "label": "Imported Generic CSV"},
         },
     }
 
@@ -565,6 +718,10 @@ def api_update_profile(payload: ProfileUpdatePayload) -> dict[str, Any]:
             for k, v in payload.category_overrides.items()
             if k.strip() and v.strip() in {"Needs", "Wants", "Luxury", "Savings"}
         }
+    if payload.family_members:
+        profile.family_members = FinanceProfile.from_dict({"family_members": payload.family_members}).family_members
+    if payload.savings_targets:
+        profile.savings_targets = FinanceProfile.from_dict({"savings_targets": payload.savings_targets}).savings_targets
     save_profile(profile)
     tx_p, bal_p = _resolve_source_paths(profile)
     engine.switch_source(tx_p, bal_p, profile=profile)
@@ -582,7 +739,7 @@ def api_import_preview(payload: CsvPreviewPayload) -> dict[str, Any]:
 @app.post("/api/import/commit")
 def api_import_commit(payload: CsvCommitPayload) -> dict[str, Any]:
     try:
-        result = normalize_csv_to_canonical(payload.csv_text, payload.mapping, IMPORTED_LEDGER_PATH)
+        result = normalize_csv_to_canonical(payload.csv_text, payload.mapping, settings.imported_ledger_path)
         if payload.currency_code:
             profile.apply_currency_preset(payload.currency_code)
         if payload.profile_name and payload.profile_name.strip():
