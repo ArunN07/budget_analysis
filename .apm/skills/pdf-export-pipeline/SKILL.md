@@ -18,7 +18,9 @@ description: "Generate theme-aware A4 Landscape vector PDFs across all 13 tabs A
 ## 2. Direct Per-Panel & Full-Table PDF (`app/server.py` -> `POST /api/export-panel-pdf`)
 - Never use `window.print()` (avoids browser Save-as-PDF dialog).
 - Accepts `{ title, subtitle, body_html, summary, theme, landscape }` and renders a clean self-contained A4 Landscape (`A4 landscape`, `0.35in` margin) HTML document via Headless Chrome/Edge in ~2–3s, returning a direct `.pdf` download (`Content-Disposition: attachment`).
-- Formats full tables (e.g., 100% of Family Support Evidence Ledger rows) with repeating `<thead>`, alternating row shading, wrapped descriptions/notes, and right-aligned amounts.
+- Includes full Dark/Light `:root` CSS variables and styles for `.issue-card` (`.critical`/`.high`/`.medium`/`.low`), `.sev-tag`, `.pill`, `.badge`, `.diag-layout`, `.pillar-bar`, `.grid-2`, `.insight-grid`, and `.table-wrap` (`max-height: none`), plus repeating `<thead>` and alternating row shading for full tables.
+- **Zero Chart Overflow:** Always set `preserveAspectRatio="xMidYMid meet"` in `cloneThemedSvg()` and style `.body svg` with `max-width: 100%; max-height: 5.4in; width: auto; height: auto; margin: 0 auto;` (`4.2in` inside `.grid-2`) so both wide and tall/square SVGs fit cleanly on 1 A4 Landscape page.
+- **Zero UI Noise on Rich/Mixed Cards:** In `panel_export.js`, clone rich/multi-viz cards cleanly, strip `.card-header`, `.panel-summary`, `.panel-exp-wrap`, `.sub-exp-bar`, `.controls`, `.viz-pills`, `.sort-ico`, `button`, and `input`, and replace each `<svg>` with its themed inline clone.
 
 ## 3. Per-Panel Export UI (`app/static/panel_export.js`)
 - Auto-attaches a `↓ Export` dropdown to every `.card-header` across all 13 tabs (hidden in `@media print`).

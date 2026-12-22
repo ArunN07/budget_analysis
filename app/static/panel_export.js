@@ -20,6 +20,8 @@
     const w = (vb && vb.width) || svg.clientWidth || 720;
     const h = (vb && vb.height) || svg.clientHeight || 360;
     clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+    if (!clone.getAttribute("viewBox")) clone.setAttribute("viewBox", `0 0 ${w} ${h}`);
+    clone.setAttribute("preserveAspectRatio", "xMidYMid meet");
     clone.setAttribute("width", String(w));
     clone.setAttribute("height", String(h));
     // Inline computed fill/stroke/font styles so Light & Dark themes export faithfully
@@ -150,6 +152,8 @@
     try {
       const hasTable = Boolean(card.querySelector("table"));
       const hasSvg = Boolean(card.querySelector("svg:not(.exp-ico)"));
+      const hasRich = Boolean(card.querySelector(".issue-card, .diag-layout, .insight-card, .pillar-row"));
+      const isMulti = card.querySelectorAll(".chart-box, table").length > 1;
       const hostCard = card.closest(".card") || card;
       const scopeBadge = hostCard.querySelector(".scope-badge")?.textContent?.trim() || "";
       const summaryTxt = (hostCard.querySelector(".panel-summary")?.textContent || "").replace(/^Summary:\s*/i, "").trim();
@@ -157,7 +161,7 @@
 
       let bodyHtml = "";
       let subtitle = `${scopeBadge ? scopeBadge + " · " : ""}Generated ${new Date().toLocaleString()}`;
-      if (hasTable) {
+      if (hasTable && !hasSvg && !hasRich && !isMulti) {
         const data = extractTableData(card);
         if (!data || !data.rows.length) return;
         subtitle = `${data.rows.length.toLocaleString()} rows · ${subtitle}`;
@@ -172,11 +176,22 @@
           return `<tr>${cells}</tr>`;
         }).join("");
         bodyHtml = `<table><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table>`;
-      } else if (hasSvg) {
+      } else if (hasSvg && !hasTable && !hasRich && !isMulti) {
         const { clone } = cloneThemedSvg(card.querySelector("svg:not(.exp-ico)"));
         bodyHtml = new XMLSerializer().serializeToString(clone);
       } else {
-        bodyHtml = card.innerHTML;
+        // Rich or mixed panel (issue cards, diagnostics, CFP memo, multi-panel):
+        // Clone cleanly, strip all UI chrome/noise, and inline themed SVGs.
+        const origSvgs = [...card.querySelectorAll("svg:not(.exp-ico)")];
+        const clone = card.cloneNode(true);
+        clone.querySelectorAll(".card-header, .panel-summary, .panel-exp-wrap, .sub-exp-bar, .controls, .viz-pills, .sort-ico, .sort-ind, button, input").forEach((n) => n.remove());
+        const cloneSvgs = [...clone.querySelectorAll("svg")];
+        cloneSvgs.forEach((cSvg, idx) => {
+          if (origSvgs[idx]) {
+            cSvg.replaceWith(cloneThemedSvg(origSvgs[idx]).clone);
+          }
+        });
+        bodyHtml = clone.innerHTML;
       }
 
       const res = await fetch("/api/export-panel-pdf", {
