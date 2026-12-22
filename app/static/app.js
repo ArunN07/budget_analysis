@@ -2820,10 +2820,23 @@ async function exportFullPdf() {
   }
 }
 
+function syncTopbarHeight() {
+  const tb = document.querySelector(".topbar");
+  if (tb) document.documentElement.style.setProperty("--topbar-h", `${tb.offsetHeight}px`);
+}
+
 window.addEventListener("resize", () => {
+  syncTopbarHeight();
   clearTimeout(window.__bpResize);
   window.__bpResize = setTimeout(() => refreshActiveTab(), 180);
 });
 
-window.addEventListener("DOMContentLoaded", () => init());
+window.addEventListener("DOMContentLoaded", () => {
+  syncTopbarHeight();
+  if (window.ResizeObserver) {
+    const tb = document.querySelector(".topbar");
+    if (tb) new ResizeObserver(syncTopbarHeight).observe(tb);
+  }
+  init();
+});
 

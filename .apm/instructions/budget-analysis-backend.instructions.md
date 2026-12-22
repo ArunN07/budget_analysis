@@ -10,6 +10,7 @@ applyTo: "**/*.py"
 - Keep analytics pure Python stdlib (`csv`, `collections`, `math`, `statistics`, `datetime`) — do **not** add heavy native wheels like `pandas`/`numpy` so startup stays <150ms and installs cleanly behind corporate proxies.
 - Never hardcode credentials or commit `.env` (gitignored). Note: `data/` push is intentionally enabled by user in `.gitignore`.
 - **Centralized Path Config (`config.json` + `app/config.py`):** Never hardcode `profile.json`, `imported_ledger.csv`, or BudgetPulse CSV paths in modules — always read from `app.config.settings` (supports `BUDGET_*` env overrides).
+- **Cross-Platform Launchers & No-Cache Static Middleware:** Keep `run_app.sh` and `run_app.command` tracked as `100755` with LF enforced via `.gitattributes`. Keep `_no_cache_static` middleware (`Cache-Control: no-store`) in `app/server.py` so macOS Safari/Chrome always load fresh JS/CSS after `git pull`.
 
 ## BudgetPulse Sync Architecture (`export_budgetpulse.py`)
 - BudgetPulse (`/tools/export_submit`) times out / returns `HTTP 500` on large accounts when exporting `"all"`. Always export every changed account in **two separate requests (`expense` then `income`)** — never request `"all"`.

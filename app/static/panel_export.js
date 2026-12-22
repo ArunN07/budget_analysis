@@ -48,7 +48,7 @@
   }
 
   function exportChartSvg(card, title) {
-    const svg = card.querySelector("svg");
+    const svg = card.querySelector("svg:not(.exp-ico)");
     if (!svg) return;
     const { clone } = cloneThemedSvg(svg);
     const xml = new XMLSerializer().serializeToString(clone);
@@ -56,7 +56,7 @@
   }
 
   function exportChartPng(card, title) {
-    const svg = card.querySelector("svg");
+    const svg = card.querySelector("svg:not(.exp-ico)");
     if (!svg) return;
     const { clone, w, h, bg } = cloneThemedSvg(svg);
     const xml = new XMLSerializer().serializeToString(clone);
@@ -142,12 +142,14 @@
     triggerDownload(new Blob(["\uFEFF" + html], { type: "application/vnd.ms-excel;charset=utf-8" }), `${slugify(title)}_${todayStr()}.xls`);
   }
 
+  const ICON_DOWNLOAD = `<svg class="exp-ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 20h16"/></svg>`;
+
   async function exportSinglePanelPdf(card, title, btnEl) {
-    const origText = btnEl ? btnEl.textContent : "";
-    if (btnEl) { btnEl.disabled = true; btnEl.textContent = "PDF..."; }
+    const origHtml = btnEl ? btnEl.innerHTML : "";
+    if (btnEl) { btnEl.disabled = true; btnEl.textContent = "…"; }
     try {
       const hasTable = Boolean(card.querySelector("table"));
-      const hasSvg = Boolean(card.querySelector("svg"));
+      const hasSvg = Boolean(card.querySelector("svg:not(.exp-ico)"));
       const scopeBadge = card.querySelector(".scope-badge")?.textContent?.trim() || "";
       const summaryTxt = (card.querySelector(".panel-summary")?.textContent || "").replace(/^Summary:\s*/i, "").trim();
       const escH = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -170,7 +172,7 @@
         }).join("");
         bodyHtml = `<table><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table>`;
       } else if (hasSvg) {
-        const { clone } = cloneThemedSvg(card.querySelector("svg"));
+        const { clone } = cloneThemedSvg(card.querySelector("svg:not(.exp-ico)"));
         bodyHtml = new XMLSerializer().serializeToString(clone);
       } else {
         bodyHtml = card.innerHTML;
@@ -194,7 +196,7 @@
     } catch (err) {
       alert(`Panel PDF export failed: ${err.message}`);
     } finally {
-      if (btnEl) { btnEl.disabled = false; btnEl.textContent = origText; }
+      if (btnEl) { btnEl.disabled = false; btnEl.innerHTML = origHtml; }
     }
   }
 
@@ -209,7 +211,7 @@
       if (!hdr || !h2 || hdr.querySelector(".panel-exp-wrap")) return;
       const wrap = document.createElement("div");
       wrap.className = "panel-exp-wrap";
-      wrap.innerHTML = `<button type="button" class="panel-exp-btn" title="Export this panel">&#8595; Export</button><div class="panel-exp-menu"></div>`;
+      wrap.innerHTML = `<button type="button" class="panel-exp-btn" title="Export this panel" aria-label="Export this panel">${ICON_DOWNLOAD}</button><div class="panel-exp-menu"></div>`;
       const btn = wrap.querySelector(".panel-exp-btn");
       const menu = wrap.querySelector(".panel-exp-menu");
       btn.addEventListener("click", (e) => {
@@ -218,7 +220,7 @@
         closeAllMenus();
         if (wasOpen) return;
         const title = h2.textContent.trim();
-        const hasSvg = Boolean(card.querySelector("svg"));
+        const hasSvg = Boolean(card.querySelector("svg:not(.exp-ico)"));
         const hasTable = Boolean(card.querySelector("table"));
         const items = [];
         if (hasSvg) {

@@ -166,7 +166,7 @@
     const el = document.getElementById(elId);
     if (!el) return;
     el.innerHTML = "";
-    if (!rows || !rows.length) { el.innerHTML = "<p class='card-hint'>No data available.</p>"; return; }
+    if (!rows || !rows.length || !keys || !keys.length) { el.innerHTML = "<p class='card-hint'>No data available.</p>"; return; }
     const w = Math.max(el.clientWidth || 500, 340);
     const estLegendW = keys.reduce((s, k) => s + Math.max(76, String(k).length * 6.4 + 28), 0);
     const legendRows = estLegendW > (w - 72) ? 2 : 1;
@@ -253,8 +253,15 @@
   }
 
   window.renderFamilyCareTab = async function renderFamilyCareTab() {
-    const data = await apiGet(`/api/family-care?${queryParams()}`);
-    const k = data.kpis;
+    let data;
+    try {
+      data = await apiGet(`/api/family-care?${queryParams()}`);
+    } catch (err) {
+      const box = document.getElementById("family-summary-notes");
+      if (box) box.innerHTML = `<div class="issue-card critical"><strong>Failed to load Family Care data:</strong> ${escapeHtml(err.message || String(err))}</div>`;
+      return;
+    }
+    const k = data.kpis || {};
     const members = data.members || [];
     _primaryMember = data.primary_member || "Primary";
     const primColor = (members.find((m) => m.name === _primaryMember) || {}).color || "#f43f5e";
