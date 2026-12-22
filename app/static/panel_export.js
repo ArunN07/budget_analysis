@@ -150,8 +150,9 @@
     try {
       const hasTable = Boolean(card.querySelector("table"));
       const hasSvg = Boolean(card.querySelector("svg:not(.exp-ico)"));
-      const scopeBadge = card.querySelector(".scope-badge")?.textContent?.trim() || "";
-      const summaryTxt = (card.querySelector(".panel-summary")?.textContent || "").replace(/^Summary:\s*/i, "").trim();
+      const hostCard = card.closest(".card") || card;
+      const scopeBadge = hostCard.querySelector(".scope-badge")?.textContent?.trim() || "";
+      const summaryTxt = (hostCard.querySelector(".panel-summary")?.textContent || "").replace(/^Summary:\s*/i, "").trim();
       const escH = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
       let bodyHtml = "";
@@ -204,41 +205,70 @@
     document.querySelectorAll(".panel-exp-menu.open").forEach((m) => m.classList.remove("open"));
   }
 
+  function buildExportControl(targetEl, getTitleFn) {
+    const wrap = document.createElement("div");
+    wrap.className = "panel-exp-wrap";
+    wrap.innerHTML = `<button type="button" class="panel-exp-btn" title="Export this visualization" aria-label="Export this visualization">${ICON_DOWNLOAD}</button><div class="panel-exp-menu"></div>`;
+    const btn = wrap.querySelector(".panel-exp-btn");
+    const menu = wrap.querySelector(".panel-exp-menu");
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const wasOpen = menu.classList.contains("open");
+      closeAllMenus();
+      if (wasOpen) return;
+      const title = getTitleFn();
+      const hasSvg = Boolean(targetEl.querySelector("svg:not(.exp-ico)"));
+      const hasTable = Boolean(targetEl.querySelector("table"));
+      const items = [];
+      if (hasSvg) {
+        items.push({ label: "Chart PNG (2× HiDPI)", fn: () => exportChartPng(targetEl, title) });
+        items.push({ label: "Chart SVG (Vector)", fn: () => exportChartSvg(targetEl, title) });
+      }
+      if (hasTable) {
+        items.push({ label: "Table CSV (Full Data)", fn: () => exportTableCsv(targetEl, title) });
+        items.push({ label: "Table Excel (.xls)", fn: () => exportTableExcel(targetEl, title) });
+      }
+      items.push({ label: hasTable && !hasSvg ? "Full Table PDF (Direct)" : "Panel PDF (Direct)", fn: () => exportSinglePanelPdf(targetEl, title, btn) });
+      menu.innerHTML = items.map((it, idx) => `<button type="button" class="panel-exp-item" data-idx="${idx}">${it.label}</button>`).join("");
+      menu.querySelectorAll(".panel-exp-item").forEach((b) => {
+        b.addEventListener("click", (ev) => { ev.stopPropagation(); closeAllMenus(); items[Number(b.dataset.idx)].fn(); });
+      });
+      menu.classList.add("open");
+    });
+    return wrap;
+  }
+
   function attachPanelExportButtons() {
     document.querySelectorAll(".card").forEach((card) => {
       const hdr = card.querySelector(".card-header");
       const h2 = card.querySelector(".card-title");
-      if (!hdr || !h2 || hdr.querySelector(".panel-exp-wrap")) return;
-      const wrap = document.createElement("div");
-      wrap.className = "panel-exp-wrap";
-      wrap.innerHTML = `<button type="button" class="panel-exp-btn" title="Export this panel" aria-label="Export this panel">${ICON_DOWNLOAD}</button><div class="panel-exp-menu"></div>`;
-      const btn = wrap.querySelector(".panel-exp-btn");
-      const menu = wrap.querySelector(".panel-exp-menu");
-      btn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        const wasOpen = menu.classList.contains("open");
-        closeAllMenus();
-        if (wasOpen) return;
-        const title = h2.textContent.trim();
-        const hasSvg = Boolean(card.querySelector("svg:not(.exp-ico)"));
-        const hasTable = Boolean(card.querySelector("table"));
-        const items = [];
-        if (hasSvg) {
-          items.push({ label: "Chart PNG (2× HiDPI)", fn: () => exportChartPng(card, title) });
-          items.push({ label: "Chart SVG (Vector)", fn: () => exportChartSvg(card, title) });
-        }
-        if (hasTable) {
-          items.push({ label: "Table CSV (Full Data)", fn: () => exportTableCsv(card, title) });
-          items.push({ label: "Table Excel (.xls)", fn: () => exportTableExcel(card, title) });
-        }
-        items.push({ label: hasTable ? "Full Table PDF (Direct)" : "Panel PDF (Direct)", fn: () => exportSinglePanelPdf(card, title, btn) });
-        menu.innerHTML = items.map((it, idx) => `<button type="button" class="panel-exp-item" data-idx="${idx}">${it.label}</button>`).join("");
-        menu.querySelectorAll(".panel-exp-item").forEach((b) => {
-          b.addEventListener("click", (ev) => { ev.stopPropagation(); closeAllMenus(); items[Number(b.dataset.idx)].fn(); });
+      const baseTitle = () => (h2 ? h2.textContent.trim() : "Panel");
+      const vizTargets = [...card.querySelectorAll(".chart-box, .table-wrap")];
+
+      if (hdr && h2 && !hdr.querySelector(".panel-exp-wrap")) {
+        hdr.appendChild(buildExportControl(card, baseTitle));
+      }
+
+      // When a card contains multiple visualizations (e.g. chart + table side-by-side),
+      // add an individual down-arrow export icon right above each chart/table sub-panel.
+      if (vizTargets.length > 1) {
+        vizTargets.forEach((box, idx) => {
+          if (box.dataset.subExpAttached === "1") return;
+          box.dataset.subExpAttached = "1";
+          const isTbl = Boolean(box.querySelector("table"));
+          const prevEl = box.previousElementSibling;
+          const subTitle = () => {
+            const prevTxt = prevEl && !prevEl.classList.contains("chart-box") && !prevEl.classList.contains("table-wrap")
+              ? prevEl.textContent.trim().slice(0, 48)
+              : "";
+            return prevTxt ? `${baseTitle()} — ${prevTxt}` : `${baseTitle()} (${isTbl ? "Table" : "Chart"} ${idx + 1})`;
+          };
+          const bar = document.createElement("div");
+          bar.className = "sub-exp-bar";
+          bar.appendChild(buildExportControl(box, subTitle));
+          box.parentElement.insertBefore(bar, box);
         });
-        menu.classList.add("open");
-      });
-      hdr.appendChild(wrap);
+      }
     });
   }
 

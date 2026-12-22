@@ -438,11 +438,35 @@ async function init() {
       window.renderCfpTab ? window.renderCfpTab() : Promise.resolve(),
     ]);
     if (window.applyTableSortsFromUrl) window.applyTableSortsFromUrl();
+    truncateAllTablesForFullPdf(20);
     window.__PRINT_READY = true;
     return;
   }
 
   await refreshActiveTab();
+}
+
+function truncateAllTablesForFullPdf(maxRows = 20) {
+  document.querySelectorAll(".tab-panel table").forEach((table) => {
+    const tbody = table.querySelector("tbody");
+    if (!tbody) return;
+    const allRows = [...tbody.querySelectorAll("tr")];
+    const pinned = [];
+    const dataRows = [];
+    allRows.forEach((tr) => {
+      const isFooter = Boolean(tr.querySelector("td[colspan]")) || tr.style.fontWeight === "700";
+      if (isFooter) pinned.push(tr);
+      else dataRows.push(tr);
+    });
+    if (dataRows.length <= maxRows) return;
+    const total = dataRows.length;
+    dataRows.slice(maxRows).forEach((tr) => tr.remove());
+    const cols = table.querySelectorAll("thead th").length || 1;
+    const note = document.createElement("tr");
+    note.innerHTML = `<td colspan="${cols}" class="card-hint" style="text-align:center;">Showing top ${maxRows} of ${total.toLocaleString()} rows in Full PDF — use per-panel export for full CSV / Excel / PDF.</td>`;
+    tbody.appendChild(note);
+    pinned.forEach((tr) => tbody.appendChild(tr));
+  });
 }
 
 async function refreshActiveTab() {
