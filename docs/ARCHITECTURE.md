@@ -79,18 +79,22 @@ sequenceDiagram
 | Path | Responsibility |
 |---|---|
 | `export_budgetpulse.py` | Smart & Full sync CLI (`budget-export`); CakePHP auth, per-account split `expense` + `income` export, Windows SSPI fallback, balance extraction, CSV merging |
-| `app/profile.py` | Externalized `FinanceProfile` (`data/profile.json`), currency/locale presets (`INR`/`USD`/`EUR`/`GBP`), configurable taxonomy & isolated data-source switching |
+| `config.json` + `app/config.py` | Centralized path configuration (data dir, profile, imported CSV, BudgetPulse export & balances) with `.env` / environment variable overrides |
+| `app/profile.py` | Externalized `FinanceProfile` (currency/locale presets, taxonomy, family members, savings targets & isolated data-source switching) |
 | `app/adapters.py` | Pluggable Generic CSV adapter (`inspect_csv`, `normalize_csv_to_canonical`) supporting single signed or split Debit/Credit bank statements → `data/imported_ledger.csv` |
 | `app/analytics.py` | `BudgetEngine`: CSV loader, profile-driven classification & dynamic account synthesis, global filter engine, 4-level drilldown tree, 4-pillar buckets, daily/heatmap/D3 gallery data |
 | `app/ml_engine.py` | Auto-tuned Holt-Winters + MAD outlier winsorization, 500-path Monte Carlo, K-Means++ clustering, Pearson correlations, Credit Card Health, Debt Loyalty & Luxury Audit |
 | `app/deep_insights.py` | Loan Utilization ML, Category Pros & Cons (A/B/C), EQ/Values/Purpose, Self-Improvement Coach, Time-Series Signals (Rolling 12M, Depletion Curve, Momentum), CFP Wealth Advisory |
+| `app/family_insights.py` | Verifiable Family Care & Support Evidence (Shwetha, Mother, Father, Shared Family), Week-of-Month & 24M Income Utilization Patterns, and IT Job Uncertainty Savings Shield |
 | `app/server.py` | FastAPI app (`budget-app`), REST endpoints, live `/api/sync`, generic `/api/profile` & `/api/import/*`, and theme-aware headless Chrome/Edge `/api/export-pdf` |
 | `app/static/vendor/` | Offline-bundled `d3.v7.min.js` and `d3-sankey.min.js` (zero external CDN dependencies) |
 | `app/static/index.html` | 12-tab SPA with Light/Dark theme switch, docked collapsible left sidebar, top-right `⚙` action menu, Generic CSV modal, and slide-over Transaction Ledger drawer |
 | `app/static/styles.css` | Obsidian Dark & Crisp Light themes (CSS variables + Light SVG contrast remapping) + theme-aware `@media print` CSS |
 | `app/static/app.js` | Core state, theme persistence, dynamic currency formatting, filter sync, drawer, PDF trigger, and D3 renderers for Tabs 1–6 & Gallery |
 | `app/static/deep_tabs.js` | D3 renderers for Loan ML, Pros & Cons, EQ, Self-Improvement, CFP, Time-Series, plus automatic Scope Badges & Panel Summaries |
+| `app/static/family_savings_tabs.js` | D3 renderers for Family Care & Support Evidence tab, Monthly Utilization Pattern charts (`tab-buckets`), and IT Job Uncertainty Shield charts (`tab-coach`) |
 | `app/static/generic_import.js` | Isolated Generic CSV Import column-mapper & Data Source / Currency switcher modal controller |
+| `app/static/panel_export.js` | Per-panel `↓ Export` menu on every `.card` (Chart PNG 2× / SVG / Direct Panel PDF; Table Full CSV / Excel `.xls` / Direct Full-Table PDF via `POST /api/export-panel-pdf`) |
 | `run_app.*` | Cross-platform launchers: `run_app.ps1` / `run_app.bat` (Windows), `run_app.sh` / `run_app.command` (macOS/Linux) |
 | `apm.yml` + `.apm/` | Agent Package Manager manifest, coding instructions, 4 sub-agents, 4 skills, and scaffolding prompts |
 

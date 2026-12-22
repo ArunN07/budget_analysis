@@ -1,0 +1,277 @@
+"""Profile-Driven Family Care & Support Evidence + Monthly Utilization & Savings Plan."""
+
+from __future__ import annotations
+
+import re
+from collections import Counter, defaultdict
+from typing import Any
+
+from app.analytics import BudgetEngine, Transaction
+
+
+def _compile_member_patterns(members_cfg: list[dict[str, Any]]) -> list[tuple[str, re.Pattern[str]]]:
+    compiled: list[tuple[str, re.Pattern[str]]] = []
+    for m in members_cfg:
+        name = str(m.get("name") or "").strip()
+        kws = [str(k).strip() for k in (m.get("keywords") or []) if str(k).strip()]
+        if not name or not kws:
+            continue
+        parts = [rf"\b{re.escape(k)}\b" if len(k) <= 4 else re.escape(k) for k in kws]
+        compiled.append((name, re.compile("|".join(parts), re.IGNORECASE)))
+    return compiled
+
+
+def classify_family_member(
+    t: Transaction,
+    patterns: list[tuple[str, re.Pattern[str]]],
+) -> tuple[str | None, list[str]]:
+    """Match a transaction against profile-configured family members strictly via Category, Description & Payee.
+
+    Account Name (payment instrument) and Note (free-text context) are intentionally excluded from matching
+    to prevent misattribution, while remaining visible in the Evidence Ledger for reference.
+    """
+    fields = (
+        ("Category", t.category),
+        ("Description", t.description),
+        ("Payee", t.payee),
+    )
+    for member, pat in patterns:
+        hits = [fname for fname, val in fields if val and pat.search(val)]
+        if hits:
+            return member, hits
+    return None, []
+
+
+def build_family_care_report(
+    engine: BudgetEngine,
+    year: int | None = None,
+    month: int | None = None,
+    account: str | None = None,
+) -> dict[str, Any]:
+    """Profile-driven Family Care & Support breakdown (zero hardcoded personal names)."""
+    members_cfg = engine.profile.family_members
+    patterns = _compile_member_patterns(members_cfg)
+    member_names = [m["name"] for m in members_cfg]
+    color_map = {m["name"]: m.get("color", "#38bdf8") for m in members_cfg}
+    primary = next((m["name"] for m in members_cfg if m.get("is_primary")), member_names[0] if member_names else "Primary")
+
+    filt_txns = engine._filter_txns(year=year, month=month, account=account, exclude_transfers=True, exclude_loans=False)
+    all_txns = engine._filter_txns(year=None, month=None, account=account, exclude_transfers=True, exclude_loans=False)
+
+    total_income = sum(t.amount for t in filt_txns if t.kind == "income" and t.amount > 0)
+    m_spend = {m: 0.0 for m in member_names}
+    m_cnt = {m: 0 for m in member_names}
+    m_cats: dict[str, Counter[str]] = {m: Counter() for m in member_names}
+    primary_descs: Counter[str] = Counter()
+    primary_loan_to = primary_loan_from = 0.0
+    evidence: list[dict[str, Any]] = []
+
+    for t in filt_txns:
+        mem, hits = classify_family_member(t, patterns)
+        if not mem:
+            continue
+        if t.kind == "loan":
+            if mem == primary:
+                if t.amount < 0:
+                    primary_loan_to += abs(t.amount)
+                else:
+                    primary_loan_from += t.amount
+            continue
+        if t.kind != "expense" or t.amount >= 0:
+            continue
+        amt = abs(t.amount)
+        m_spend[mem] += amt
+        m_cnt[mem] += 1
+        m_cats[mem][t.category] += amt
+        if mem == primary:
+            desc_lbl = t.description if t.description != "(No Description)" else (t.note or t.category)
+            primary_descs[desc_lbl] += amt
+        evidence.append({
+            "date": t.date_str, "member": mem, "matched_in": ", ".join(hits),
+            "account": t.account, "category": t.category, "description": t.description,
+            "payee": t.payee, "note": t.note, "amount": round(amt, 2),
+        })
+
+    evidence.sort(key=lambda r: (r["date"], r["amount"]), reverse=True)
+    total_family = sum(m_spend.values())
+
+    yr_map: dict[int, dict[str, float]] = defaultdict(lambda: {m: 0.0 for m in member_names})
+    prim_ym: dict[str, float] = defaultdict(float)
+    all_spend = {m: 0.0 for m in member_names}
+    all_cnt = {m: 0 for m in member_names}
+    for t in all_txns:
+        if t.kind != "expense" or t.amount >= 0:
+            continue
+        mem, _ = classify_family_member(t, patterns)
+        if not mem:
+            continue
+        amt = abs(t.amount)
+        yr_map[t.year][mem] += amt
+        all_spend[mem] += amt
+        all_cnt[mem] += 1
+        if mem == primary:
+            prim_ym[t.ym] += amt
+
+    prim_rows = [r for r in evidence if r["member"] == primary]
+    other_rows = [r for r in evidence if r["member"] != primary][:1500]
+    merged_evidence = sorted(prim_rows + other_rows, key=lambda r: (r["date"], r["amount"]), reverse=True)
+
+    yearly_by_member = [{"year": y, **{m: round(yr_map[y][m], 2) for m in member_names}} for y in sorted(yr_map)]
+    cum = 0.0
+    primary_timeline = []
+    for ym in sorted(prim_ym):
+        cum += prim_ym[ym]
+        primary_timeline.append({"ym": ym, "monthly": round(prim_ym[ym], 2), "cumulative": round(cum, 2)})
+
+    secondary = [m for m in member_names if m != primary]
+    other_cats = [
+        {"category": f"{m} · {c}", "member": m, "color": color_map[m], "raw_category": c, "amount": round(v, 2)}
+        for m in secondary[:2]
+        for c, v in m_cats[m].most_common(7)
+    ]
+
+    return {
+        "primary_member": primary,
+        "secondary_members": secondary[:2],
+        "members": [
+            {
+                "name": m, "color": color_map[m], "is_primary": m == primary,
+                "spend": round(m_spend[m], 2), "tx_count": m_cnt[m],
+                "all_time_spend": round(all_spend[m], 2), "all_time_count": all_cnt[m],
+                "pct_income": round((m_spend[m] / total_income * 100.0) if total_income > 0 else 0.0, 1),
+            }
+            for m in member_names
+        ],
+        "kpis": {
+            "total_family_care": round(total_family, 2),
+            "family_pct_income": round((total_family / total_income * 100.0) if total_income > 0 else 0.0, 1),
+            "primary_spend": round(m_spend.get(primary, 0.0), 2),
+            "primary_tx_count": m_cnt.get(primary, 0),
+            "primary_all_time": round(all_spend.get(primary, 0.0), 2),
+            "primary_all_count": all_cnt.get(primary, 0),
+            "primary_loan_to": round(primary_loan_to, 2),
+            "primary_loan_from": round(primary_loan_from, 2),
+            "primary_net_loan": round(primary_loan_to - primary_loan_from, 2),
+        },
+        "member_share": [{"member": m, "color": color_map[m], "amount": round(m_spend[m], 2), "count": m_cnt[m]} for m in member_names if m_spend[m] > 0],
+        "yearly_by_member": yearly_by_member,
+        "primary_categories": [{"category": c, "amount": round(v, 2)} for c, v in m_cats.get(primary, Counter()).most_common(14)],
+        "primary_descriptions": [{"description": d, "amount": round(v, 2)} for d, v in primary_descs.most_common(14)],
+        "primary_timeline": primary_timeline,
+        "other_members_categories": other_cats,
+        "evidence_ledger": merged_evidence,
+        "evidence_total_count": len(evidence),
+    }
+
+
+def build_utilization_and_savings_plan(
+    engine: BudgetEngine,
+    year: int | None = None,
+    month: int | None = None,
+    account: str | None = None,
+    exclude_transfers: bool = True,
+    exclude_loans: bool = True,
+) -> dict[str, Any]:
+    """Monthly money utilization pattern (Week-of-Month + 24M Allocation) & IT Job Uncertainty Savings Plan."""
+    filt_txns = engine._filter_txns(year=year, month=month, account=account, exclude_transfers=exclude_transfers, exclude_loans=exclude_loans)
+    all_txns = engine._filter_txns(year=None, month=None, account=account, exclude_transfers=exclude_transfers, exclude_loans=exclude_loans)
+    classify = engine.profile.classify_pillar
+
+    wk_labels = ["Week 1 (1–7)", "Week 2 (8–14)", "Week 3 (15–21)", "Week 4 (22–31)"]
+    wk_data = [{"week": lbl, "Needs": 0.0, "Wants": 0.0, "Luxury": 0.0, "Savings": 0.0, "total": 0.0} for lbl in wk_labels]
+    for t in filt_txns:
+        if t.amount >= 0:
+            continue
+        idx = 0 if t.date.day <= 7 else 1 if t.date.day <= 14 else 2 if t.date.day <= 21 else 3
+        amt = abs(t.amount)
+        wk_data[idx][classify(t.category)] += amt
+        wk_data[idx]["total"] += amt
+    for w in wk_data:
+        for k in ("Needs", "Wants", "Luxury", "Savings", "total"):
+            w[k] = round(w[k], 2)
+
+    by_ym: dict[str, dict[str, float]] = defaultdict(lambda: {"income": 0.0, "Needs": 0.0, "Wants": 0.0, "Luxury": 0.0, "Savings": 0.0})
+    for t in all_txns:
+        r = by_ym[t.ym]
+        if t.amount > 0:
+            r["income"] += t.amount
+        elif t.amount < 0:
+            r[classify(t.category)] += abs(t.amount)
+
+    sorted_yms = sorted(by_ym)
+    monthly_allocation = []
+    for ym in sorted_yms[-24:]:
+        r = by_ym[ym]
+        outflow = r["Needs"] + r["Wants"] + r["Luxury"] + r["Savings"]
+        base = max(r["income"], outflow, 1.0)
+        unspent = max(0.0, r["income"] - outflow)
+        monthly_allocation.append({
+            "ym": ym, "income": round(r["income"], 2),
+            "Needs": round(r["Needs"] / base * 100.0, 1),
+            "Wants": round(r["Wants"] / base * 100.0, 1),
+            "Luxury": round(r["Luxury"] / base * 100.0, 1),
+            "Savings": round(r["Savings"] / base * 100.0, 1),
+            "Unspent": round(unspent / base * 100.0, 1),
+        })
+
+    r12 = sorted_yms[-13:-1] if len(sorted_yms) > 12 else sorted_yms[-12:]
+    n12 = max(len(r12), 1)
+    avg_inc = sum(by_ym[k]["income"] for k in r12) / n12
+    avg_needs = sum(by_ym[k]["Needs"] for k in r12) / n12
+    avg_wants = sum(by_ym[k]["Wants"] for k in r12) / n12
+    avg_lux = sum(by_ym[k]["Luxury"] for k in r12) / n12
+    avg_sav = sum(by_ym[k]["Savings"] for k in r12) / n12
+    survival_burn = max(avg_needs, 1.0)
+    normal_burn = max(avg_needs + avg_wants + avg_lux, 1.0)
+    liquid_cash = max(0.0, float(engine.get_account_balances()["totals"].get("assets", 0.0)))
+
+    tgt = engine.profile.savings_targets
+    runway_mos = sorted(tgt.get("runway_months") or [3, 6, 12])
+    max_shield_mo = runway_mos[-1] if runway_mos else 12
+    save_pct = float(tgt.get("save_pct", 30.0)) / 100.0
+    needs_pct = float(tgt.get("needs_pct", 50.0)) / 100.0
+    wants_pct = float(tgt.get("wants_pct", 12.0)) / 100.0
+    lux_pct = float(tgt.get("luxury_pct", 8.0)) / 100.0
+    step_inc = float(tgt.get("stepup_per_quarter_pct", 2.0)) / 100.0
+    step_cap = float(tgt.get("stepup_cap_pct", 35.0)) / 100.0
+
+    it_runway = [{"label": "Current Liquid Cash", "amount": round(liquid_cash, 2), "months": round(liquid_cash / survival_burn, 2), "kind": "actual"}] + [
+        {"label": f"{m}M Survival Target", "amount": round(survival_burn * m, 2), "months": float(m), "kind": "target"}
+        for m in runway_mos
+    ]
+    salary_blueprint = [
+        {"bucket": f"Day-1 Save ({round(save_pct*100)}%)", "actual": round(avg_sav + max(0.0, avg_inc - (avg_needs + avg_wants + avg_lux + avg_sav)), 2), "target": round(avg_inc * save_pct, 2)},
+        {"bucket": f"Needs ({round(needs_pct*100)}%)", "actual": round(avg_needs, 2), "target": round(avg_inc * needs_pct, 2)},
+        {"bucket": f"Wants ({round(wants_pct*100)}%)", "actual": round(avg_wants, 2), "target": round(avg_inc * wants_pct, 2)},
+        {"bucket": f"Luxury ({round(lux_pct*100)}%)", "actual": round(avg_lux, 2), "target": round(avg_inc * lux_pct, 2)},
+    ]
+
+    cur_save = max(0.0, avg_inc - (avg_needs + avg_wants + avg_lux))
+    cur_rate = (cur_save / avg_inc) if avg_inc > 0 else 0.05
+    bal_cur = bal_step = liquid_cash
+    shield_target = survival_burn * max_shield_mo
+    stepup = []
+    for m in range(1, 25):
+        step_rate = min(step_cap, max(0.15, cur_rate + step_inc * (((m - 1) // 3) + 1)))
+        bal_cur = bal_cur * (1 + 0.06 / 12) + cur_save
+        bal_step = bal_step * (1 + 0.08 / 12) + avg_inc * step_rate
+        stepup.append({"month": f"M+{m}", "current_habit": round(bal_cur, 2), "stepup_habit": round(bal_step, 2), "shield_12m": round(shield_target, 2), "step_rate_pct": round(step_rate * 100.0, 1)})
+
+    return {
+        "weekly_pattern": wk_data,
+        "monthly_allocation": monthly_allocation,
+        "it_shield": {
+            "liquid_cash": round(liquid_cash, 2),
+            "avg_monthly_income": round(avg_inc, 2),
+            "survival_monthly_burn": round(survival_burn, 2),
+            "normal_monthly_burn": round(normal_burn, 2),
+            "months_survival": round(liquid_cash / survival_burn, 2),
+            "months_normal": round(liquid_cash / normal_burn, 2),
+            "gap_to_6m": round(max(0.0, survival_burn * 6 - liquid_cash), 2),
+            "gap_to_12m": round(max(0.0, survival_burn * 12 - liquid_cash), 2),
+            "recommended_day1_save": round(avg_inc * 0.30, 2),
+            "runway_bars": it_runway,
+            "salary_blueprint": salary_blueprint,
+            "stepup_24m": stepup,
+        },
+    }

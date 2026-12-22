@@ -7,20 +7,23 @@ applyTo: "app/static/**"
 
 ## Bundled Local Assets (Zero External CDNs)
 - Always load D3 from local `/static/vendor/d3.v7.min.js` and `/static/vendor/d3-sankey.min.js`. Never rely on external CDN links.
-- Keep `app.js` (core tabs, drilldown, drawer, PDF trigger) and `deep_tabs.js` (Loan ML, Pros & Cons, EQ, Self-Improvement, CFP, Time-Series, Scope Badges, Panel Summaries) modular.
-- Always bootstrap via `window.addEventListener("DOMContentLoaded", () => init())` so `deep_tabs.js` is fully loaded before `init()` executes.
+- Keep JS cleanly modular across `app.js` (core tabs, 7 drilldown charts, drawer, theme & PDF trigger), `deep_tabs.js` (Loan ML, Pros & Cons, EQ, Self-Improvement, CFP, Time-Series, Scope Badges, Panel Summaries), `family_savings_tabs.js` (profile-driven Family Care tab, Week-of-Month & 24M Utilization, IT Job Uncertainty Shield), `generic_import.js` (Generic CSV Column Mapper & Data Source/Currency modal), and `panel_export.js` (per-panel PNG/SVG/CSV/Excel/Direct PDF export).
+- Always bootstrap via `window.addEventListener("DOMContentLoaded", () => init())` so all modular scripts are loaded before `init()` executes.
 
 ## UX & Layout Rules
-- **Theme:** Obsidian Dark Fintech palette (`--bg: #090e1a`, `--card: #111827`, `--border: #1f2d47`, emerald `#10b981`, sky `#38bdf8`, amber `#f59e0b`, coral `#f43f5e`, indigo `#818cf8`).
+- **Theme:** Supports **Obsidian Dark** (`data-theme="dark"`, default) and **Light** (`data-theme="light"`) via topbar `#btn-theme` toggle, persisted in `localStorage["bp_theme"]`, with anti-flash `<head>` boot script, CSS-variable tokens, and Light-mode D3 SVG contrast remapping.
+- **Dynamic Currency:** `fmtINR()` and `fmtCompact()` dynamically read `state.currency` (`INR ₹` `k/L/Cr` vs `USD/EUR/GBP` `k/M/B`) hydrated from `/api/meta`.
 - **Default Scope:** Automatically select the **latest Year** and **latest available Month** on load (unless `?print_mode=1` URL params override them). Keep `#filter-month` dynamically synced to `#filter-year` via `months_by_year`.
-- **Navigation:** Docked collapsible left sidebar (`<body class="sidebar-open">`) grouped into `Core Analytics`, `Advisory & ML`, and `Purpose & Explore`. Keep sidebar open across tab switches; user can unslide via `☰` / `×`.
-- **Top-Right Actions:** Keep `Transaction Ledger`, `Export Full PDF`, `Smart Sync`, and `Full Sync` inside the `⚙` settings dropdown.
-- **Drilldown Tab:** Maintain two independent stacked panels (`Expense Drilldown` and `Income Drilldown`) supporting all 7 D3 chart styles (`Donut`, `Pie`, `Bar`, `Treemap`, `Sunburst` [full-panel 600px+], `Circle Pack`, `Icicle`) through `Category -> Description -> Payee -> Note`.
+- **Navigation:** 13 tabs in docked collapsible left sidebar (`<body class="sidebar-open">`) grouped into `Core Analytics`, `Advisory & ML`, and `Purpose & Explore` (includes `Family Care & Support`).
+- **Top-Right Actions:** Keep `Transaction Ledger`, `Export Full PDF`, `Smart Sync`, `Full Sync`, `Rebuild Metadata & Profile`, `Import Generic CSV`, and `Data Source & Currency` inside the `⚙` settings dropdown (and `#btn-theme` beside `⚙`).
+- **Drilldown Tab:** Maintain two independent stacked panels (`Expense Drilldown` and `Income Drilldown`, class `.drill-card`) supporting all 7 D3 chart styles (`Donut`, `Pie`, `Bar`, `Treemap`, **2-layer `Sunburst`**, `Circle Pack`, `Icicle`) with uniform drillable **`Other (N) ›`** grouping (`groupNodeWithOther(focusNode, 10)`) and `drill_viz` + `drill_inc_viz` preserved in PDF export.
+- **Per-Panel Export (`panel_export.js`):** Every `.card-header` gets a `↓ Export` menu (hidden in `@media print`) offering PNG (2× HiDPI), SVG, Full CSV, Excel (`.xls`), and **Direct Panel / Full-Table PDF** (`POST /api/export-panel-pdf`, no browser print dialog).
 
 ## Mandatory Panel Metadata
 - **Scope Highlighting:** Every `.card` must be tagged by `updateScopeBadges()` as either `is-filtered` (sky-blue top border + live `Filtered: ...` badge) or `is-overall` (indigo top border + `Overall Data` badge).
 - **Plain-English Summary:** Every `.card` must have a `.panel-summary` footer explaining what the panel represents.
+- **Zero Overlapping Labels:** Use `drawWrappedLegend()` for multi-item legends and pixel-aware X-axis tick spacing; keep Sunburst arc labels gated on tangential & radial clearance.
 
 ## PDF Export Rules (`?print_mode=1` & `@media print`)
-- When `state.isPrintMode === true`, skip all D3 transitions and set final `d` / `width` attributes synchronously (no `width="0"` bars or mid-tween arcs).
-- Keep `@page { size: 16in 10.5in; margin: 0; }` with edge-to-edge `#090e1a` dark obsidian theme so the PDF is an exact replica of the screen with zero white borders and unclipped tables (`max-height: none`).
+- When `state.isPrintMode === true`, skip all D3 transitions and set final `d` / `width` attributes synchronously; cull sub-pixel Sunburst micro-arcs (`< 0.004 rad`) and condense Family Evidence Ledger to top 20 rows in Full PDF (full table available via per-panel `Full Table PDF (Direct)` / CSV / Excel).
+- Use `@page { size: A4 landscape; margin: 7mm; }` with theme-aware CSS variables (`?theme=dark|light`), `break-before: page` per `.tab-panel` (except `#tab-overview`), `.drill-card + .drill-card { break-before: page; }` (no orphan headings), side-by-side `.drill-split`, and compact A4 SVG height caps (`2.15in` in `.grid-2`, `2.35in` full-width, `5.1in` in `.drill-split`).

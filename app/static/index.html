@@ -73,6 +73,10 @@
             <span>Full Sync</span>
             <span class="menu-sub">Re-download all 20 accounts</span>
           </button>
+          <button id="btn-rebuild-meta" class="menu-item">
+            <span>Rebuild Metadata &amp; Profile</span>
+            <span class="menu-sub">Reload config/profile.json &amp; recompute all analytics</span>
+          </button>
           <div class="menu-divider"></div>
           <button id="btn-import-csv" class="menu-item">
             <span>Import Generic CSV</span>
@@ -107,6 +111,7 @@
       <button class="tab" data-tab="proscons">Category Pros &amp; Cons</button>
       <button class="tab" data-tab="coach">Self-Improvement</button>
       <div class="sidebar-group">Purpose &amp; Explore</div>
+      <button class="tab" data-tab="family">Family Care &amp; Support</button>
       <button class="tab" data-tab="eq">EQ, Values &amp; Purpose</button>
       <button class="tab" data-tab="gallery">D3 Gallery</button>
     </nav>
@@ -186,7 +191,7 @@
 
     <section id="tab-drilldown" class="tab-panel">
       <div class="print-section-title">2. Category → Description → Payee → Note Drilldown (Expenses &amp; Income)</div>
-      <div class="card">
+      <div class="card drill-card">
         <div class="card-header">
           <h2 class="card-title">Expense Drilldown: Category → Description → Payee → Note</h2>
           <div class="controls">
@@ -208,7 +213,7 @@
         </div>
       </div>
 
-      <div class="card">
+      <div class="card drill-card">
         <div class="card-header">
           <h2 class="card-title">Income Drilldown: Category → Description → Payee → Note</h2>
           <div class="controls">
@@ -288,6 +293,22 @@
             </thead>
             <tbody></tbody>
           </table>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Monthly Money Utilization by Week-of-Month (Payday vs. Month-End)</h2>
+            <span class="card-hint">Shows which week of the month your Needs, Wants, Luxury &amp; Savings outflows peak</span>
+          </div>
+          <div id="chart-util-weekly" class="chart-box" style="min-height:330px;"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">24-Month Income Utilization Split (100% Stacked Allocation)</h2>
+            <span class="card-hint">Exact monthly % of income going to Needs, Wants, Luxury, Savings &amp; Unspent Cash</span>
+          </div>
+          <div id="chart-util-alloc24" class="chart-box" style="min-height:330px;"></div>
         </div>
       </div>
     </section>
@@ -749,6 +770,90 @@
       </div>
     </section>
 
+    <section id="tab-family" class="tab-panel">
+      <div class="print-section-title">Family Care &amp; Support Evidence Report</div>
+      <div id="family-kpis" class="kpi-grid"></div>
+      <div id="family-loan-banner" class="card" style="padding:12px 16px;">
+        <div class="card-header" style="margin-bottom:6px;">
+          <h2 id="fam-focus-title" class="card-title">Primary Member — Financial Support &amp; Loan Transparency Summary</h2>
+          <span class="card-hint">Internal transfers excluded to prevent double-counting · Direct expenses separated from loans</span>
+        </div>
+        <div id="family-summary-notes"></div>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Family Care Share by Member</h2>
+            <span class="card-hint">Click any slice to filter the verifiable evidence ledger below</span>
+          </div>
+          <div id="chart-fam-donut" class="chart-box" style="min-height:330px;"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h2 id="fam-focus-cats-title" class="card-title">Primary Member — Category Breakdown (Direct Care &amp; Support)</h2>
+            <span class="card-hint">Ranked direct expenses — click any bar to inspect transactions</span>
+          </div>
+          <div id="chart-fam-shwetha-cats" class="chart-box" style="min-height:330px;"></div>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h2 id="fam-focus-tl-title" class="card-title">Primary Member — Monthly &amp; Cumulative Care Trajectory (All-Time)</h2>
+            <span class="card-hint">Bars = monthly spend · Emerald line = cumulative direct support over time</span>
+          </div>
+          <div id="chart-fam-shwetha-tl" class="chart-box" style="min-height:330px;"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Multi-Year Family Care Timeline</h2>
+            <span class="card-hint">Annual direct support across all configured family members</span>
+          </div>
+          <div id="chart-fam-yearly" class="chart-box" style="min-height:330px;"></div>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h2 id="fam-focus-descs-title" class="card-title">Primary Member — Top Descriptions Breakdown</h2>
+            <span class="card-hint">Exact recurring descriptions matched via Category, Description &amp; Payee</span>
+          </div>
+          <div id="chart-fam-shwetha-descs" class="chart-box" style="min-height:320px;"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h2 id="fam-others-title" class="card-title">Other Family Members — Direct Care Breakdown</h2>
+            <span class="card-hint">Top care categories for secondary family members — click any bar</span>
+          </div>
+          <div id="chart-fam-parents" class="chart-box" style="min-height:320px;"></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Verifiable Family Support Evidence Ledger</h2>
+          <div class="controls">
+            <div id="fam-member-pills" class="viz-pills"></div>
+            <input id="fam-evidence-search" type="text" placeholder="Filter description, payee, note..." />
+          </div>
+        </div>
+        <div class="table-wrap" style="max-height:480px;">
+          <table id="table-family-evidence">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Member</th>
+                <th>Account</th>
+                <th>Category</th>
+                <th>Description / Payee / Note</th>
+                <th class="num">Amount</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
     <section id="tab-eq" class="tab-panel">
       <div class="print-section-title">Emotional Quotient (EQ), Values, Family Care &amp; Purpose</div>
       <div id="eq-kpis" class="kpi-grid"></div>
@@ -818,6 +923,29 @@
           <span class="card-hint">Concrete targets built directly from your live spending, credit &amp; loan metrics</span>
         </div>
         <div id="coach-actions"></div>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">IT Job Uncertainty Shield: Layoff Survival Runway (3M · 6M · 12M)</h2>
+            <span class="card-hint">Liquid cash vs. Essential-Only survival burn (Needs only) for IT job transitions</span>
+          </div>
+          <div id="chart-it-runway" class="chart-box" style="min-height:310px;"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Pay-Yourself-First Monthly Salary Blueprint (Actual vs. IT-Safe Rule)</h2>
+            <span class="card-hint">30% Day-1 Emergency+SIP · 50% Needs · 12% Wants · 8% Luxury vs. your 12M actuals</span>
+          </div>
+          <div id="chart-it-blueprint" class="chart-box" style="min-height:310px;"></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Becoming a Saver: 24-Month +2%/Quarter Savings Step-Up Curve</h2>
+          <span class="card-hint">Shows how raising savings +2% each quarter builds a 12-month layoff-proof cash shield</span>
+        </div>
+        <div id="chart-it-stepup" class="chart-box" style="min-height:320px;"></div>
       </div>
     </section>
 
@@ -1001,7 +1129,9 @@
   <div id="tooltip" class="d3-tooltip"></div>
   <script src="/static/app.js"></script>
   <script src="/static/deep_tabs.js"></script>
+  <script src="/static/family_savings_tabs.js"></script>
   <script src="/static/generic_import.js"></script>
+  <script src="/static/panel_export.js"></script>
 </body>
 </html>
 

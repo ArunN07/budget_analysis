@@ -295,8 +295,22 @@ window.renderCoachTab = async function renderCoachTab() {
       <div style="margin-top:5px;color:var(--text);font-size:13px"><strong>Now:</strong> ${escapeHtml(a.current)} → <strong>Target:</strong> ${escapeHtml(a.target)}</div>
       <div style="margin-top:4px;color:var(--muted);font-size:12px">${escapeHtml(a.why)}</div>
     </div>`).join("");
+  if (window.renderCoachItShieldExtras) await window.renderCoachItShieldExtras();
 };
 const _PANEL_SUMMARIES = {
+  "Financial Support & Loan Transparency": "Separates non-returnable direct expenses from internal transfers (excluded) and personal loans so every figure is verifiable.",
+  "Family Care Share by Member": "Proportional breakdown of direct financial care across your profile-configured family members in the selected period.",
+  "Category Breakdown (Direct Care": "Ranked direct expense categories for the primary focus family member — click any bar for exact ledger records.",
+  "Top Descriptions & Notes Breakdown": "Exact top descriptions and notes matched across Account, Category, Description, Payee, and Note fields — click any bar to inspect.",
+  "Monthly & Cumulative Care Trajectory": "All-time monthly spend bars and cumulative support line demonstrating continuous financial care over time.",
+  "Multi-Year Family Care Timeline": "All-time annual financial support trajectory comparing all configured family members across every year.",
+  "Direct Care Breakdown": "Top expense categories supporting other configured family members in the active scope.",
+  "Verifiable Family Support Evidence Ledger": "Date-stamped, account-tagged transaction evidence table (exported unclipped in PDF reports) with dynamic member filter pills and keyword search.",
+  "Monthly Money Utilization by Week-of-Month": "Reveals whether your spending spikes in Week 1 (Payday Rush) or later in the month, stacked by Needs, Wants, Luxury, and Savings.",
+  "24-Month Income Utilization Split": "100% stacked monthly allocation showing exactly what percentage of each month's salary went to Needs, Wants, Luxury, Savings, and Unspent Cash.",
+  "IT Job Uncertainty Shield": "Measures your liquid cash buffer against 3M, 6M, and 12M essential-only survival burn targets designed for IT layoff/transition resilience.",
+  "Pay-Yourself-First Monthly Salary Blueprint": "Compares your actual 12-month spending split against an IT-safe 30% Day-1 Save / 50% Needs / 12% Wants / 8% Luxury rule.",
+  "Becoming a Saver: 24-Month": "Simulates how increasing your savings rate by +2% every quarter builds a 12-month layoff-proof liquid safety net over 24 months.",
   "Expense Share": "Shows what % of your total spending goes into each major category so you can spot top cost drivers at a glance.",
   "Top Categories": "Ranks your largest expense categories by ₹ spent; click any bar to drill down via Category → Description → Payee → Note.",
   "Income Share": "Displays the proportional mix of your income sources to show how diversified or salary-dependent your earnings are.",
@@ -528,6 +542,12 @@ const _OVERALL_PANEL_KEYS = [
   "Chord Diagram",
   "100% Share of Wallet",
   "Box-and-Whisker",
+  "Multi-Year Family Care Timeline",
+  "Monthly & Cumulative Care Trajectory",
+  "24-Month Income Utilization Split",
+  "IT Job Uncertainty Shield",
+  "Pay-Yourself-First Monthly Salary Blueprint",
+  "Becoming a Saver: 24-Month",
 ];
 
 function _formatFilteredScope() {

@@ -61,5 +61,10 @@ flowchart LR
 - **Return Rate Cap:** Borrower return rate is capped at `100.0%`.
 
 ## 6. Panel Scope Highlighting
-- **Sky-Blue (`Filtered: <Year · Month · Account>`):** Panels dynamically filtered by the top-bar dropdowns.
-- **Indigo (`Overall Data`):** Panels constructed on multi-year history or live account snapshots (Forecasts, Multi-Year Trends, K-Means, Credit Health, CFP Advisory, Account Balances).
+- **Sky-Blue (`Filtered: <Year · Month · Account>`):** Panels dynamically filtered by the top-bar dropdowns (including Family Care Share Donut, Shwetha Category Breakdown, Mother & Father Breakdown, Verifiable Evidence Ledger, and Week-of-Month Utilization).
+- **Indigo (`Overall Data`):** Panels constructed on multi-year history or live account snapshots (Forecasts, Multi-Year Trends, K-Means, Credit Health, CFP Advisory, Account Balances, Multi-Year Family Care Timeline, Shwetha All-Time Cumulative Trajectory, 24-Month Income Utilization Split, IT Layoff Survival Runway, Pay-Yourself-First Salary Blueprint, and 24-Month Savings Step-Up Curve).
+
+## 7. Family Care & Support Transparency Rules
+- **Zero Double-Counting:** Internal `Transfer` rows are always excluded from Family Care totals (e.g., credit card bill settlements between accounts).
+- **Strict 3-Field Matching:** Every transaction is matched strictly across **Category, Description, and Payee** using profile-configured `family_members` keywords (excluding `Account` payment instruments and free-text `Note` to prevent false positives) and tags each Evidence Ledger row with `matched_in`.
+- **Direct Care vs. Loans Separated:** Non-returnable direct expenses spent for **Shwetha**, **Mother**, **Father**, and **Marriage & Shared Family** are tracked separately from `Loan To` / `Loan From` records, with 100% of Shwetha records preserved unclipped in the Evidence Ledger and PDF export.
