@@ -601,25 +601,59 @@ async def api_export_panel_pdf(payload: PanelPdfPayload) -> Response:
         else ""
     )
 
+    green = "#059669" if is_light else "#10b981"
+    red = "#e11d48" if is_light else "#f43f5e"
+    amber = "#d97706" if is_light else "#f59e0b"
+    violet = "#4f46e5" if is_light else "#818cf8"
+    track = "#e2e8f0" if is_light else "#1e293b"
+
     doc_html = f"""<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8" /><style>
+      :root {{ --bg: {bg}; --bg-elev: {elev}; --card: {card_bg}; --border: {border}; --text: {text}; --muted: {muted}; --accent: {accent}; --green: {green}; --red: {red}; --amber: {amber}; --violet: {violet}; }}
       @page {{ size: {page_sz}; margin: 0.35in; }}
       * {{ box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }}
-      html, body {{ margin: 0; padding: 0; background: {bg}; color: {text}; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; font-size: 12px; line-height: 1.45; }}
-      .wrap {{ background: {card_bg}; border: 1px solid {border}; border-radius: 12px; padding: 18px 20px; }}
-      .hdr {{ display: flex; justify-content: space-between; align-items: baseline; gap: 12px; border-bottom: 1px solid {border}; padding-bottom: 10px; margin-bottom: 14px; }}
-      .hdr h1 {{ margin: 0; font-size: 17px; color: {text}; }}
-      .hdr .sub {{ font-size: 11px; color: {muted}; white-space: nowrap; }}
-      .body svg {{ display: block; width: 100%; max-height: 6.8in; height: auto; }}
-      table {{ width: 100%; border-collapse: collapse; font-size: 11px; font-variant-numeric: tabular-nums; }}
+      html, body {{ margin: 0; padding: 0; background: {bg}; color: {text}; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; font-size: 11.5px; line-height: 1.45; }}
+      .wrap {{ background: {card_bg}; border: 1px solid {border}; border-radius: 12px; padding: 16px 18px; }}
+      .hdr {{ display: flex; justify-content: space-between; align-items: baseline; gap: 12px; border-bottom: 1px solid {border}; padding-bottom: 9px; margin-bottom: 12px; }}
+      .hdr h1 {{ margin: 0; font-size: 16px; color: {text}; }}
+      .hdr .sub {{ font-size: 10.5px; color: {muted}; white-space: nowrap; }}
+      .body {{ overflow: hidden; }}
+      .body svg {{ display: block; max-width: 100% !important; max-height: 5.4in !important; width: auto !important; height: auto !important; margin: 0 auto; }}
+      .grid-2 .chart-box svg {{ max-height: 4.2in !important; }}
+      .grid-2 {{ display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }}
+      .diag-layout {{ display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 14px; align-items: start; }}
+      .insight-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-bottom: 10px; }}
+      .insight-card {{ background: {elev}; border: 1px solid {border}; border-left: 3px solid {accent}; border-radius: 8px; padding: 9px 11px; break-inside: avoid; }}
+      .insight-card.warn {{ border-left-color: {amber}; }}
+      .insight-card.good {{ border-left-color: {green}; }}
+      .insight-metric {{ font-size: 15px; font-weight: 700; margin: 3px 0; }}
+      .issue-card {{ background: {elev}; border: 1px solid {border}; border-left: 4px solid {accent}; border-radius: 8px; padding: 9px 12px; margin-bottom: 8px; break-inside: avoid; page-break-inside: avoid; }}
+      .issue-card.critical {{ border-left-color: #ef4444; background: rgba(239, 68, 68, 0.08); }}
+      .issue-card.high {{ border-left-color: {red}; }}
+      .issue-card.medium {{ border-left-color: {amber}; }}
+      .issue-card.low {{ border-left-color: {accent}; }}
+      .sev-tag {{ display: inline-block; font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; padding: 2px 7px; border-radius: 999px; margin-right: 6px; }}
+      .sev-critical {{ background: rgba(239, 68, 68, 0.18); color: {"#b91c1c" if is_light else "#fca5a5"}; }}
+      .sev-high {{ background: rgba(244, 63, 94, 0.18); color: {"#be123c" if is_light else "#fda4af"}; }}
+      .sev-medium {{ background: rgba(245, 158, 11, 0.18); color: {"#b45309" if is_light else "#fcd34d"}; }}
+      .sev-low {{ background: rgba(56, 189, 248, 0.18); color: {"#0369a1" if is_light else "#7dd3fc"}; }}
+      .pill, .badge {{ display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 700; background: rgba(56, 189, 248, 0.14); color: {accent}; margin-right: 6px; }}
+      .pillar-row {{ display: flex; align-items: center; gap: 8px; margin-top: 5px; font-size: 11px; }}
+      .pillar-bar {{ flex: 1; height: 7px; background: {track}; border-radius: 99px; overflow: hidden; }}
+      .pillar-fill {{ height: 100%; background: linear-gradient(90deg, {accent}, {green}); border-radius: 99px; }}
+      .card-hint {{ font-size: 10.5px; color: {muted}; }}
+      .table-wrap {{ max-height: none !important; overflow: visible !important; margin-bottom: 8px; }}
+      table {{ width: 100%; border-collapse: collapse; font-size: 10.5px; font-variant-numeric: tabular-nums; }}
       thead {{ display: table-header-group; }}
-      th {{ background: {elev}; color: {muted}; text-align: left; padding: 7px 8px; border-bottom: 2px solid {border}; font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; }}
-      td {{ padding: 6px 8px; border-bottom: 1px solid {border}; vertical-align: top; overflow-wrap: anywhere; }}
+      th {{ background: {elev}; color: {muted}; text-align: left; padding: 6px 7px; border-bottom: 2px solid {border}; font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.04em; }}
+      td {{ padding: 5px 7px; border-bottom: 1px solid {border}; vertical-align: top; overflow-wrap: anywhere; }}
       tr {{ break-inside: avoid; page-break-inside: avoid; }}
       tbody tr:nth-child(even) {{ background: {"#f8fafc" if is_light else "#0c1322"}; }}
       .num {{ text-align: right; white-space: nowrap; font-weight: 600; }}
-      .neg {{ color: {"#e11d48" if is_light else "#f43f5e"}; }}
-      .pos {{ color: {"#059669" if is_light else "#10b981"}; }}
-      .summary {{ margin-top: 12px; padding: 9px 12px; border-radius: 8px; background: {elev}; border: 1px solid {border}; color: {muted}; font-size: 11.5px; }}
+      .neg {{ color: {red}; }}
+      .pos {{ color: {green}; }}
+      .info {{ color: {accent}; }}
+      .warn {{ color: {amber}; }}
+      .summary {{ margin-top: 10px; padding: 8px 11px; border-radius: 8px; background: {elev}; border: 1px solid {border}; color: {muted}; font-size: 11px; }}
       .summary strong {{ color: {accent}; }}
     </style></head><body><div class="wrap">
       <div class="hdr"><h1>{safe_title}</h1><div class="sub">{safe_sub}</div></div>
