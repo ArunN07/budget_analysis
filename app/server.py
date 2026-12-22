@@ -498,6 +498,7 @@ async def api_export_pdf(
     income_delta_pct: float = Query(default=0.0),
     robust_outliers: bool = Query(default=True),
     theme: str = Query(default="dark"),
+    table_sorts: str = Query(default=""),
 ) -> Response:
     browser = _find_browser_exe()
     if not browser:
@@ -523,6 +524,7 @@ async def api_export_pdf(
             "expense_delta_pct": str(expense_delta_pct),
             "income_delta_pct": str(income_delta_pct),
             "robust_outliers": str(robust_outliers).lower(),
+            "table_sorts": table_sorts,
         }
     )
     target_url = f"{str(request.base_url).rstrip('/')}/?{qs}"

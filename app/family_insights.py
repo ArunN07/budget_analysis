@@ -63,13 +63,27 @@ def build_family_care_report(
     m_cnt = {m: 0 for m in member_names}
     m_cats: dict[str, Counter[str]] = {m: Counter() for m in member_names}
     primary_descs: Counter[str] = Counter()
+    primary_gross = primary_returned = 0.0
     primary_loan_to = primary_loan_from = 0.0
+    agg_map: dict[tuple[str, str, bool], dict[str, Any]] = {}
     evidence: list[dict[str, Any]] = []
 
     for t in filt_txns:
         mem, hits = classify_family_member(t, patterns)
         if not mem:
             continue
+        if mem == primary:
+            is_loan = t.kind == "loan"
+            akey = (t.account, t.category, is_loan)
+            rec = agg_map.setdefault(akey, {
+                "account": t.account, "category": t.category, "is_loan": is_loan,
+                "tx_count": 0, "outflow": 0.0, "inflow": 0.0,
+            })
+            rec["tx_count"] += 1
+            if t.amount < 0:
+                rec["outflow"] += abs(t.amount)
+            else:
+                rec["inflow"] += t.amount
         if t.kind == "loan":
             if mem == primary:
                 if t.amount < 0:
@@ -77,57 +91,114 @@ def build_family_care_report(
                 else:
                     primary_loan_from += t.amount
             continue
-        if t.kind != "expense" or t.amount >= 0:
+        net_amt = -t.amount  # positive = paid out, negative = returned
+        if net_amt == 0:
             continue
-        amt = abs(t.amount)
-        m_spend[mem] += amt
+        m_spend[mem] += net_amt
         m_cnt[mem] += 1
-        m_cats[mem][t.category] += amt
+        m_cats[mem][t.category] += net_amt
         if mem == primary:
+            if t.amount < 0:
+                primary_gross += abs(t.amount)
+            else:
+                primary_returned += t.amount
             desc_lbl = t.description if t.description != "(No Description)" else (t.note or t.category)
-            primary_descs[desc_lbl] += amt
+            primary_descs[desc_lbl] += net_amt
         evidence.append({
             "date": t.date_str, "member": mem, "matched_in": ", ".join(hits),
             "account": t.account, "category": t.category, "description": t.description,
-            "payee": t.payee, "note": t.note, "amount": round(amt, 2),
+            "payee": t.payee, "note": t.note, "amount": round(net_amt, 2),
         })
 
-    evidence.sort(key=lambda r: (r["date"], r["amount"]), reverse=True)
-    total_family = sum(m_spend.values())
+    evidence.sort(key=lambda r: (r["date"], abs(r["amount"])), reverse=True)
+    total_family = sum(max(0.0, v) for v in m_spend.values())
 
     yr_map: dict[int, dict[str, float]] = defaultdict(lambda: {m: 0.0 for m in member_names})
     prim_ym: dict[str, float] = defaultdict(float)
+    prim_loan_ym: dict[str, list[float]] = defaultdict(lambda: [0.0, 0.0])
     all_spend = {m: 0.0 for m in member_names}
     all_cnt = {m: 0 for m in member_names}
+    all_prim_gross = all_prim_ret = 0.0
     for t in all_txns:
-        if t.kind != "expense" or t.amount >= 0:
-            continue
         mem, _ = classify_family_member(t, patterns)
         if not mem:
             continue
-        amt = abs(t.amount)
-        yr_map[t.year][mem] += amt
-        all_spend[mem] += amt
+        if t.kind == "loan":
+            if mem == primary:
+                if t.amount < 0:
+                    prim_loan_ym[t.ym][0] += abs(t.amount)
+                else:
+                    prim_loan_ym[t.ym][1] += t.amount
+            continue
+        net_amt = -t.amount
+        if net_amt == 0:
+            continue
+        yr_map[t.year][mem] += net_amt
+        all_spend[mem] += net_amt
         all_cnt[mem] += 1
         if mem == primary:
-            prim_ym[t.ym] += amt
+            prim_ym[t.ym] += net_amt
+            if t.amount < 0:
+                all_prim_gross += abs(t.amount)
+            else:
+                all_prim_ret += t.amount
 
     prim_rows = [r for r in evidence if r["member"] == primary]
     other_rows = [r for r in evidence if r["member"] != primary][:1500]
-    merged_evidence = sorted(prim_rows + other_rows, key=lambda r: (r["date"], r["amount"]), reverse=True)
+    merged_evidence = sorted(prim_rows + other_rows, key=lambda r: (r["date"], abs(r["amount"])), reverse=True)
 
-    yearly_by_member = [{"year": y, **{m: round(yr_map[y][m], 2) for m in member_names}} for y in sorted(yr_map)]
+    yearly_by_member = [{"year": y, **{m: round(max(0.0, yr_map[y][m]), 2) for m in member_names}} for y in sorted(yr_map)]
     cum = 0.0
     primary_timeline = []
     for ym in sorted(prim_ym):
         cum += prim_ym[ym]
         primary_timeline.append({"ym": ym, "monthly": round(prim_ym[ym], 2), "cumulative": round(cum, 2)})
 
+    cum_loan_net = 0.0
+    primary_loan_timeline = []
+    for ym in sorted(prim_loan_ym):
+        lt, lf = prim_loan_ym[ym]
+        cum_loan_net += lt - lf
+        primary_loan_timeline.append({"ym": ym, "loan_to": round(lt, 2), "loan_from": round(lf, 2), "cumulative_net": round(cum_loan_net, 2)})
+
+    def _build_kind_insight(rec: dict[str, Any]) -> str:
+        out_v, in_v = rec["outflow"], rec["inflow"]
+        if rec["is_loan"]:
+            if out_v > 0 and in_v >= out_v * 0.99:
+                return "Loan · Lent & Settled"
+            if out_v > in_v:
+                return "Loan · Lent (Pending)"
+            return "Loan · Returned / Received"
+        cat_low = rec["category"].lower()
+        if any(k in cat_low for k in ("medical", "health", "hospital")):
+            base = "Direct Care · Medical"
+        else:
+            pillar = engine.profile.classify_pillar(rec["category"])
+            pillar_lbl = {"Needs": "Essential Needs", "Wants": "Lifestyle / Wants", "Luxury": "Luxury / Trips & Shopping", "Savings": "Savings / Investment"}.get(pillar, pillar)
+            base = f"Direct Care · {pillar_lbl}"
+        return f"{base} (Net of Returns)" if in_v > 0 else base
+
+    primary_aggregated = sorted(
+        [{
+            "account": r["account"],
+            "category": r["category"],
+            "is_loan": r["is_loan"],
+            "kind": _build_kind_insight(r),
+            "tx_count": r["tx_count"],
+            "outflow": round(r["outflow"], 2),
+            "inflow": round(r["inflow"], 2),
+            "net_paid": round(r["outflow"] - r["inflow"], 2),
+        } for r in agg_map.values()],
+        key=lambda x: abs(x["net_paid"]),
+        reverse=True,
+    )
+
     secondary = [m for m in member_names if m != primary]
     other_cats = [
         {"category": f"{m} · {c}", "member": m, "color": color_map[m], "raw_category": c, "amount": round(v, 2)}
         for m in secondary[:2]
         for c, v in m_cats[m].most_common(7)
+        if v > 0
     ]
 
     return {
@@ -146,8 +217,12 @@ def build_family_care_report(
             "total_family_care": round(total_family, 2),
             "family_pct_income": round((total_family / total_income * 100.0) if total_income > 0 else 0.0, 1),
             "primary_spend": round(m_spend.get(primary, 0.0), 2),
+            "primary_gross": round(primary_gross, 2),
+            "primary_returned": round(primary_returned, 2),
             "primary_tx_count": m_cnt.get(primary, 0),
             "primary_all_time": round(all_spend.get(primary, 0.0), 2),
+            "primary_all_gross": round(all_prim_gross, 2),
+            "primary_all_returned": round(all_prim_ret, 2),
             "primary_all_count": all_cnt.get(primary, 0),
             "primary_loan_to": round(primary_loan_to, 2),
             "primary_loan_from": round(primary_loan_from, 2),
@@ -155,9 +230,11 @@ def build_family_care_report(
         },
         "member_share": [{"member": m, "color": color_map[m], "amount": round(m_spend[m], 2), "count": m_cnt[m]} for m in member_names if m_spend[m] > 0],
         "yearly_by_member": yearly_by_member,
-        "primary_categories": [{"category": c, "amount": round(v, 2)} for c, v in m_cats.get(primary, Counter()).most_common(14)],
-        "primary_descriptions": [{"description": d, "amount": round(v, 2)} for d, v in primary_descs.most_common(14)],
+        "primary_categories": [{"category": c, "amount": round(v, 2)} for c, v in m_cats.get(primary, Counter()).most_common(14) if v > 0],
+        "primary_descriptions": [{"description": d, "amount": round(v, 2)} for d, v in primary_descs.most_common(14) if v > 0],
         "primary_timeline": primary_timeline,
+        "primary_loan_timeline": primary_loan_timeline,
+        "primary_aggregated": primary_aggregated,
         "other_members_categories": other_cats,
         "evidence_ledger": merged_evidence,
         "evidence_total_count": len(evidence),

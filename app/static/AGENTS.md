@@ -17,7 +17,7 @@
 - **Navigation:** Docked collapsible left sidebar (`<body class="sidebar-open">`) grouped into `Core Analytics`, `Advisory & ML`, and `Purpose & Explore`. Keep sidebar open across tab switches; user can unslide via `☰` / `×`.
 - **Top-Right Actions:** Keep `Transaction Ledger`, `Export Full PDF`, `Smart Sync`, `Full Sync`, `Rebuild Metadata & Profile`, `Import Generic CSV`, and `Data Source & Currency` inside the `⚙` settings dropdown (and `#btn-theme` beside `⚙`).
 - **Modular JS:** Keep `app.js`, `deep_tabs.js`, `family_savings_tabs.js`, `generic_import.js`, and `panel_export.js` cleanly separated.
-- **Drilldown Tab:** Maintain two independent stacked panels (`Expense Drilldown` and `Income Drilldown`, `.drill-card`) supporting all 7 D3 chart styles (including **2-layer Sunburst**) with uniform drillable **`Other (N) ›`** grouping (`groupNodeWithOther(focusNode, 10)`) and per-panel `↓ Export` (PNG/SVG/CSV/Excel/Direct PDF via `POST /api/export-panel-pdf`).
+- **Drilldown Tab:** Maintain two independent stacked panels (`Expense Drilldown` and `Income Drilldown`, `.drill-card`) supporting all 7 D3 chart styles (including **2-layer Sunburst**) with uniform drillable **`Other (N) ›`** grouping (`groupNodeWithOther(focusNode, 10)`), per-panel `↓ Export` (PNG/SVG/CSV/Excel/Direct PDF via `POST /api/export-panel-pdf`), and universal **3-state table column sorting** (`▲` asc → `▼` desc → `⇅` initial) preserved across all per-panel and Full PDF (`table_sorts`) exports. `#fam-agg-ex-loans` is checked by default.
 
 ## Mandatory Panel Metadata
 - **Scope Highlighting:** Every `.card` must be tagged by `updateScopeBadges()` as either `is-filtered` (sky-blue top border + live `Filtered: ...` badge) or `is-overall` (indigo top border + `Overall Data` badge).

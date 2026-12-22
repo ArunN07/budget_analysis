@@ -320,6 +320,10 @@ th {
   position: sticky; top: 0; background: var(--bg-elev); color: var(--muted);
   font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em;
 }
+th.sortable-th { cursor: pointer; user-select: none; white-space: nowrap; }
+th.sortable-th:hover { color: var(--accent); }
+th.sortable-th .sort-ico { display: inline-block; margin-left: 4px; font-size: 9.5px; opacity: 0.45; }
+th.sortable-th.sort-asc .sort-ico, th.sortable-th.sort-desc .sort-ico { opacity: 1; color: var(--accent); }
 tr.clickable { cursor: pointer; }
 tr.clickable:hover { background: var(--card-hover); }
 .num { text-align: right; }
@@ -467,7 +471,7 @@ body.printing-all-pages .print-section-title {
     width: 100% !important; min-height: 100% !important;
     margin: 0 !important; padding: 0 !important; font-size: 10.5px !important; line-height: 1.35 !important;
   }
-  .topbar, .sidebar, .sidebar-backdrop, .settings-menu, .slider-bar, .viz-pills, .drawer, .drawer-backdrop, .modal-backdrop, .modal-box, .panel-exp-wrap, .d3-tooltip { display: none !important; }
+  .topbar, .sidebar, .sidebar-backdrop, .settings-menu, .slider-bar, .viz-pills, .drawer, .drawer-backdrop, .modal-backdrop, .modal-box, .panel-exp-wrap, .sort-ico, .d3-tooltip { display: none !important; }
   .container, body.sidebar-open .container { margin-left: 0 !important; max-width: 100% !important; width: 100% !important; padding: 0 !important; }
   .print-banner {
     background: var(--print-banner-bg) !important;
@@ -516,7 +520,7 @@ body.printing-all-pages .print-section-title {
   }
   .drill-row { border-bottom: 1px solid var(--border) !important; padding: 4px 8px !important; font-size: 10px !important; }
   thead { display: table-header-group; }
-  th { background: var(--bg-elev) !important; color: var(--muted) !important; border-color: var(--border) !important; }
+  th { position: static !important; background: var(--bg-elev) !important; color: var(--muted) !important; border-color: var(--border) !important; }
   td { border-color: var(--border) !important; }
   tr { break-inside: avoid; page-break-inside: avoid; }
   th, td { padding: 4px 6px !important; font-size: 10px !important; }

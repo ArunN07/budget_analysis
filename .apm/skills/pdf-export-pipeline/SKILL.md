@@ -8,7 +8,7 @@ description: "Generate theme-aware A4 Landscape vector PDFs across all 13 tabs A
 ## 1. Full Dashboard PDF (`app/server.py` -> `GET /api/export-pdf`)
 - Discover Chrome, Edge, Brave, or Chromium across macOS (`/Applications/*.app/...`), Windows (`C:\Program Files\...`), and Linux (`which`).
 - Run `asyncio.create_subprocess_exec` (never blocking the uvicorn loop so Chrome can fetch `/api/*` concurrently from the same server).
-- Forward `theme=dark|light`, `drill_viz`, and `drill_inc_viz` to `/?print_mode=1&...`.
+- Forward `theme=dark|light`, `drill_viz`, `drill_inc_viz`, and `table_sorts` (`<tableId>:<col>:<dir>,...`, replayed via `applyTableSortsFromUrl()`) to `/?print_mode=1&...`.
 - Always pass:
   - `--headless=new --disable-gpu --no-sandbox --disable-extensions`
   - `--user-data-dir=<temp_profile>` (prevents conflict with the user's open Chrome window on Windows)
@@ -23,10 +23,10 @@ description: "Generate theme-aware A4 Landscape vector PDFs across all 13 tabs A
 ## 3. Per-Panel Export UI (`app/static/panel_export.js`)
 - Auto-attaches a `↓ Export` dropdown to every `.card-header` across all 13 tabs (hidden in `@media print`).
 - **Chart Panels (SVG):** `Chart PNG (2× HiDPI)` (computed theme styles + card bg inlined onto 2× canvas), `Chart SVG (Vector)`, and `Panel PDF (Direct)`.
-- **Table Panels (`<table>`):** `Table CSV (Full Data)` (UTF-8 BOM for `₹`/`$`/`€` in Excel), `Table Excel (.xls)`, and `Full Table PDF (Direct)` (extracts 100% of filtered rows via `window.getFullFamilyEvidenceRows()` for the Family Evidence Ledger).
+- **Table Panels (`<table>`):** `Table CSV (Full Data)` (UTF-8 BOM for `₹`/`$`/`€` in Excel), `Table Excel (.xls)`, and `Full Table PDF (Direct)` — all preserve active 3-state column sort order (`sortMatrixRows`) with sort icons stripped from headers, and export 100% of filtered rows.
 
 ## 4. Print CSS (`app/static/styles.css`)
 - Use `@page { size: A4 landscape; margin: 7mm; }` with theme-aware CSS variables (`var(--bg)`, `var(--card)`, `var(--text)`).
 - Hide `.topbar`, `.sidebar`, `.settings-menu`, `.slider-bar`, `.viz-pills`, `.drawer`, `.modal-box`, `.panel-exp-wrap`, `.d3-tooltip`.
-- Prevent orphan headings & split charts: `break-before: page` per `.tab-panel` (except `#tab-overview`), `.drill-card + .drill-card { break-before: page; }`, `break-after: avoid` on `.print-section-title` & `.kpi-grid`, `break-inside: avoid` on `.card` & `.grid-2`, and compact A4 SVG height caps (`2.15in` in `.grid-2`, `2.35in` full-width, `5.1in` in side-by-side `.drill-split`).
-- In Full PDF, cull sub-pixel Sunburst arcs (`< 0.004 rad`) and cap Family Evidence Ledger to top 20 rows (full unclipped table exports via per-panel `Full Table PDF (Direct)` / CSV / Excel).
+- Prevent orphan headings & split charts: `break-before: page` per `.tab-panel` (except `#tab-overview`), `.drill-card + .drill-card { break-before: page; }`, `break-after: avoid` on `.print-section-title` & `.kpi-grid`, `break-inside: avoid` on `.card` & `.grid-2`, `th { position: static !important; }` (prevents Chrome sticky `thead` from covering top table rows in PDF), and compact A4 SVG height caps (`2.15in` in `.grid-2`, `2.35in` full-width, `5.1in` in side-by-side `.drill-split`).
+- In Full PDF, cull sub-pixel Sunburst arcs (`< 0.004 rad`), apply `?table_sorts=` to the **full** dataset *before* slicing top 20 rows on condensed tables (Family Evidence Ledger & Aggregated Summary), and use per-panel `Full Table PDF (Direct)` / CSV / Excel for full unclipped tables.

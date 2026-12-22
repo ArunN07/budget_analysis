@@ -79,17 +79,45 @@
     };
     img.src = url;
   }
+  function sortMatrixRows(rows, colIdx, dir) {
+    if (colIdx < 0 || !dir) return rows;
+    return [...rows].sort((a, b) => {
+      const av = parseSortVal(a[colIdx]);
+      const bv = parseSortVal(b[colIdx]);
+      if (av.empty && bv.empty) return 0;
+      if (av.empty) return 1;
+      if (bv.empty) return -1;
+      const cmp = av.type === "num" && bv.type === "num" ? av.val - bv.val : String(av.val).localeCompare(String(bv.val));
+      return cmp * dir;
+    });
+  }
+
   function extractTableData(card) {
     const table = card.querySelector("table");
     if (!table) return null;
+    const sCol = Number(table.dataset.sortCol ?? -1);
+    const sDir = Number(table.dataset.sortDir ?? 0);
     if (table.id === "table-family-evidence" && typeof window.getFullFamilyEvidenceRows === "function") {
       const rows = window.getFullFamilyEvidenceRows();
+      // DOM columns: 0=Date, 1=Member, 2=Account, 3=Category, 4=Description, 5=Amount
+      const domToExpCol = [0, 1, 3, 4, 5, 8];
+      let matrix = rows.map((r) => [r.date, r.member, r.matched_in || "", r.account, r.category, r.description, r.payee, r.note || "", (-Number(r.amount || 0)).toFixed(2)]);
+      if (sCol >= 0 && sDir && domToExpCol[sCol] !== undefined) matrix = sortMatrixRows(matrix, domToExpCol[sCol], sDir);
       return {
-        headers: ["Date", "Member", "Matched In", "Account", "Category", "Description", "Payee", "Note", "Amount"],
-        rows: rows.map((r) => [r.date, r.member, r.matched_in || "", r.account, r.category, r.description, r.payee, r.note || "", (-Number(r.amount || 0)).toFixed(2)]),
+        headers: ["Date", "Member", "Matched In", "Account", "Category", "Description", "Payee", "Note", "Net Amount"],
+        rows: matrix,
       };
     }
-    const headers = [...table.querySelectorAll("thead th")].map((th) => th.textContent.trim());
+    if (table.id === "table-family-primary-agg" && typeof window.getFullPrimaryAggRows === "function") {
+      const rows = window.getFullPrimaryAggRows();
+      let matrix = rows.map((r) => [r.account, r.category, r.kind, String(r.tx_count), r.outflow.toFixed(2), r.inflow.toFixed(2), r.net_paid.toFixed(2)]);
+      if (sCol >= 0 && sDir) matrix = sortMatrixRows(matrix, sCol, sDir);
+      return {
+        headers: ["Account", "Category", "Kind & Insight", "Txns", "Paid", "Returned", "Net Paid"],
+        rows: matrix,
+      };
+    }
+    const headers = [...table.querySelectorAll("thead th")].map((th) => th.textContent.replace(/[⇅▲▼]/g, "").trim());
     const rows = [...table.querySelectorAll("tbody tr")]
       .filter((tr) => !tr.querySelector("td[colspan]") || tr.querySelectorAll("td").length > 1)
       .map((tr) => [...tr.querySelectorAll("td")].map((td) => td.innerText.replace(/\s+/g, " ").trim()));
@@ -212,6 +240,129 @@
     });
   }
 
+  function parseSortVal(txt) {
+    const s = String(txt || "").replace(/\s+/g, " ").trim();
+    if (!s || s === "—" || s === "-") return { empty: true, type: "empty", val: 0 };
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return { empty: false, type: "date", val: s };
+    const cleaned = s.replace(/[₹$€£,%+\s]/g, "");
+    if (/^-?\d+(\.\d+)?$/.test(cleaned)) return { empty: false, type: "num", val: parseFloat(cleaned) };
+    return { empty: false, type: "str", val: s.toLowerCase() };
+  }
+
+  function attachTableSorting() {
+    document.querySelectorAll("table").forEach((table) => {
+      const thead = table.querySelector("thead");
+      const tbody = table.querySelector("tbody");
+      if (!thead || !tbody || table.dataset.sortBound === "1") return;
+      table.dataset.sortBound = "1";
+
+      const ths = [...thead.querySelectorAll("th")];
+      let sortCol = -1;
+      let sortDir = 0; // 0 = initial, 1 = asc, -1 = desc
+
+      // Reset sort state whenever tbody is re-rendered with new data
+      const mo = new MutationObserver(() => {
+        if (table.dataset.sortingNow === "1") return;
+        sortCol = -1;
+        sortDir = 0;
+        delete table.dataset.sortCol;
+        delete table.dataset.sortDir;
+        ths.forEach((h) => {
+          h.classList.remove("sort-asc", "sort-desc");
+          const ic = h.querySelector(".sort-ico");
+          if (ic) ic.textContent = "⇅";
+        });
+      });
+      mo.observe(tbody, { childList: true });
+
+      ths.forEach((th, colIdx) => {
+        th.classList.add("sortable-th");
+        if (!th.querySelector(".sort-ico")) {
+          const sp = document.createElement("span");
+          sp.className = "sort-ico";
+          sp.textContent = "⇅";
+          th.appendChild(sp);
+        }
+        th.addEventListener("click", () => {
+          const allRows = [...tbody.querySelectorAll("tr")];
+          if (!allRows.length) return;
+          // Separate pinned summary/footer rows (colspan or explicit total row)
+          const pinned = [];
+          const sortable = [];
+          allRows.forEach((tr, idx) => {
+            if (tr.dataset.origIdx === undefined) tr.dataset.origIdx = String(idx);
+            const isFooter = Boolean(tr.querySelector("td[colspan]")) || tr.style.fontWeight === "700";
+            if (isFooter) pinned.push(tr);
+            else sortable.push(tr);
+          });
+          if (!sortable.length) return;
+
+          if (sortCol !== colIdx) { sortCol = colIdx; sortDir = 1; }
+          else if (sortDir === 1) { sortDir = -1; }
+          else { sortCol = -1; sortDir = 0; }
+          table.dataset.sortCol = String(sortCol);
+          table.dataset.sortDir = String(sortDir);
+
+          ths.forEach((h, i) => {
+            h.classList.toggle("sort-asc", i === sortCol && sortDir === 1);
+            h.classList.toggle("sort-desc", i === sortCol && sortDir === -1);
+            const ic = h.querySelector(".sort-ico");
+            if (ic) ic.textContent = i === sortCol ? (sortDir === 1 ? "▲" : "▼") : "⇅";
+          });
+
+          if (sortDir === 0) {
+            sortable.sort((a, b) => Number(a.dataset.origIdx) - Number(b.dataset.origIdx));
+          } else {
+            sortable.sort((a, b) => {
+              const av = parseSortVal(a.cells[colIdx]?.innerText);
+              const bv = parseSortVal(b.cells[colIdx]?.innerText);
+              if (av.empty && bv.empty) return 0;
+              if (av.empty) return 1;
+              if (bv.empty) return -1;
+              let cmp = 0;
+              if (av.type === "num" && bv.type === "num") cmp = av.val - bv.val;
+              else cmp = String(av.val).localeCompare(String(bv.val));
+              return cmp * sortDir;
+            });
+          }
+
+          table.dataset.sortingNow = "1";
+          const frag = document.createDocumentFragment();
+          sortable.forEach((tr) => frag.appendChild(tr));
+          pinned.forEach((tr) => frag.appendChild(tr));
+          tbody.appendChild(frag);
+          setTimeout(() => { delete table.dataset.sortingNow; }, 0);
+        });
+      });
+    });
+  }
+
+  window.getActiveTableSortsParam = function getActiveTableSortsParam() {
+    const parts = [];
+    document.querySelectorAll("table[id]").forEach((t) => {
+      const c = Number(t.dataset.sortCol ?? -1);
+      const d = Number(t.dataset.sortDir ?? 0);
+      if (c >= 0 && d) parts.push(`${t.id}:${c}:${d}`);
+    });
+    return parts.join(",");
+  };
+
+  window.applyTableSortsFromUrl = function applyTableSortsFromUrl() {
+    const raw = new URLSearchParams(window.location.search).get("table_sorts") || "";
+    if (!raw) return;
+    attachTableSorting();
+    raw.split(",").forEach((entry) => {
+      const [id, colStr, dirStr] = entry.split(":");
+      const table = document.getElementById(id);
+      const col = Number(colStr), dir = Number(dirStr);
+      if (!table || isNaN(col) || !dir) return;
+      const th = table.querySelectorAll("thead th")[col];
+      if (!th) return;
+      th.click();
+      if (dir === -1) th.click();
+    });
+  };
+
   document.addEventListener("click", closeAllMenus);
-  window.addEventListener("DOMContentLoaded", () => setTimeout(attachPanelExportButtons, 150));
+  window.addEventListener("DOMContentLoaded", () => setTimeout(() => { attachPanelExportButtons(); attachTableSorting(); }, 150));
 })();

@@ -830,6 +830,40 @@
       </div>
       <div class="card">
         <div class="card-header">
+          <h2 id="fam-loan-tl-title" class="card-title">Primary Member — Loan To vs. Loan From Timeline (All-Time)</h2>
+          <span class="card-hint">Coral bars = Loan To (lent) · Emerald bars = Loan From (returned) · Amber line = Cumulative Net Loan</span>
+        </div>
+        <div id="chart-fam-loans" class="chart-box" style="min-height:310px;"></div>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <h2 id="fam-agg-title" class="card-title">Primary Member — Aggregated Summary (Account · Category · Kind)</h2>
+          <div class="controls">
+            <label class="toggle-chip">
+              <input type="checkbox" id="fam-agg-ex-loans" checked />
+              Exclude Loan To / Loan From
+            </label>
+          </div>
+        </div>
+        <div class="table-wrap" style="max-height:420px;">
+          <table id="table-family-primary-agg">
+            <thead>
+              <tr>
+                <th>Account</th>
+                <th>Category</th>
+                <th>Kind &amp; Insight</th>
+                <th class="num">Txns</th>
+                <th class="num">Paid</th>
+                <th class="num">Returned</th>
+                <th class="num">Net Paid</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header">
           <h2 class="card-title">Verifiable Family Support Evidence Ledger</h2>
           <div class="controls">
             <div id="fam-member-pills" class="viz-pills"></div>
