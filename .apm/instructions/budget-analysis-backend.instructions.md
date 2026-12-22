@@ -32,8 +32,9 @@ applyTo: "**/*.py"
    - `LIC Premium` and `Parents LIC Premium` are classified as **Savings** / **Wealth & Assets**.
    - **Borrower Debt Loyalty:** Exclude net lenders (`returned > lent * 1.15` and `returned - lent > 10000`) and cap borrower return rate at `100.0%`.
 5. **Family Care & Support (`app/family_insights.py`):**
-   - Match profile-configured `family_members` **strictly via `Category`, `Description`, and `Payee`** — **NEVER** match `Account Name` (payment instruments like a spouse's credit card or parent's bank account) or free-text `Note`.
+   - Match profile-configured `family_members` **strictly via `Category`, `Description`, and `Payee`** — **NEVER** match `Account Name` (payment instruments) or free-text `Note`.
    - Separate `Parents (Mother & Father)` (`parent`/`parents`) from `Shared Family` (`marriage`/`wedding`/`family`).
-   - Always exclude `Transfer` and separate direct non-loan expenses from `Loan To`/`Loan From`.
+   - Always exclude `Transfer`, compute **Net Direct Care = Outflows − Returned Inflows** (e.g., returned `Family Needs` / `Shwetha Expenses` amounts are subtracted), and track **`Loan To` vs. `Loan From`** in a dedicated timeline chart (`primary_loan_timeline`) plus a strictly primary-member **Aggregated Summary Table** grouped by `(Account, Category)` with an enriched **`Kind & Insight`** column (e.g. `Direct Care · Essential Needs (Net of Returns)`, `Direct Care · Medical`, `Loan · Lent (Pending)`) and an **`Exclude Loan To / Loan From`** checkbox (`#fam-agg-ex-loans`) synced to CSV/Excel/PDF exports.
+   - Evidence Ledger defaults to **`All Family`** in both on-screen view and PDF/CSV/Excel exports; when a specific member filter pill is selected, only that member is exported.
    - Use `/api/transactions?member=<name>` for Family Care drawer clicks so drawer filtering matches chart attribution 1-to-1.
 6. **Live Recalculation & Direct PDF Exports:** Every ML, CFP, Credit Health, EQ, Family Care, Utilization, and Self-Improvement endpoint computes dynamically from live `engine` (reloaded via `POST /api/sync` or `POST /api/reload`). Single-panel/table PDFs use direct server-side `POST /api/export-panel-pdf` (A4 Landscape, no browser print dialog).

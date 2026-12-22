@@ -437,6 +437,7 @@ async function init() {
       window.renderCoachTab ? window.renderCoachTab() : Promise.resolve(),
       window.renderCfpTab ? window.renderCfpTab() : Promise.resolve(),
     ]);
+    if (window.applyTableSortsFromUrl) window.applyTableSortsFromUrl();
     window.__PRINT_READY = true;
     return;
   }
@@ -2797,6 +2798,7 @@ async function exportFullPdf() {
       income_delta_pct: String(state.fcIncDelta),
       robust_outliers: String(state.fcRobust),
       theme: state.theme,
+      table_sorts: window.getActiveTableSortsParam ? window.getActiveTableSortsParam() : "",
     }).toString();
     const res = await fetch(`/api/export-pdf?${qs}`);
     if (!res.ok) throw new Error(await res.text());
