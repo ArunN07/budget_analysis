@@ -143,9 +143,7 @@ def build_family_care_report(
             else:
                 all_prim_ret += t.amount
 
-    prim_rows = [r for r in evidence if r["member"] == primary]
-    other_rows = [r for r in evidence if r["member"] != primary][:1500]
-    merged_evidence = sorted(prim_rows + other_rows, key=lambda r: (r["date"], abs(r["amount"])), reverse=True)
+    merged_evidence = sorted(evidence, key=lambda r: (r["date"], abs(r["amount"])), reverse=True)
 
     yearly_by_member = [{"year": y, **{m: round(max(0.0, yr_map[y][m]), 2) for m in member_names}} for y in sorted(yr_map)]
     cum = 0.0

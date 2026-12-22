@@ -94,7 +94,7 @@ sequenceDiagram
 | `app/static/deep_tabs.js` | D3 renderers for Loan ML, Pros & Cons, EQ, Self-Improvement, CFP, Time-Series, plus automatic Scope Badges & Panel Summaries |
 | `app/static/family_savings_tabs.js` | D3 renderers for Family Care & Support Evidence tab, Monthly Utilization Pattern charts (`tab-buckets`), and IT Job Uncertainty Shield charts (`tab-coach`) |
 | `app/static/generic_import.js` | Isolated Generic CSV Import column-mapper & Data Source / Currency switcher modal controller |
-| `app/static/panel_export.js` | Per-panel `↓ Export` menu on every `.card` (Chart PNG 2× / SVG / Direct Panel PDF; Table Full CSV / Excel `.xls` / Direct Full-Table PDF via `POST /api/export-panel-pdf`) |
+| `app/static/panel_export.js` | Per-panel `↓ Export` menu on every `.card` (PNG 2× / SVG / Full CSV / Excel `.xls` / Direct Panel & Full-Table PDF) + automatic 3-state column sorting (`Asc ▲` → `Desc ▼` → `Initial ⇅`) on all tables |
 | `run_app.*` | Cross-platform launchers: `run_app.ps1` / `run_app.bat` (Windows), `run_app.sh` / `run_app.command` (macOS/Linux) |
 | `apm.yml` + `.apm/` | Agent Package Manager manifest, coding instructions, 4 sub-agents, 4 skills, and scaffolding prompts |
 

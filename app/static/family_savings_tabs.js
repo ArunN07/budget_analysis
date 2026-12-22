@@ -98,11 +98,7 @@
         if (keys[s.col]) rows = _sortRowsByKey(rows, keys[s.col], s.dir);
       }
     }
-    const maxRows = forceAll ? rows.length : (state.isPrintMode ? 20 : 350);
-    const displayRows = rows.slice(0, maxRows);
-    const truncNote = rows.length > displayRows.length
-      ? `<tr><td colspan="6" class="card-hint" style="text-align:center;">Showing top ${displayRows.length.toLocaleString()} of ${rows.length.toLocaleString()} verified records${state.isPrintMode ? " in Full PDF (use panel ↓ Export for Full CSV / Excel / PDF)" : " — use filter pills or search above to narrow results"}.</td></tr>`
-      : "";
+    const displayRows = rows;
     tbody.innerHTML = displayRows.map((r) => `
       <tr class="clickable" data-cat="${escapeHtml(r.category)}" data-dt="${r.date}">
         <td>${r.date}</td>
@@ -111,7 +107,7 @@
         <td>${escapeHtml(r.category)}</td>
         <td><strong>${escapeHtml(r.description)}</strong><br/><span style="color:var(--muted);font-size:11px">${escapeHtml(r.payee)}${r.note ? " · " + escapeHtml(r.note) : ""}</span></td>
         <td class="num ${r.amount >= 0 ? "neg" : "pos"}"><strong>${fmtINR(-r.amount)}</strong></td>
-      </tr>`).join("") + truncNote;
+      </tr>`).join("");
     tbody.querySelectorAll("tr.clickable").forEach((tr) => {
       tr.onclick = () => openDrawer({ date: tr.dataset.dt, category: tr.dataset.cat, flow: "expense" }, `${tr.dataset.dt} · ${tr.dataset.cat}`);
     });
@@ -166,7 +162,7 @@
     const el = document.getElementById(elId);
     if (!el) return;
     el.innerHTML = "";
-    if (!rows || !rows.length) { el.innerHTML = "<p class='card-hint'>No data available.</p>"; return; }
+    if (!rows || !rows.length || !keys || !keys.length) { el.innerHTML = "<p class='card-hint'>No data available.</p>"; return; }
     const w = Math.max(el.clientWidth || 500, 340);
     const estLegendW = keys.reduce((s, k) => s + Math.max(76, String(k).length * 6.4 + 28), 0);
     const legendRows = estLegendW > (w - 72) ? 2 : 1;
@@ -232,11 +228,7 @@
         if (keys[s.col]) filtered = _sortRowsByKey(filtered, keys[s.col], s.dir);
       }
     }
-    const maxR = state.isPrintMode ? 20 : 300;
-    const rows = filtered.slice(0, maxR);
-    const noteRow = filtered.length > rows.length
-      ? `<tr><td colspan="7" class="card-hint" style="text-align:center;">Showing top ${rows.length} of ${filtered.length} grouped entries (use panel ↓ Export for Full CSV / Excel / PDF).</td></tr>`
-      : "";
+    const rows = filtered;
     tbody.innerHTML = rows.map((r) => `
       <tr class="clickable" data-acc="${escapeHtml(r.account)}" data-cat="${escapeHtml(r.category)}">
         <td>${escapeHtml(r.account)}</td>
@@ -246,15 +238,22 @@
         <td class="num neg">${fmtINR(r.outflow)}</td>
         <td class="num pos">${r.inflow > 0 ? fmtINR(r.inflow) : "—"}</td>
         <td class="num ${r.net_paid >= 0 ? "neg" : "pos"}"><strong>${fmtINR(r.net_paid)}</strong></td>
-      </tr>`).join("") + noteRow;
+      </tr>`).join("");
     tbody.querySelectorAll("tr.clickable").forEach((tr) => {
       tr.onclick = () => openDrawer({ account: tr.dataset.acc, category: tr.dataset.cat, member: _primaryMember, exclude_loans: "false" }, `${_primaryMember} · ${tr.dataset.acc} · ${tr.dataset.cat}`);
     });
   }
 
   window.renderFamilyCareTab = async function renderFamilyCareTab() {
-    const data = await apiGet(`/api/family-care?${queryParams()}`);
-    const k = data.kpis;
+    let data;
+    try {
+      data = await apiGet(`/api/family-care?${queryParams()}`);
+    } catch (err) {
+      const box = document.getElementById("family-summary-notes");
+      if (box) box.innerHTML = `<div class="issue-card critical"><strong>Failed to load Family Care data:</strong> ${escapeHtml(err.message || String(err))}</div>`;
+      return;
+    }
+    const k = data.kpis || {};
     const members = data.members || [];
     _primaryMember = data.primary_member || "Primary";
     const primColor = (members.find((m) => m.name === _primaryMember) || {}).color || "#f43f5e";
