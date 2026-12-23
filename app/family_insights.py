@@ -7,6 +7,7 @@ from collections import Counter, defaultdict
 from typing import Any
 
 from app.analytics import BudgetEngine, Transaction
+from app.profile import keyword_pattern
 
 
 def _compile_member_patterns(members_cfg: list[dict[str, Any]]) -> list[tuple[str, re.Pattern[str]]]:
@@ -16,7 +17,7 @@ def _compile_member_patterns(members_cfg: list[dict[str, Any]]) -> list[tuple[st
         kws = [str(k).strip() for k in (m.get("keywords") or []) if str(k).strip()]
         if not name or not kws:
             continue
-        parts = [rf"\b{re.escape(k)}\b" if len(k) <= 4 else re.escape(k) for k in kws]
+        parts = [keyword_pattern(k).pattern for k in kws]
         compiled.append((name, re.compile("|".join(parts), re.IGNORECASE)))
     return compiled
 
@@ -55,10 +56,18 @@ def build_family_care_report(
     color_map = {m["name"]: m.get("color", "#38bdf8") for m in members_cfg}
     primary = next((m["name"] for m in members_cfg if m.get("is_primary")), member_names[0] if member_names else "Primary")
 
+    match_cache: dict[tuple[str, str, str], tuple[str | None, list[str]]] = {}
+
+    def match(t: Transaction) -> tuple[str | None, list[str]]:
+        key = (t.category, t.description, t.payee)
+        if key not in match_cache:
+            match_cache[key] = classify_family_member(t, patterns)
+        return match_cache[key]
+
     filt_txns = engine._filter_txns(year=year, month=month, account=account, exclude_transfers=True, exclude_loans=False)
     all_txns = engine._filter_txns(year=None, month=None, account=account, exclude_transfers=True, exclude_loans=False)
 
-    total_income = sum(t.amount for t in filt_txns if t.kind == "income" and t.amount > 0)
+    total_income = sum(t.earned for t in filt_txns if t.kind != "loan")
     m_spend = {m: 0.0 for m in member_names}
     m_cnt = {m: 0 for m in member_names}
     m_cats: dict[str, Counter[str]] = {m: Counter() for m in member_names}
@@ -67,10 +76,21 @@ def build_family_care_report(
     primary_loan_to = primary_loan_from = 0.0
     agg_map: dict[tuple[str, str, bool], dict[str, Any]] = {}
     evidence: list[dict[str, Any]] = []
+    # Bank borrowing for family events is reported on its own: counting both the event spending and the
+    # later EMIs as care would double-count, and money received is neither a return nor care.
+    bank_borrowed = bank_repaid = 0.0
 
     for t in filt_txns:
-        mem, hits = classify_family_member(t, patterns)
+        mem, hits = match(t)
         if not mem:
+            continue
+        if engine.profile.is_financing(t.category):
+            if t.amount < 0:
+                bank_repaid += abs(t.amount)
+            else:
+                bank_borrowed += t.amount
+            continue
+        if t.kind in ("income", "capital"):
             continue
         if mem == primary:
             is_loan = t.kind == "loan"
@@ -120,8 +140,8 @@ def build_family_care_report(
     all_cnt = {m: 0 for m in member_names}
     all_prim_gross = all_prim_ret = 0.0
     for t in all_txns:
-        mem, _ = classify_family_member(t, patterns)
-        if not mem:
+        mem, _ = match(t)
+        if not mem or t.kind in ("income", "capital") or engine.profile.is_financing(t.category):
             continue
         if t.kind == "loan":
             if mem == primary:
@@ -224,6 +244,8 @@ def build_family_care_report(
             "primary_all_count": all_cnt.get(primary, 0),
             "primary_loan_to": round(primary_loan_to, 2),
             "primary_loan_from": round(primary_loan_from, 2),
+            "bank_loan_borrowed": round(bank_borrowed, 2),
+            "bank_loan_repaid": round(bank_repaid, 2),
             "primary_net_loan": round(primary_loan_to - primary_loan_from, 2),
         },
         "member_share": [{"member": m, "color": color_map[m], "amount": round(m_spend[m], 2), "count": m_cnt[m]} for m in member_names if m_spend[m] > 0],
@@ -250,28 +272,27 @@ def build_utilization_and_savings_plan(
     """Monthly money utilization pattern (Week-of-Month + 24M Allocation) & IT Job Uncertainty Savings Plan."""
     filt_txns = engine._filter_txns(year=year, month=month, account=account, exclude_transfers=exclude_transfers, exclude_loans=exclude_loans)
     all_txns = engine._filter_txns(year=None, month=None, account=account, exclude_transfers=exclude_transfers, exclude_loans=exclude_loans)
-    classify = engine.profile.classify_pillar
-
     wk_labels = ["Week 1 (1–7)", "Week 2 (8–14)", "Week 3 (15–21)", "Week 4 (22–31)"]
     wk_data = [{"week": lbl, "Needs": 0.0, "Wants": 0.0, "Luxury": 0.0, "Savings": 0.0, "total": 0.0} for lbl in wk_labels]
     for t in filt_txns:
-        if t.amount >= 0:
+        if t.spend == 0:
             continue
         idx = 0 if t.date.day <= 7 else 1 if t.date.day <= 14 else 2 if t.date.day <= 21 else 3
-        amt = abs(t.amount)
-        wk_data[idx][classify(t.category)] += amt
+        amt = t.spend
+        wk_data[idx][t.pillar] += amt
         wk_data[idx]["total"] += amt
     for w in wk_data:
         for k in ("Needs", "Wants", "Luxury", "Savings", "total"):
-            w[k] = round(w[k], 2)
+            w[k] = round(max(0.0, w[k]), 2)
 
     by_ym: dict[str, dict[str, float]] = defaultdict(lambda: {"income": 0.0, "Needs": 0.0, "Wants": 0.0, "Luxury": 0.0, "Savings": 0.0})
     for t in all_txns:
         r = by_ym[t.ym]
-        if t.amount > 0:
-            r["income"] += t.amount
-        elif t.amount < 0:
-            r[classify(t.category)] += abs(t.amount)
+        r["income"] += t.earned
+        r[t.pillar] += t.spend
+    for r in by_ym.values():
+        for k in ("Needs", "Wants", "Luxury", "Savings"):
+            r[k] = max(0.0, r[k])
 
     sorted_yms = sorted(by_ym)
     monthly_allocation = []
@@ -289,7 +310,7 @@ def build_utilization_and_savings_plan(
             "Unspent": round(unspent / base * 100.0, 1),
         })
 
-    r12 = sorted_yms[-13:-1] if len(sorted_yms) > 12 else sorted_yms[-12:]
+    r12 = engine.complete_months(sorted_yms)[-12:]
     n12 = max(len(r12), 1)
     avg_inc = sum(by_ym[k]["income"] for k in r12) / n12
     avg_needs = sum(by_ym[k]["Needs"] for k in r12) / n12
@@ -298,7 +319,7 @@ def build_utilization_and_savings_plan(
     avg_sav = sum(by_ym[k]["Savings"] for k in r12) / n12
     survival_burn = max(avg_needs, 1.0)
     normal_burn = max(avg_needs + avg_wants + avg_lux, 1.0)
-    liquid_cash = max(0.0, float(engine.get_account_balances()["totals"].get("assets", 0.0)))
+    liquid_cash = max(0.0, float(engine.net_worth_totals(account)["assets"]))
 
     tgt = engine.profile.savings_targets
     runway_mos = sorted(tgt.get("runway_months") or [3, 6, 12])
@@ -344,7 +365,7 @@ def build_utilization_and_savings_plan(
             "months_normal": round(liquid_cash / normal_burn, 2),
             "gap_to_6m": round(max(0.0, survival_burn * 6 - liquid_cash), 2),
             "gap_to_12m": round(max(0.0, survival_burn * 12 - liquid_cash), 2),
-            "recommended_day1_save": round(avg_inc * 0.30, 2),
+            "recommended_day1_save": round(avg_inc * save_pct, 2),
             "runway_bars": it_runway,
             "salary_blueprint": salary_blueprint,
             "stepup_24m": stepup,

@@ -7,7 +7,7 @@ This guide ensures that when you clone `budget_analysis` onto another system (e.
 ### Prerequisites
 - [`uv`](https://docs.astral.sh/uv/) (Python package & environment manager)
 - Python `>=3.11` (auto-managed by `uv`)
-- **Google Chrome** (or Microsoft Edge / Brave / Chromium) for 1-click PDF export
+- **Google Chrome** (or Microsoft Edge / Brave / Chromium) for 1-click PDF export. Without one, the app uses the browser's own print window
 - Optional: [`apm`](https://github.com/microsoft/apm) (`Microsoft.APM`) to compile/validate `.apm/` agent packages
 
 ### First-Time Run
@@ -38,7 +38,7 @@ flowchart LR
     REQ[New Feature / Change Request] --> FA[financial-adviser<br/>CFP Ratios & Domain Rules]
     FA --> BA[backend-architect<br/>FastAPI · Smart Sync · ML Engine]
     FA --> UX[d3-ux-designer<br/>D3 v7 · Drilldown · Scope Badges · PDF]
-    BA --> QA[qa-verifier<br/>py_compile · node --check · Headless Chrome]
+    BA --> QA[qa-verifier<br/>unit tests · py_compile · node --check · Headless Chrome]
     UX --> QA
     QA --> APM[apm compile --validate]
 ```
@@ -52,16 +52,22 @@ flowchart LR
 
 ## 3. Verification Commands
 ```bash
+# Regression tests (synthetic data only; never touches data/ or BudgetPulse)
+uv run python -m unittest discover -s tests -t .
+
 # Python syntax check
-uv run python -m py_compile export_budgetpulse.py app/analytics.py app/ml_engine.py app/deep_insights.py app/server.py
+uv run python -m py_compile export_budgetpulse.py app/config.py app/profile.py app/adapters.py app/analytics.py app/forecasting.py app/clustering.py app/predictive.py app/purpose.py app/people.py app/separation.py app/investing.py app/advisor.py app/panel_details.py app/xlsx.py app/png.py app/ml_engine.py app/deep_insights.py app/family_insights.py app/server.py
 
 # JavaScript syntax check
-node --check app/static/app.js && node --check app/static/deep_tabs.js
+for f in app/static/*.js; do node --check "$f"; done
 
 # APM validation
 apm compile --validate
 ```
 
-## 4. Security & Privacy Reminder
-- `.env` (credentials) and `data/` (personal financial CSVs) are strictly listed in `.gitignore`.
-- Never commit `.env` or `data/*.csv` to version control.
+## 4. Security & Privacy
+- `.env` (credentials) and `data/` (real personal finances) are gitignored. Never commit, force-add, or push either one.
+- `data/` was tracked before December 2026. Untracking it does not remove it from earlier commits, so keep the GitHub repository private and purge the history (for example with `git filter-repo --invert-paths --path data`).
+- **Moving to another machine:** `data/` no longer arrives with `git clone`. Run `uv run budget-export --full`, or copy the folder privately. Before the first `git pull` that includes the untracking commit, back up `data/` on machines with an older clone, because Git deletes files that became untracked.
+- To try imports or profile changes safely, point the app at a copy with `BUDGET_DATA_DIR`, `BUDGET_PROFILE_PATH`, `BUDGET_IMPORTED_CSV_PATH`, `BUDGET_EXPORT_CSV_PATH`, and `BUDGET_BALANCES_CSV_PATH`.
+- The server answers only to `127.0.0.1`, `localhost`, and the `--host` value, and rejects writes from other websites. There is no login, so do not expose it with `--host 0.0.0.0` on a network you do not trust.

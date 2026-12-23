@@ -1,6 +1,7 @@
 /* Deep Insights Tabs (Loan ML, Category Pros & Cons, EQ & Values, Self-Improvement) + Universal Panel Summaries */
 
-function _drawSimpleHBar(containerId, items, { labelKey, valueKey, color = "#38bdf8", height = 320, onClick }) {
+function _drawSimpleHBar(containerId, items, { labelKey, valueKey, color = "#38bdf8", height: fullHeight = 320, onClick }) {
+  const height = chartH(fullHeight);
   const el = document.getElementById(containerId);
   if (!el) return;
   el.innerHTML = "";
@@ -43,9 +44,10 @@ window.renderLoansTab = async function renderLoansTab() {
   uEl.innerHTML = "";
   const util = (data.utilization || []).filter((d) => d.amount > 0);
   if (util.length) {
-    const w = Math.max(uEl.clientWidth || 440, 400), h = 330, r = Math.min(w, h) / 2 - 22;
+    const w = Math.max(uEl.clientWidth || 440, 400), h = chartH(330), r = donutRadius(w, h, 22);
     const svg = d3.select(uEl).append("svg").attr("viewBox", `0 0 ${w} ${h}`).style("width", "100%");
-    const g = svg.append("g").attr("transform", `translate(${w / 2},${h / 2})`);
+    const cx = donutLegend(svg, w, h, r, util.map((d, i) => ({ name: d.purpose, value: d.amount, color: PALETTE[i % PALETTE.length] })));
+    const g = svg.append("g").attr("transform", `translate(${cx},${h / 2})`);
     const pie = d3.pie().value((d) => d.amount).sort(null).padAngle(0.02);
     const arc = d3.arc().innerRadius(r * 0.55).outerRadius(r).cornerRadius(5);
     g.append("text").attr("text-anchor", "middle").attr("dy", "-0.3em").attr("fill", "#8fa1c2").style("font-size", "11px").text("LOAN-MONTH");
@@ -63,7 +65,7 @@ window.renderLoansTab = async function renderLoansTab() {
   dEl.innerHTML = "";
   const yt = data.yearly_trend || [];
   if (yt.length) {
-    const w = Math.max(dEl.clientWidth || 480, 440), h = 320, m = { top: 20, right: 48, bottom: 34, left: 62 };
+    const w = Math.max(dEl.clientWidth || 480, 440), h = chartH(320), m = { top: 20, right: 48, bottom: 34, left: 62 };
     const svg = d3.select(dEl).append("svg").attr("viewBox", `0 0 ${w} ${h}`).style("width", "100%");
     const x = d3.scaleBand().domain(yt.map((d) => String(d.year))).range([m.left, w - m.right]).padding(0.26);
     const y = d3.scaleLinear().domain([0, (d3.max(yt, (d) => d.emi_paid) || 1) * 1.15]).nice().range([h - m.bottom, m.top]);
@@ -83,20 +85,21 @@ window.renderLoansTab = async function renderLoansTab() {
   cEl.innerHTML = "";
   const bc = data.borrower_clusters || [];
   if (bc.length) {
-    const w = Math.max(cEl.clientWidth || 480, 440), h = 320, m = { top: 20, right: 20, bottom: 38, left: 56 };
+    const w = Math.max(cEl.clientWidth || 480, 440), h = chartH(320), m = { top: 20, right: 20, bottom: 38, left: 56 };
     const svg = d3.select(cEl).append("svg").attr("viewBox", `0 0 ${w} ${h}`).style("width", "100%");
     const x = d3.scaleLog().domain([Math.max(5000, d3.min(bc, (d) => d.lent) || 5000), (d3.max(bc, (d) => d.lent) || 100000) * 1.3]).range([m.left, w - m.right]);
     const y = d3.scaleLinear().domain([0, 105]).range([h - m.bottom, m.top]);
     const r = d3.scaleSqrt().domain([0, d3.max(bc, (d) => d.lent) || 1]).range([5, 18]);
-    svg.append("g").attr("transform", `translate(0,${h - m.bottom})`).call(d3.axisBottom(x).ticks(4, "~s").tickFormat(fmtCompact)).selectAll("text").attr("fill", "#94a3b8");
+    svg.append("g").attr("transform", `translate(0,${h - m.bottom})`).call(d3.axisBottom(x).tickValues(logTicks(x)).tickFormat(fmtCompact)).selectAll("text").attr("fill", "#94a3b8");
     svg.append("g").attr("transform", `translate(${m.left},0)`).call(d3.axisLeft(y).ticks(5).tickFormat((v) => `${v}%`)).selectAll("text").attr("fill", "#94a3b8");
     svg.selectAll("circle").data(bc).join("circle")
       .attr("cx", (d) => x(Math.max(5000, d.lent))).attr("cy", (d) => y(d.return_rate)).attr("r", (d) => r(d.lent))
       .attr("fill", (d) => d.color).attr("fill-opacity", 0.82).attr("stroke", "#0b1020").style("cursor", "pointer")
       .on("mousemove", (evt, d) => showTip(evt, `<strong>${escapeHtml(d.person)}</strong><br/>${escapeHtml(d.cluster)}<br/>Lent: ${fmtINR(d.lent)} · Return: ${d.return_rate}%<br/>Pending: ${fmtINR(d.net_pending)}`))
       .on("mouseleave", hideTip)
-      .on("click", (_, d) => openDrawer({ payee: d.person, kind: "loan", exclude_loans: "false", exclude_transfers: "true" }, `Loan Ledger — ${d.person}`));
+      .on("click", (_, d) => openDrawer({ ...ALL_TIME, counterparty: d.person, kind: "loan", exclude_loans: "false", exclude_transfers: "true" }, `Loan Ledger — ${d.person}`));
   }
+  await window.renderLoanOutlook();
 };
 let _pcCache = { expenses: [], incomes: [] };
 let _pcFlow = "expenses";
@@ -126,7 +129,7 @@ function drawPcQuadrant(rows) {
   el.innerHTML = "";
   const pts = rows.slice(0, 25);
   if (!pts.length) return;
-  const w = Math.max(el.clientWidth || 480, 440), h = 350, m = { top: 20, right: 20, bottom: 40, left: 56 };
+  const w = Math.max(el.clientWidth || 480, 440), h = chartH(350), m = { top: 20, right: 20, bottom: 40, left: 56 };
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${w} ${h}`).style("width", "100%");
   const x = d3.scaleLinear().domain([Math.min(-50, d3.min(pts, (d) => d.yoy_pct) || -50), Math.max(60, Math.min(200, d3.max(pts, (d) => d.yoy_pct) || 60))]).nice().range([m.left, w - m.right]);
   const y = d3.scaleLinear().domain([0, (d3.max(pts, (d) => d.cv) || 100) * 1.1]).nice().range([h - m.bottom, m.top]);
@@ -175,19 +178,22 @@ window.renderEqTab = async function renderEqTab() {
     <div class="kpi"><div class="kpi-label">Social Service &amp; Dharma</div><div class="kpi-value pos">${fmtINR(k.social_service)}</div><div class="kpi-sub">${k.social_pct}% of income</div></div>
     <div class="kpi"><div class="kpi-label">Religious &amp; Spiritual</div><div class="kpi-value" style="color:var(--violet)">${fmtINR(k.religious_spend)}</div><div class="kpi-sub">${k.religious_pct}% of income</div></div>
     <div class="kpi"><div class="kpi-label">Wealth &amp; Protection</div><div class="kpi-value pos">${fmtINR(k.wealth_built)}</div><div class="kpi-sub">${k.wealth_pct}% of income</div></div>
-    <div class="kpi"><div class="kpi-label">EQ &amp; Purpose Score</div><div class="kpi-value info">${data.eq_score} / 100</div><div class="kpi-sub">5-pillar balance</div></div>
+    <div class="kpi"><div class="kpi-label">EQ &amp; Purpose Score</div><div class="kpi-value info">${data.eq_score} / 100</div><div class="kpi-sub">Average of five money skills</div></div>
   `;
   document.getElementById("eq-verdicts").innerHTML = `
     <div class="issue-card" style="border-left-color:#10b981"><strong class="pos">Salary Worth Verdict:</strong> ${escapeHtml(data.worth_verdict)}</div>
     <div class="issue-card" style="border-left-color:#38bdf8"><strong class="info">Taking Care of Your People:</strong> ${escapeHtml(data.people_verdict)}</div>
   `;
 
-  // 1) 5-Pillar Polar Radar
+  renderEqSkills(data.eq_pillars || []);
+  await window.renderLifeValues();
+
+  // 1) Money EQ radar
   const rEl = document.getElementById("chart-eq-radar");
   rEl.innerHTML = "";
   const pil = data.eq_pillars || [];
   if (pil.length) {
-    const w = Math.max(rEl.clientWidth || 440, 400), h = 350, maxR = Math.min(w, h) / 2 - 48;
+    const w = Math.max(rEl.clientWidth || 440, 400), h = chartH(350), maxR = Math.min(h / 2 - 48, w / 2 - 130);
     const svg = d3.select(rEl).append("svg").attr("viewBox", `0 0 ${w} ${h}`).style("width", "100%");
     const g = svg.append("g").attr("transform", `translate(${w / 2},${h / 2})`);
     const r = d3.scaleLinear().domain([0, 100]).range([16, maxR]);
@@ -197,7 +203,7 @@ window.renderEqTab = async function renderEqTab() {
       const a = ang(i) - Math.PI / 2;
       g.append("line").attr("x1", 0).attr("y1", 0).attr("x2", Math.cos(a) * maxR).attr("y2", Math.sin(a) * maxR).attr("stroke", "#1e293b");
       g.append("text").attr("x", Math.cos(a) * (maxR + 18)).attr("y", Math.sin(a) * (maxR + 18) + 4)
-        .attr("text-anchor", "middle").attr("fill", "#cbd5e1").style("font-size", "11px").text(`${p.axis} (${p.score})`);
+        .attr("text-anchor", Math.cos(a) > 0.3 ? "start" : Math.cos(a) < -0.3 ? "end" : "middle").attr("fill", "#cbd5e1").style("font-size", "11px").text(`${p.axis} (${p.score})`);
     });
     const poly = d3.lineRadial().angle((_, i) => ang(i % pil.length)).radius((d) => r(d.score)).curve(d3.curveLinearClosed);
     g.append("path").datum(pil).attr("d", poly).attr("fill", "#38bdf8").attr("fill-opacity", 0.28).attr("stroke", "#38bdf8").attr("stroke-width", 2.4);
@@ -219,7 +225,7 @@ window.renderEqTab = async function renderEqTab() {
   if (yv.length) {
     const keys = ["family", "wealth", "social", "religious"];
     const cols = { family: "#38bdf8", wealth: "#10b981", social: "#f59e0b", religious: "#a78bfa" };
-    const w = Math.max(yEl.clientWidth || 480, 440), h = 310, m = { top: 24, right: 16, bottom: 32, left: 62 };
+    const w = Math.max(yEl.clientWidth || 480, 440), h = chartH(310), m = { top: 24, right: 16, bottom: 32, left: 62 };
     const svg = d3.select(yEl).append("svg").attr("viewBox", `0 0 ${w} ${h}`).style("width", "100%");
     const stack = d3.stack().keys(keys)(yv);
     const x = d3.scalePoint().domain(yv.map((d) => String(d.year))).range([m.left, w - m.right]);
@@ -230,6 +236,7 @@ window.renderEqTab = async function renderEqTab() {
     svg.append("g").selectAll("path").data(stack).join("path").attr("d", area).attr("fill", (d) => cols[d.key]).attr("fill-opacity", 0.78)
       .on("mousemove", (evt, s) => showTip(evt, `<strong>${s.key.toUpperCase()}</strong><br/>Total: ${fmtINR(d3.sum(s, (d) => d.data[s.key]))}`))
       .on("mouseleave", hideTip);
+    wrapLegend(svg, [{ name: "Family care", color: cols.family }, { name: "Savings & protection", color: cols.wealth }, { name: "Giving", color: cols.social }, { name: "Faith", color: cols.religious }], m.left, 13, w - m.left);
   }
 };
 window.renderCoachTab = async function renderCoachTab() {
@@ -246,7 +253,7 @@ window.renderCoachTab = async function renderCoachTab() {
   nEl.innerHTML = "";
   const tr = data.trajectory || [];
   if (tr.length) {
-    const w = Math.max(nEl.clientWidth || 480, 440), h = 330, m = { top: 20, right: 20, bottom: 36, left: 66 };
+    const w = Math.max(nEl.clientWidth || 480, 440), h = chartH(330), m = { top: 20, right: 20, bottom: 36, left: 66 };
     const svg = d3.select(nEl).append("svg").attr("viewBox", `0 0 ${w} ${h}`).style("width", "100%");
     const x = d3.scalePoint().domain(tr.map((d) => d.month)).range([m.left, w - m.right]);
     const ext = d3.extent(tr.flatMap((d) => [d.current_path, d.improved_path, 0]));
@@ -270,7 +277,7 @@ window.renderCoachTab = async function renderCoachTab() {
   mEl.innerHTML = "";
   const acts = data.actions || [];
   if (acts.length) {
-    const w = Math.max(mEl.clientWidth || 480, 440), h = 330, m = { top: 20, right: 24, bottom: 40, left: 66 };
+    const w = Math.max(mEl.clientWidth || 480, 440), h = chartH(330), m = { top: 20, right: 24, bottom: 40, left: 66 };
     const svg = d3.select(mEl).append("svg").attr("viewBox", `0 0 ${w} ${h}`).style("width", "100%");
     const x = d3.scaleLinear().domain([1, 9]).range([m.left, w - m.right]);
     const y = d3.scaleLinear().domain([0, (d3.max(acts, (d) => d.annual_impact) || 1) * 1.18]).nice().range([h - m.bottom, m.top]);
@@ -297,99 +304,18 @@ window.renderCoachTab = async function renderCoachTab() {
     </div>`).join("");
   if (window.renderCoachItShieldExtras) await window.renderCoachItShieldExtras();
 };
-const _PANEL_SUMMARIES = {
-  "Financial Support & Loan Transparency": "Separates non-returnable direct expenses from internal transfers (excluded) and personal loans so every figure is verifiable.",
-  "Family Care Share by Member": "Proportional breakdown of direct financial care across your profile-configured family members in the selected period.",
-  "Category Breakdown (Direct Care": "Ranked direct expense categories for the primary focus family member — click any bar for exact ledger records.",
-  "Top Descriptions & Notes Breakdown": "Exact top descriptions and notes matched across Account, Category, Description, Payee, and Note fields — click any bar to inspect.",
-  "Monthly & Cumulative Care Trajectory": "All-time monthly spend bars (net of returns) and cumulative support line demonstrating continuous financial care over time.",
-  "Loan To vs. Loan From Timeline": "All-time monthly Loan To (money lent) vs. Loan From (money returned) and cumulative net balance between you and the primary member.",
-  "Aggregated Summary (Account": "Strictly primary-member transactions grouped by Account and Category with an enriched Kind & Insight tag (Medical, Essential Needs, Luxury, Savings, Loan status) and Exclude Loans toggle.",
-  "Multi-Year Family Care Timeline": "All-time annual financial support trajectory comparing all configured family members across every year.",
-  "Direct Care Breakdown": "Top expense categories supporting other configured family members in the active scope.",
-  "Verifiable Family Support Evidence Ledger": "Date-stamped, account-tagged transaction evidence table (exported unclipped in PDF reports) with dynamic member filter pills and keyword search.",
-  "Monthly Money Utilization by Week-of-Month": "Reveals whether your spending spikes in Week 1 (Payday Rush) or later in the month, stacked by Needs, Wants, Luxury, and Savings.",
-  "24-Month Income Utilization Split": "100% stacked monthly allocation showing exactly what percentage of each month's salary went to Needs, Wants, Luxury, Savings, and Unspent Cash.",
-  "IT Job Uncertainty Shield": "Measures your liquid cash buffer against 3M, 6M, and 12M essential-only survival burn targets designed for IT layoff/transition resilience.",
-  "Pay-Yourself-First Monthly Salary Blueprint": "Compares your actual 12-month spending split against an IT-safe 30% Day-1 Save / 50% Needs / 12% Wants / 8% Luxury rule.",
-  "Becoming a Saver: 24-Month": "Simulates how increasing your savings rate by +2% every quarter builds a 12-month layoff-proof liquid safety net over 24 months.",
-  "Expense Share": "Shows what % of your total spending goes into each major category so you can spot top cost drivers at a glance.",
-  "Top Categories": "Ranks your largest expense categories by ₹ spent; click any bar to drill down via Category → Description → Payee → Note.",
-  "Income Share": "Displays the proportional mix of your income sources to show how diversified or salary-dependent your earnings are.",
-  "Top Income Sources": "Ranks your highest-earning income categories by ₹ amount; click any bar to trace individual deposits.",
-  "Monthly Cash Flow": "Compares monthly income (green) vs. expense (red), 3-month rolling average spend (amber), and running Net Worth (blue dashed line).",
-  "Yearly Income vs Expense": "Tracks your 14-year financial evolution (2013–2026) alongside your annual Savings Rate % curve.",
-  "Monthly Surplus vs Deficit": "Highlights months where you saved money (green above ₹0) vs. overspent (red below ₹0) to reveal saving or burn streaks.",
-  "Cash Flow Sankey": "Visualizes how money flows from each income source into your central cash pool and out into expense categories and net savings.",
-  "Expense Drilldown": "Multi-level visual explorer for your Expenses: drill step-by-step from Category → Description → Payee → Note → transactions across 7 D3 chart styles.",
-  "Income Drilldown": "Multi-level visual explorer for your Income streams: drill step-by-step from Category → Description → Payee → Note → exact deposits across 7 D3 chart styles.",
-  "Interactive Category": "Multi-level visual explorer letting you drill step-by-step from Category → Description → Payee → Note → transactions across 7 D3 chart styles.",
-  "Top 6 Categories Multi-Year": "Tracks how your 6 biggest categories grew or shrank each year so you can separate steady lifestyle inflation from one-off spikes.",
-  "4-Pillar Outflow Mix": "Segregates every category into Needs, Wants, Luxury, and Savings & Investments (including LIC Premium) to show your true budget balance.",
-  "Benchmark": "Compares your actual Needs/Wants/Luxury/Savings % directly against the 50% / 20% / 10% / 20% personal finance benchmark.",
-  "Multi-Year Evolution: Needs": "Shows how your allocation across Needs, Wants, Luxury, and Savings changed year by year over your entire history.",
-  "Category Segregation Table": "Lists every category with its assigned pillar (Needs, Wants, Luxury, Savings), total spend, and share % — click any row to drill down.",
-  "Highest-Expense Dates": "Pinpoints the exact calendar dates with your highest total spending (or every day 1–31 when filtered to a single month).",
-  "Day-of-Month": "Reveals which dates of the month (1st–31st) consistently see the highest spending, such as payday bills or mid-month spikes.",
-  "Top High-Expense Dates": "Detailed table of your biggest spending days showing weekday, transaction count, and the #1 expense driving each spike.",
-  "Year × Month": "Color-coded calendar matrix across all years and months so seasonal peaks and unusually expensive months stand out visually.",
-  "Day-of-Week": "Dual-axis chart comparing total spending (bars) and average transaction size (amber line) from Monday through Sunday.",
-  "Financial Health Diagnosis": "Combines 5 financial pillars into a 0–100 Health Score and flags concrete red flags with actionable monthly savings fixes.",
-  "Credit Card Health": "Auto-recalculated credit risk report tracking debt vs. liquid cash, repayment discipline, lending on cards, peak utilization, and fees.",
-  "Holt-Winters": "Auto-tuned seasonal time-series ML forecast projecting future monthly income and expenses with 500-path Monte Carlo P10–P90 bands.",
-  "Monte Carlo Future Net Worth": "Simulates 500 future paths to show your pessimistic (P10), median (P50), and optimistic (P90) Net Worth trajectory.",
-  "K-Means++ Monthly": "Unsupervised ML clustering grouping every month into 4 spending regimes (Lean, Balanced, High Lifestyle, or Major Spike).",
-  "K-Means++ Category": "Clusters categories by average monthly spend vs. volatility (CV%) to distinguish predictable fixed costs from erratic discretionary spending.",
-  "Correlation Matrix": "Pearson correlation heatmap (-1 to +1) showing which expense categories tend to rise and fall together in the same months.",
-  "Statistical Profile": "Summarizes median, volatility, Pareto concentration, and categories growing >20% faster than the prior 12 months (lifestyle creep).",
-  "Debt Return Loyalty": "Audits personal loans (excluding gifts & net lenders), identifies top money leaks, and tests whether luxury spending is hurting your finances.",
-  "Pareto 80/20": "Shows how few categories drive 80% of your total expenses, helping you focus budgeting effort where it matters most.",
-  "Transaction Size Distribution": "Buckets expenses from ≤₹100 to >₹2L comparing transaction frequency (bars) vs. total ₹ spent (amber line) to expose micro-spend leakage.",
-  "Liquid Assets vs. Credit Card": "Compares your liquid bank/cash buffer (green) against credit card liabilities (red) across the last 48 months.",
-  "Spending Anomalies": "Automatically flags statistically unusual high-spend months (or high-spend days when viewing a single month) along with their top drivers.",
-  "Top Recurring Payees": "Identifies merchants and payees you pay repeatedly across your selected period so you can audit recurring commitments.",
-  "Account Balances & Net Worth Bridge": "Waterfall bridge showing each liquid asset stepping up, each credit card stepping down, and your exact live Net Worth alongside a summary table.",
-  "Account Initial Balances": "Full reconciliation table verifying Opening Balance + Transactions Net against BudgetPulse's live account balances.",
-  "How Loan Funds Were Utilized": "Shows which major life and capital categories (property, family, business, medical, living) coincided with your active loan months.",
-  "EMI / Loan Repayments": "Breaks down your Bank/EMI loan outflows by specific loan description so you can see which loans consumed the most cash.",
-  "Yearly EMI Burden": "Tracks total annual EMI payments (bars) alongside your Debt-to-Income % curve (purple line) across all years.",
-  "Borrower Risk Clusters": "K-Means++ ML clustering of personal loan counterparties by amount lent vs. return rate % into Reliable, Moderate, and High-Risk tiers.",
-  "Expense Category Risk Quadrant": "Plots every expense category by YoY growth % vs. volatility (CV%) and grades each A/B/C so you spot risky categories fast.",
-  "Income Streams Stability": "Ranks all income categories so you can evaluate your core salary anchor vs. supplementary income streams.",
-  "Per-Category Pros & Cons": "Automated ML pros and cons scorecard grading every Expense and Income category on growth, predictability, and wealth impact.",
-  "Did You Prove the Worth": "Synthesizes your career income into a clear verdict on how effectively your earnings supported family, wealth, and purpose.",
-  "5-Pillar Emotional Quotient": "Polar radar scoring your life-money balance across Family Care, Social/Dharma giving, Spiritual devotion, Wealth building, and Self-care.",
-  "Taking Care of Your People": "Breaks down every family-focused category showing exactly how much you invested in supporting parents, spouse, and loved ones.",
-  "Social Service, Dharma": "Quantifies your charitable giving, gifts, temple, pooja, and pilgrimage expenditures in one dedicated view.",
-  "Values & Purpose Over Time": "Multi-year stacked area showing how your commitment to family, wealth, social giving, and spirituality evolved from 2013–2026.",
-  "12-Month Net Worth: Current Path": "Projects your Net Worth over the next 12 months on your current trajectory (red dashed) vs. applying the improvement roadmap (green).",
-  "Action Priority Matrix": "Plots each recommended improvement by Effort (1–10) vs. Annual ₹ Impact so you can tackle the highest-return quick wins first.",
-  "Step-by-Step Personalized Action Plan": "Prioritized 30-day, 90-day, and 12-month financial roadmap dynamically recalculated from your latest synced data.",
-  "Streamgraph": "Organic flowing streamgraph showing how your top 8 expense categories expanded and contracted across 2013–2026.",
-  "Seasonality Polar Radar": "12-month Jan–Dec polar clock comparing average monthly Income vs. Expense to reveal seasonal spending cycles.",
-  "Slopegraph": "Direct slope comparison from Prior 12M to Recent 12M: green downward lines are categories you cut; red upward lines are rising costs.",
-  "365-Day Daily Expense Calendar": "GitHub-style daily intensity grid covering all 365 days of the selected year; click any square to inspect that day's expenses.",
-  "Chord Diagram": "Circular transfer network showing how money moves between your bank accounts, wallets, and credit cards.",
-  "Dumbbell": "Compares each category's typical monthly average (blue dot) against its worst single-month spike (red dot).",
-  "100% Share of Wallet": "Normalized 0–100% stacked area showing how your budget proportions shifted over 14 years regardless of income growth.",
-  "Time-Series Financial Management": "Tracks your smoothed 12-month rolling savings rate (removing single-month noise) alongside your Day 1–31 payday cash depletion velocity.",
-  "Expense Momentum Crossover": "Compares your 3-month vs. 12-month moving average spend: red dots warn of accelerating burn above your 12M trend, green dots confirm spending discipline.",
-  "Emergency Fund Runway": "Measures how many months of essential living expenses your liquid cash covers against the Certified Financial Planner (CFP) 3-month and 6-month safety benchmarks.",
-  "5-Year Wealth Compounding": "Projects your cumulative wealth over 5 years comparing Status Quo (6% passive) vs. the CFP Plan (automated Day-1 SIP + leak recovery compounding at 12% CAGR).",
-  "Executive Memo": "Three calm, prioritized CFP recommendations covering emergency liquidity, fixed commitment ratio, and long-term Financial Independence (FI) compounding.",
-  "Box-and-Whisker": "Statistical distribution per year showing Min, Q25, Median (amber bar), Q75, and Max monthly spend.",
-};
-
 window.renderCfpTab = async function renderCfpTab() {
   const data = await apiGet("/api/cfp-advisory");
   const k = data.kpis || {};
   document.getElementById("cfp-kpis").innerHTML = `
     <div class="kpi"><div class="kpi-label">Emergency Runway</div><div class="kpi-value ${k.runway_months >= 6 ? "pos" : k.runway_months >= 3 ? "warn" : "neg"}">${k.runway_months} mos</div><div class="kpi-sub">Cash ${fmtCompact(k.liquid_cash)} · Target 6M ${fmtCompact(k.target_6m)}</div></div>
     <div class="kpi"><div class="kpi-label">Fixed Commitment Ratio</div><div class="kpi-value ${k.fixed_ratio_pct > 65 ? "neg" : k.fixed_ratio_pct > 55 ? "warn" : "pos"}">${k.fixed_ratio_pct}%</div><div class="kpi-sub">Healthy CFP target: &le; 55%</div></div>
-    <div class="kpi"><div class="kpi-label">Cumulative Wealth Built</div><div class="kpi-value pos">${fmtINR(k.cum_wealth_built)}</div><div class="kpi-sub">Investments + LIC + Chits + Ornaments</div></div>
+    <div class="kpi"><div class="kpi-label">Net Wealth Deployed</div><div class="kpi-value pos">${fmtINR(k.cum_wealth_built)}</div><div class="kpi-sub">${fmtCompact(k.wealth_contributed)} paid in − ${fmtCompact(k.wealth_withdrawn)} withdrawn</div></div>
     <div class="kpi"><div class="kpi-label">FI Progress (25× Rule)</div><div class="kpi-value info">${k.fi_progress_pct}%</div><div class="kpi-sub">FI Target: ${fmtCompact(k.fi_number)}</div></div>
     <div class="kpi"><div class="kpi-label">Primary Income Dependency</div><div class="kpi-value warn">${k.primary_income_share}%</div><div class="kpi-sub">${escapeHtml(k.primary_income_name)}</div></div>
   `;
+
+  await window.renderAdvisorPlan();
 
   // 1) Emergency Runway Bar Comparison
   _drawSimpleHBar("chart-cfp-runway", [
@@ -404,7 +330,7 @@ window.renderCfpTab = async function renderCfpTab() {
     el.innerHTML = "";
     const fy = data.five_year || [];
     if (fy.length) {
-      const w = Math.max(el.clientWidth || 460, 420), h = 275, m = { top: 20, right: 20, bottom: 34, left: 68 };
+      const w = Math.max(el.clientWidth || 460, 420), h = chartH(275), m = { top: 20, right: 20, bottom: 34, left: 68 };
       const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${w} ${h}`).style("width", "100%");
       const x = d3.scalePoint().domain(fy.map((d) => d.year)).range([m.left, w - m.right]);
       const y = d3.scaleLinear().domain([0, (d3.max(fy, (d) => d.cfp_plan) || 1) * 1.12]).nice().range([h - m.bottom, m.top]);
@@ -444,7 +370,7 @@ window.renderTimeSeriesPanels = async function renderTimeSeriesPanels() {
     rEl.innerHTML = "";
     const rows = ts.rolling_12m || [];
     if (rows.length) {
-      const w = Math.max(rEl.clientWidth || 460, 420), h = 280, m = { top: 18, right: 18, bottom: 36, left: 52 };
+      const w = Math.max(rEl.clientWidth || 460, 420), h = chartH(280), m = { top: 18, right: 18, bottom: 36, left: 52 };
       const svg = d3.select(rEl).append("svg").attr("viewBox", `0 0 ${w} ${h}`).style("width", "100%");
       const x = d3.scalePoint().domain(rows.map((d) => d.ym)).range([m.left, w - m.right]);
       const ext = d3.extent(rows, (d) => d.rolling_savings_rate);
@@ -468,7 +394,7 @@ window.renderTimeSeriesPanels = async function renderTimeSeriesPanels() {
     dEl.innerHTML = "";
     const dep = ts.depletion_curve || [];
     if (dep.length) {
-      const w = Math.max(dEl.clientWidth || 460, 420), h = 280, m = { top: 18, right: 18, bottom: 36, left: 48 };
+      const w = Math.max(dEl.clientWidth || 460, 420), h = chartH(280), m = { top: 18, right: 18, bottom: 36, left: 48 };
       const svg = d3.select(dEl).append("svg").attr("viewBox", `0 0 ${w} ${h}`).style("width", "100%");
       const x = d3.scaleLinear().domain([1, 31]).range([m.left, w - m.right]);
       const y = d3.scaleLinear().domain([0, 100]).range([h - m.bottom, m.top]);
@@ -490,7 +416,7 @@ window.renderTimeSeriesPanels = async function renderTimeSeriesPanels() {
     mEl.innerHTML = "";
     const mom = ts.momentum || [];
     if (mom.length) {
-      const w = Math.max(mEl.clientWidth || 720, 660), h = 300, m = { top: 20, right: 20, bottom: 38, left: 66 };
+      const w = Math.max(mEl.clientWidth || 720, 660), h = chartH(300), m = { top: 20, right: 20, bottom: 38, left: 66 };
       const svg = d3.select(mEl).append("svg").attr("viewBox", `0 0 ${w} ${h}`).style("width", "100%");
       const x = d3.scalePoint().domain(mom.map((d) => d.ym)).range([m.left, w - m.right]);
       const maxY = d3.max(mom, (d) => Math.max(d.ma3, d.ma12)) || 1;
@@ -512,12 +438,38 @@ window.renderTimeSeriesPanels = async function renderTimeSeriesPanels() {
 };
 
 const _OVERALL_PANEL_KEYS = [
+  "Key Figures: Predictions",
+  "Key Figures: Forecast",
+  "Key Figures: Improvement Plan",
+  "Key Figures: Wealth Advisory",
   "Yearly Income vs Expense",
   "Top 6 Categories Multi-Year",
   "Multi-Year Evolution: Needs",
   "Financial Health Diagnosis",
   "Credit Card Health",
-  "Holt-Winters",
+  "Income & Spending Forecast",
+  "Year × Month",
+  "Next 12 Months: Money Left or Short",
+  "Landing Cone",
+  "High-Spend Month Clock",
+  "Bill Orbit",
+  "Spending Eras",
+  "Payee Galaxy",
+  "Unusual Payments",
+  "Model Contest",
+  "Monthly Set-Aside",
+  "Your Adviser's Plan",
+  "Closing the Monthly Gap",
+  "What Your Money Says About Your Purpose",
+  "Values Constellation",
+  "100 Tiles of Your Income",
+  "Life Chapters River",
+  "Life Spiral",
+  "Rhythm of Your Values",
+  "Circle of Care",
+  "Care Outlook",
+  "EMI Countdown",
+  "Lending Tide",
   "Monte Carlo Future Net Worth",
   "Time-Series Financial Management",
   "Expense Momentum Crossover",
@@ -551,13 +503,44 @@ const _OVERALL_PANEL_KEYS = [
   "IT Job Uncertainty Shield",
   "Pay-Yourself-First Monthly Salary Blueprint",
   "Becoming a Saver: 24-Month",
+  "Key Figures: Life Since the Separation",
+  "Looking Back, Gently",
+  "Two Lives, One Line: Monthly Living Cost",
+  "Where Life Moved: Spending by Area",
+  "Life Rose: What Your Money Is For",
+  "Health Heartbeat: You and Your Family",
+  "Where You Spend More, and Where Less",
+  "What Carried You: Days of Strength",
+  "Getting Around: Cab and Auto or Public Transport",
+  "Where a Month Goes: Before and After",
+  "The Case, Step by Step",
+  "Next Steps for You and Your Family",
+  "Key Figures: Investment Review",
+  "An Honest Look at Your Investments",
+  "In and Out: Every Year of Investing",
+  "Race Against a Deposit: Yearly Returns",
+  "Where the Money Sits",
+  "Pulse of Your Funds: Buying and Selling",
+  "Where Sold Funds Went",
+  "Family Ledger: Who Owes Whom",
+  "People, Instalments, and Payments You Passed On",
+  "Who Gets Your Income First",
+  "Investor Habit Rings",
+  "Ten Years, Two Habits",
+  "Every Investment and Its Result",
+  "Mistakes and How to Fix Them",
+  "Your Repair Plan",
 ];
+
+// Cards that combine an all-time section with filtered sections: [title fragment, all-time section name].
+const _MIXED_PANEL_KEYS = [["Debt Return Loyalty", "Personal loans"]];
 
 function _formatFilteredScope() {
   const yr = state.year === "ALL" ? "All Years" : state.year;
   const mo = state.month === "ALL" ? "All Mos" : (MONTH_NAMES[Number(state.month)] || state.month);
   const acc = state.account === "ALL" ? "" : ` · ${state.account}`;
-  return `Filtered: ${yr} · ${mo}${acc}`;
+  const partial = state.month !== "ALL" && isPartialMonth(state.year, state.month) ? " (in progress)" : "";
+  return `Filtered: ${yr} · ${mo}${partial}${acc}`;
 }
 
 window.updateScopeBadges = function updateScopeBadges() {
@@ -578,10 +561,19 @@ window.updateScopeBadges = function updateScopeBadges() {
       badge.className = "scope-badge";
       hdr.appendChild(badge);
     }
-    if (isOverall) {
+    const mixed = _MIXED_PANEL_KEYS.find(([k]) => title.includes(k));
+    if (mixed) {
+      badge.className = "scope-badge scope-filtered";
+      badge.textContent = `${mixed[1]}: All-Time · Rest ${filteredText}`;
+      badge.title = `${mixed[1]} use your full history; the other sections follow the top-bar filters`;
+    } else if (isOverall) {
       badge.className = "scope-badge scope-overall";
       badge.textContent = "Overall Data";
       badge.title = "Constructed on your full multi-year history or live account snapshot";
+    } else if (card.dataset.scopeNote) {
+      badge.className = "scope-badge scope-filtered";
+      badge.textContent = card.dataset.scopeNote;
+      badge.title = "One period alone cannot show a trend, so the months before it are included";
     } else {
       badge.className = "scope-badge scope-filtered";
       badge.textContent = filteredText;
@@ -603,18 +595,3 @@ window.updateScopeBadges = function updateScopeBadges() {
   sb.appendChild(leg);
   window.updateScopeBadges();
 })();
-
-document.querySelectorAll(".card").forEach((card) => {
-  if (card.querySelector(".panel-summary")) return;
-  const h2 = card.querySelector(".card-title");
-  if (!h2) return;
-  const title = h2.textContent.trim();
-  const matchKey = Object.keys(_PANEL_SUMMARIES).find((k) => title.includes(k));
-  const text = matchKey
-    ? _PANEL_SUMMARIES[matchKey]
-    : `Summarizes "${title}" based on your currently selected Year, Month, Account, and filter toggles.`;
-  const div = document.createElement("div");
-  div.className = "panel-summary";
-  div.innerHTML = `<strong>Summary:</strong> ${text}`;
-  card.appendChild(div);
-});

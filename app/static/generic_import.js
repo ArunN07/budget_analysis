@@ -96,7 +96,7 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ csv_text: rawCsvText }),
         });
-        if (!res.ok) throw new Error(await res.text());
+        if (!res.ok) throw new Error(await readError(res));
         const info = await res.json();
         const m = info.suggested_mapping || {};
         $("map-amt-mode").value = info.amount_mode || "single";
@@ -112,7 +112,8 @@
         populateSelect("map-note", info.headers, m.note, true);
         renderPreviewTable(info.headers, info.sample_rows || []);
         $("csv-mapper-area").style.display = "block";
-        setMsg("csv-status-msg", `Detected ${info.total_rows.toLocaleString()} rows & ${info.headers.length} columns. Review mapping and click Import.`);
+        setMsg("csv-status-msg", `Detected ${info.total_rows.toLocaleString()} rows & ${info.headers.length} columns. Review mapping and click Import.${(info.warnings || []).map((w) => ` ⚠ ${w}`).join("")}`, (info.warnings || []).length > 0);
+        if (info.detected_date_order) $("map-date-fmt").value = info.detected_date_order;
       } catch (err) {
         setMsg("csv-status-msg", `Preview failed: ${err.message}`, true);
       }
@@ -144,10 +145,15 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ csv_text: rawCsvText, mapping, currency_code: $("csv-currency").value }),
         });
-        if (!res.ok) throw new Error(await res.text());
+        if (!res.ok) throw new Error(await readError(res));
         const out = await res.json();
         await window.reloadDashboardFromMeta(out.meta);
-        closeModal();
+        const warnings = out.import?.warnings || [];
+        if (warnings.length) {
+          setMsg("csv-status-msg", `Imported ${out.import.rows_imported.toLocaleString()} rows. ⚠ ${warnings.join(" ⚠ ")}`, true);
+        } else {
+          closeModal();
+        }
       } catch (err) {
         setMsg("csv-status-msg", `Import failed: ${err.message}`, true);
       } finally {
@@ -165,7 +171,7 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ active_source: $("src-select").value, currency_code: $("src-currency").value }),
         });
-        if (!res.ok) throw new Error(await res.text());
+        if (!res.ok) throw new Error(await readError(res));
         const out = await res.json();
         await window.reloadDashboardFromMeta(out.meta);
         closeModal();

@@ -2,19 +2,18 @@
 
 from __future__ import annotations
 
+import calendar
 import csv
 import math
 import statistics
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-from app.profile import IMPORTED_LEDGER_PATH, FinanceProfile
-
-TRANSFER_CATEGORIES = {"transfer"}
-LOAN_CATEGORIES = {"loan to", "loan from"}
+from app.profile import DEVOTION_WORDS, IMPORTED_LEDGER_PATH, TRIP_WORDS, FinanceProfile, matches_any
 
 
 @dataclass(slots=True)
@@ -45,7 +44,24 @@ class Transaction:
     check: str
     payee: str
     note: str
-    kind: str  # "transfer" | "loan" | "income" | "expense"
+    kind: str  # "transfer" | "loan" | "income" | "expense" | "refund" | "capital"
+    pillar: str = "Needs"
+    meaning: str = ""  # Life value from a profile rule; empty means that the category decides.
+    care: bool = False  # Treatment, shown on its own on Life Since the Separation.
+
+    @property
+    def earned(self) -> float:
+        """Inflow that counts as income (0 for refunds, borrowed money, and withdrawn savings)."""
+        return self.amount if self.amount > 0 and self.kind not in ("refund", "capital") else 0.0
+
+    @property
+    def spend(self) -> float:
+        """Outflow as a positive number; refunds are negative so sums are net of refunds."""
+        return -self.amount if self.amount < 0 or self.kind == "refund" else 0.0
+
+    @property
+    def counterparty(self) -> str:
+        return self.payee if self.payee != "(No Payee)" else self.description
 
 
 def _parse_date(date_str: str) -> datetime:
@@ -57,13 +73,35 @@ def _parse_date(date_str: str) -> datetime:
     return datetime(1970, 1, 1)
 
 
-def _classify(category: str, amount: float) -> str:
-    cat_low = category.strip().lower()
-    if cat_low in TRANSFER_CATEGORIES:
-        return "transfer"
-    if cat_low in LOAN_CATEGORIES:
-        return "loan"
-    return "income" if amount >= 0 else "expense"
+def _today() -> date:
+    return date.today()
+
+
+def _net_leaves(
+    outflows: dict[tuple[str, str, str], float], refunds: dict[tuple[str, str, str], float]
+) -> dict[tuple[str, str, str], float]:
+    """Subtract refunds from (description, payee, note) leaves, closest match first.
+
+    Refund rows rarely repeat the original note or payee, so any remainder falls back to the same
+    description, then the same payee, then the largest leaves. Leaves never go below zero.
+    """
+    left = dict(outflows)
+    for (desc, payee, note), amt in refunds.items():
+        tiers = (
+            lambda k: k == (desc, payee, note),
+            lambda k: k[0] == desc and k[1] == payee,
+            lambda k: k[0] == desc,
+            lambda k: k[1] == payee,
+            lambda k: True,
+        )
+        for match in tiers:
+            for key in sorted((k for k in left if match(k)), key=lambda k: left[k], reverse=True):
+                if amt <= 0.005:
+                    break
+                cut = min(left[key], amt)
+                left[key] -= cut
+                amt -= cut
+    return {k: v for k, v in left.items() if v > 0.005}
 
 
 class BudgetEngine:
@@ -81,6 +119,7 @@ class BudgetEngine:
         self.accounts: dict[str, AccountInfo] = {}
         self.transactions: list[Transaction] = []
         self.years: list[int] = []
+        self._memo: dict[Any, Any] = {}
         self.reload()
 
     def switch_source(
@@ -96,7 +135,8 @@ class BudgetEngine:
         self.reload()
 
     def reload(self) -> None:
-        self.accounts = {}
+        """Rebuild from disk. State is swapped in at the end so concurrent readers never see a partial ledger."""
+        accounts: dict[str, AccountInfo] = {}
         if self.balances_csv and self.balances_csv.exists():
             with self.balances_csv.open("r", encoding="utf-8", newline="") as fh:
                 for row in csv.DictReader(fh):
@@ -112,7 +152,7 @@ class BudgetEngine:
                         signed_current_balance=float(row.get("Signed Current Balance", 0) or 0),
                         is_credit="credit" in acc_type.lower(),
                     )
-                    self.accounts[info.name] = info
+                    accounts[info.name] = info
 
         txns: list[Transaction] = []
         if self.transactions_csv.exists():
@@ -145,6 +185,7 @@ class BudgetEngine:
                         )
                     )
         txns.sort(key=lambda t: t.date)
+        self._assign_kinds_and_pillars(txns)
         # Synthesize account entries for any accounts not present in balances_csv (e.g. Generic CSV mode)
         acc_sums: dict[str, float] = defaultdict(float)
         acc_first: dict[str, str] = {}
@@ -152,10 +193,10 @@ class BudgetEngine:
             acc_sums[t.account] += t.amount
             acc_first.setdefault(t.account, t.date_str)
         for idx, acc_name in enumerate(sorted(acc_sums.keys()), start=1):
-            if acc_name not in self.accounts:
+            if acc_name not in accounts:
                 is_cc = "credit" in acc_name.lower() or "card" in acc_name.lower()
                 net = round(acc_sums[acc_name], 2)
-                self.accounts[acc_name] = AccountInfo(
+                accounts[acc_name] = AccountInfo(
                     account_id=f"csv-{idx}",
                     name=acc_name,
                     account_type="Credit Card" if is_cc else "Bank Account",
@@ -166,9 +207,91 @@ class BudgetEngine:
                     signed_current_balance=net,
                     is_credit=is_cc,
                 )
+        self.accounts = accounts
         self.transactions = txns
         self.years = sorted({t.year for t in txns})
+        self._memo = {}
 
+    def memo(self, key: Any, build: Callable[[], Any]) -> Any:
+        """Cache an expensive model until the next reload or day. Callers must not mutate the result."""
+        cache = self._memo
+        full_key = (key, _today())
+        if full_key not in cache:
+            cache[full_key] = build()
+        return cache[full_key]
+
+    def _assign_kinds_and_pillars(self, txns: list[Transaction]) -> None:
+        net_by_cat: dict[str, float] = defaultdict(float)
+        for t in txns:
+            net_by_cat[t.category] += t.amount
+        pillars = {c: self.profile.classify_pillar(c) for c in net_by_cat}
+        inflow_kind = {c: self.profile.classify_inflow(c, net < 0) for c, net in net_by_cat.items()}
+        for t in txns:
+            t.pillar = pillars[t.category]
+            if t.kind == "income" and t.amount > 0:
+                t.kind = inflow_kind[t.category]
+        self._assign_meanings(txns)
+
+    def _assign_meanings(self, txns: list[Transaction]) -> None:
+        rules = self.profile.meanings
+        text = {id(t): f"{t.description} {t.payee}".lower() for t in txns}
+        near = {r["near"]: {t.date.toordinal() + k for t in txns if r["near"] in text[id(t)] for k in range(-2, 3)} for r in rules if r["near"]}
+        for t in txns:
+            if t.kind == "transfer":
+                continue
+            words, category = text[id(t)], t.category.strip().lower()
+            for r in rules:
+                if (
+                    (not r["categories"] or category in r["categories"])
+                    and (not r["contains"] or any(w in words for w in r["contains"]))
+                    and not any(w in words for w in r["except"])
+                    and (not r["near"] or t.date.toordinal() in near[r["near"]])
+                ):
+                    t.meaning, t.care = r["value"], r["care"]
+                    break
+        self._find_pilgrimages(txns)
+
+    def _find_pilgrimages(self, txns: list[Transaction]) -> None:
+        """A trip is a pilgrimage when one of its payments or its destination shows it. Payments to one place within three days are one trip."""
+        faith = {c for c in {t.category for t in txns} if self.profile.classify_value(c, "") == "Faith & Devotion"}
+        places = {t.description.strip().lower() for t in txns if t.category in faith and "pilgrimage" in t.category.lower() and len(t.description.strip()) > 4}
+        by_place: dict[str, list[Transaction]] = defaultdict(list)
+        trip_days = {t.date_str for t in txns if matches_any(t.category, TRIP_WORDS)}
+        gifts = [t for t in txns if t.category in faith and t.kind == "expense"]
+        home = {p for p, n in Counter(t.payee for t in gifts if t.date_str not in trip_days).items() if n >= 4}
+        away = {t.date_str for t in gifts if t.payee not in home}
+        for t in txns:
+            if t.kind == "expense" and not t.meaning and t.category not in faith and matches_any(t.category, TRIP_WORDS) and "office" not in t.description.lower():
+                by_place[t.description.strip().lower()].append(t)
+        for place, rows in by_place.items():
+            rows.sort(key=lambda t: t.date)
+            trip: list[Transaction] = []
+            for t in [*rows, None]:
+                if trip and (t is None or (t.date - trip[-1].date).days > 3):
+                    days = {x.date_str for x in trip}
+                    if any(p in place for p in places) or days & away or any(matches_any(f"{x.description} {x.payee} {x.note}", DEVOTION_WORDS) for x in trip):
+                        for x in trip:
+                            x.meaning = "Faith & Devotion"
+                    trip = []
+                if t is not None:
+                    trip.append(t)
+
+    def partial_month(self) -> str | None:
+        """Return the latest ledger month (YYYY-MM) if it is still in progress, else None."""
+        if not self.transactions:
+            return None
+        last = self.transactions[-1].date.date()
+        today = _today()
+        days_in_month = calendar.monthrange(last.year, last.month)[1]
+        in_progress = (last.year, last.month) >= (today.year, today.month) or last.day < days_in_month - 5
+        return f"{last.year:04d}-{last.month:02d}" if in_progress else None
+
+    def complete_months(self, yms: list[str] | None = None) -> list[str]:
+        """Sorted months excluding the in-progress one (kept only when it is all the data there is)."""
+        months = sorted(yms if yms is not None else {t.ym for t in self.transactions})
+        partial = self.partial_month()
+        done = [m for m in months if partial is None or m < partial]
+        return done or months
 
     def _filter_txns(
         self,
@@ -206,9 +329,15 @@ class BudgetEngine:
             seen[t.year].add(t.month)
         for yr in sorted(seen.keys()):
             months_by_year[str(yr)] = sorted(seen[yr])
+        partial = self.partial_month()
+        complete = self.complete_months()
+        default_ym = complete[-1] if complete else None
         return {
             "years": self.years,
             "months_by_year": months_by_year,
+            "partial_month": partial,
+            "default_year": int(default_ym[:4]) if default_ym else None,
+            "default_month": int(default_ym[5:]) if default_ym else None,
             "accounts": sorted(self.accounts.keys()),
             "total_transactions": len(self.transactions),
             "min_date": self.transactions[0].date_str if self.transactions else None,
@@ -303,6 +432,26 @@ class BudgetEngine:
         }
 
 
+    def net_worth_totals(self, account: str | None = None) -> dict[str, float]:
+        """Live assets, liabilities, and net worth, limited to one account when filtered."""
+        infos = [a for n, a in self.accounts.items() if not account or account == "ALL" or n == account]
+        assets = sum(a.signed_current_balance for a in infos if not a.is_credit)
+        liabilities = sum(a.signed_current_balance for a in infos if a.is_credit)
+        return {
+            "assets": round(assets, 2),
+            "liabilities": round(liabilities, 2),
+            "computed_net_worth": round(assets + liabilities, 2),
+        }
+
+    def projection_base_net_worth(self, account: str | None = None) -> float:
+        """Net worth at the end of the last complete month, so projections do not count the current month twice."""
+        partial = self.partial_month()
+        month_to_date = sum(
+            t.amount for t in self.transactions
+            if t.ym == partial and (not account or account == "ALL" or t.account == account)
+        )
+        return round(self.net_worth_totals(account)["computed_net_worth"] - month_to_date, 2)
+
     def _monthly_net_worth_series(self, account: str | None = None) -> dict[str, float]:
         if account and account != "ALL":
             running = (
@@ -343,19 +492,21 @@ class BudgetEngine:
         nw_map = self._monthly_net_worth_series(account=account)
 
         monthly: dict[str, dict[str, float]] = defaultdict(
-            lambda: {"income": 0.0, "expense": 0.0, "count": 0}
+            lambda: {"income": 0.0, "expense": 0.0, "invested": 0.0, "capital": 0.0, "count": 0}
         )
-        total_income = 0.0
-        total_expense = 0.0
         for t in txns:
             m = monthly[t.ym]
             m["count"] += 1
-            if t.amount >= 0:
-                m["income"] += t.amount
-                total_income += t.amount
-            else:
-                m["expense"] += abs(t.amount)
-                total_expense += abs(t.amount)
+            m["income"] += t.earned
+            m["expense"] += t.spend
+            if t.pillar == "Savings":
+                m["invested"] += t.spend
+            if t.kind == "capital":
+                m["capital"] += t.amount
+        total_income = sum(m["income"] for m in monthly.values())
+        total_expense = sum(m["expense"] for m in monthly.values())
+        total_invested = sum(m["invested"] for m in monthly.values())
+        total_capital = sum(m["capital"] for m in monthly.values())
 
         yms = sorted(monthly.keys())
         cashflow = []
@@ -373,16 +524,18 @@ class BudgetEngine:
                     "income": inc,
                     "expense": exp,
                     "net": net,
+                    "invested": round(monthly[ym]["invested"], 2),
                     "expense_ma3": round(sum(exp_window) / len(exp_window), 2),
                     "net_worth": nw_map.get(ym, 0.0),
                     "count": int(monthly[ym]["count"]),
                 }
             )
 
-        net_savings = total_income - total_expense
+        # Money moved into savings/investments is saved, not spent.
+        net_savings = total_income - (total_expense - total_invested)
         savings_rate = (net_savings / total_income * 100.0) if total_income > 0 else 0.0
         months_n = max(len(yms), 1)
-        balances = self.get_account_balances()["totals"]
+        balances = self.net_worth_totals(account)
 
         # Yearly evolution (across all years for the selected account/transfer/loan toggles)
         all_yr_txns = self._filter_txns(
@@ -390,16 +543,16 @@ class BudgetEngine:
             exclude_transfers=exclude_transfers,
             exclude_loans=exclude_loans,
         )
-        yr_map: dict[int, dict[str, float]] = defaultdict(lambda: {"income": 0.0, "expense": 0.0})
+        yr_map: dict[int, dict[str, float]] = defaultdict(lambda: {"income": 0.0, "expense": 0.0, "invested": 0.0})
         for t in all_yr_txns:
-            if t.amount >= 0:
-                yr_map[t.year]["income"] += t.amount
-            else:
-                yr_map[t.year]["expense"] += abs(t.amount)
+            yr_map[t.year]["income"] += t.earned
+            yr_map[t.year]["expense"] += t.spend
+            if t.pillar == "Savings":
+                yr_map[t.year]["invested"] += t.spend
         yearly = []
         for yr in sorted(yr_map.keys()):
             yi, ye = yr_map[yr]["income"], yr_map[yr]["expense"]
-            ysr = ((yi - ye) / yi * 100.0) if yi > 0 else 0.0
+            ysr = ((yi - ye + yr_map[yr]["invested"]) / yi * 100.0) if yi > 0 else 0.0
             yearly.append({
                 "year": yr,
                 "income": round(yi, 2),
@@ -408,10 +561,19 @@ class BudgetEngine:
                 "savings_rate": round(max(-100.0, min(100.0, ysr)), 1),
             })
 
+        # A short selection still needs a trend, so add the 24 months that lead up to it.
+        end = yms[-1] if yms else None
+        trend = []
+        if end and len(yms) < 6 and month is not None and year is not None:
+            full = self.get_overview_and_cashflow(account=account, exclude_transfers=exclude_transfers, exclude_loans=exclude_loans)["cashflow"]
+            trend = [{**c, "selected": c["ym"] in monthly} for c in full if c["ym"] <= end][-24:]
+
         return {
             "kpis": {
                 "total_income": round(total_income, 2),
                 "total_expense": round(total_expense, 2),
+                "invested": round(total_invested, 2),
+                "capital_inflow": round(total_capital, 2),
                 "net_savings": round(net_savings, 2),
                 "savings_rate": round(savings_rate, 1),
                 "avg_monthly_income": round(total_income / months_n, 2),
@@ -423,6 +585,7 @@ class BudgetEngine:
                 "liabilities": balances["liabilities"],
             },
             "cashflow": cashflow,
+            "trend": trend,
             "yearly": yearly,
         }
 
@@ -445,20 +608,23 @@ class BudgetEngine:
             exclude_transfers=exclude_transfers,
             exclude_loans=exclude_loans,
         )
-        # tree[cat][desc][payee][note] = total_amount
+        # tree[cat][desc][payee][note] = total_amount (expense leaves are net of refunds)
         tree: dict[str, dict[str, dict[str, dict[str, float]]]] = defaultdict(
             lambda: defaultdict(lambda: defaultdict(lambda: defaultdict(float)))
         )
         cat_counts: Counter[str] = Counter()
+        gross: dict[str, dict[tuple[str, str, str], float]] = defaultdict(lambda: defaultdict(float))
+        refunds: dict[str, dict[tuple[str, str, str], float]] = defaultdict(lambda: defaultdict(float))
         for t in txns:
-            if flow == "expense" and t.amount >= 0:
+            val = t.spend if flow == "expense" else t.earned
+            if val == 0:
                 continue
-            if flow == "income" and t.amount <= 0:
-                continue
-            val = abs(t.amount)
-            note_label = t.note if t.note else "(No Note)"
-            tree[t.category][t.description][t.payee][note_label] += val
+            leaf = (t.description, t.payee, t.note if t.note else "(No Note)")
+            (gross if val > 0 else refunds)[t.category][leaf] += abs(val)
             cat_counts[t.category] += 1
+        for cat, leaves in gross.items():
+            for (desc, payee, note), val in _net_leaves(leaves, refunds.get(cat, {})).items():
+                tree[cat][desc][payee][note] += val
 
         children = []
         for cat, descs in tree.items():
@@ -525,16 +691,12 @@ class BudgetEngine:
             exclude_loans=exclude_loans,
         )
         for t in all_trend_txns:
-            if flow == "expense" and t.amount >= 0:
-                continue
-            if flow == "income" and t.amount <= 0:
-                continue
             if t.category in trend_by_yr:
-                trend_by_yr[t.category][t.year] += abs(t.amount)
+                trend_by_yr[t.category][t.year] += t.spend if flow == "expense" else t.earned
         trends = [
             {
                 "category": nm,
-                "series": [{"year": yr, "value": round(trend_by_yr[nm].get(yr, 0.0), 2)} for yr in self.years],
+                "series": [{"year": yr, "value": round(max(0.0, trend_by_yr[nm].get(yr, 0.0)), 2)} for yr in self.years],
             }
             for nm in top6_names
         ]
@@ -567,10 +729,8 @@ class BudgetEngine:
         for t in txns:
             c = cells[(t.year, t.month)]
             c["count"] += 1
-            if t.amount < 0:
-                c["expense"] += abs(t.amount)
-            else:
-                c["income"] += t.amount
+            c["expense"] += t.spend
+            c["income"] += t.earned
 
         data = []
         active_years = sorted({yr for (yr, _mo) in cells.keys()})
@@ -592,6 +752,7 @@ class BudgetEngine:
         self,
         year: int | None = None,
         month: int | None = None,
+        account: str | None = None,
         exclude_transfers: bool = True,
         exclude_loans: bool = False,
     ) -> dict[str, Any]:
@@ -599,16 +760,17 @@ class BudgetEngine:
         txns = self._filter_txns(
             year=year,
             month=month,
+            account=account,
             exclude_transfers=exclude_transfers,
             exclude_loans=exclude_loans,
         )
         inc_cats: Counter[str] = Counter()
         exp_cats: Counter[str] = Counter()
         for t in txns:
-            if t.amount > 0:
-                inc_cats[t.category] += t.amount
-            elif t.amount < 0:
-                exp_cats[t.category] += abs(t.amount)
+            inc_cats[t.category] += t.earned
+            exp_cats[t.category] += t.spend
+        inc_cats = +inc_cats
+        exp_cats = +exp_cats
 
         top_inc = inc_cats.most_common(7)
         other_inc = sum(v for _, v in inc_cats.most_common()[7:])
@@ -743,8 +905,8 @@ class BudgetEngine:
         if len(cf) < 3:
             return {"history": cf, "forecast": [], "category_forecasts": []}
 
-        med_cnt = statistics.median([c["count"] for c in cf[-12:]])
-        train = cf[:-1] if cf[-1]["count"] < med_cnt * 0.65 else cf
+        complete = set(self.complete_months([c["ym"] for c in cf]))
+        train = [c for c in cf if c["ym"] in complete]
 
         yms = [c["ym"] for c in train]
         inc_fc = self._seasonal_forecast_series(yms, [c["income"] for c in train], horizon)
@@ -752,7 +914,7 @@ class BudgetEngine:
 
         inc_mult = 1.0 + income_delta_pct / 100.0
         exp_mult = 1.0 + expense_delta_pct / 100.0
-        running_nw = overview["kpis"]["net_worth"]
+        running_nw = self.projection_base_net_worth()
 
         forecast_rows = []
         for i, e in zip(inc_fc, exp_fc):
@@ -782,12 +944,10 @@ class BudgetEngine:
         cat12: Counter[str] = Counter()
         cat3: Counter[str] = Counter()
         for t in txns:
-            if t.amount >= 0:
-                continue
             if t.ym in last12_yms:
-                cat12[t.category] += abs(t.amount)
+                cat12[t.category] += t.spend
             if t.ym in last3_yms:
-                cat3[t.category] += abs(t.amount)
+                cat3[t.category] += t.spend
 
         cat_forecasts = []
         for cat, total12 in cat12.most_common(12):
@@ -835,15 +995,16 @@ class BudgetEngine:
             exclude_loans=exclude_loans,
         )
         cards: list[dict[str, Any]] = []
+        fm = self.profile.format_money
         if not txns:
             return {"cards": cards, "anomalies": [], "recurring": [], "weekday_pattern": [], "pareto": []}
 
         cat_exp: Counter[str] = Counter()
         total_exp = 0.0
         for t in txns:
-            if t.amount < 0:
-                cat_exp[t.category] += abs(t.amount)
-                total_exp += abs(t.amount)
+            cat_exp[t.category] += t.spend
+        cat_exp = +cat_exp
+        total_exp = sum(cat_exp.values())
 
         top5 = cat_exp.most_common(5)
         top5_share = (sum(v for _, v in top5) / total_exp * 100.0) if total_exp > 0 else 0.0
@@ -852,7 +1013,7 @@ class BudgetEngine:
                 {
                     "title": "Top Expense Driver",
                     "severity": "info",
-                    "metric": f"{top5[0][0]} (₹{top5[0][1]:,.0f})",
+                    "metric": f"{top5[0][0]} ({fm(top5[0][1])})",
                     "detail": f"Your top 5 categories account for {top5_share:.1f}% of all spending.",
                 }
             )
@@ -861,27 +1022,36 @@ class BudgetEngine:
         for t in self._filter_txns(
             exclude_transfers=exclude_transfers, exclude_loans=exclude_loans
         ):
-            if t.amount < 0:
-                by_year_exp[t.year] += abs(t.amount)
+            by_year_exp[t.year] += t.spend
         yrs = sorted(by_year_exp.keys())
         if len(yrs) >= 2:
             y_cur, y_prev = yrs[-1], yrs[-2]
             prev_e, cur_e = by_year_exp[y_prev], by_year_exp[y_cur]
+            partial = self.partial_month()
+            ytd = partial is not None and int(partial[:4]) == y_cur
+            if ytd:
+                # Compare the same calendar span, not a part-year against a full year.
+                cutoff = self.transactions[-1].date
+                prev_e = sum(
+                    t.spend for t in self._filter_txns(year=y_prev, exclude_transfers=exclude_transfers, exclude_loans=exclude_loans)
+                    if (t.month, t.date.day) <= (cutoff.month, cutoff.day)
+                )
+            span = " year-to-date" if ytd else ""
             yoy = ((cur_e - prev_e) / prev_e * 100.0) if prev_e > 0 else 0.0
             cards.append(
                 {
                     "title": f"YoY Spending ({y_prev} → {y_cur})",
                     "severity": "warn" if yoy > 12 else "good",
                     "metric": f"{yoy:+.1f}%",
-                    "detail": f"Spent ₹{cur_e:,.0f} in {y_cur} vs ₹{prev_e:,.0f} in {y_prev}.",
+                    "detail": f"Spent {fm(cur_e)} in {y_cur}{span} vs {fm(prev_e)} in {y_prev}{' over the same dates' if ytd else ''}.",
                 }
             )
 
         mo_totals: dict[int, list[float]] = defaultdict(list)
         ym_exp: dict[str, float] = defaultdict(float)
         for t in txns:
-            if t.amount < 0:
-                ym_exp[t.ym] += abs(t.amount)
+            ym_exp[t.ym] += t.spend
+        ym_exp = {ym: max(0.0, v) for ym, v in ym_exp.items()}
         for ym, val in ym_exp.items():
             mo_totals[int(ym.split("-")[1])].append(val)
         month_names = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
@@ -891,29 +1061,29 @@ class BudgetEngine:
             cards.append({
                 "title": "Seasonal Spend Pattern",
                 "severity": "info",
-                "metric": f"Peak: {month_names[peak_mo[0]]} (₹{sum(peak_mo[1])/len(peak_mo[1]):,.0f}/mo)",
-                "detail": f"Lightest month on average is {month_names[low_mo[0]]} (₹{sum(low_mo[1])/len(low_mo[1]):,.0f}/mo).",
+                "metric": f"Peak: {month_names[peak_mo[0]]} ({fm(sum(peak_mo[1])/len(peak_mo[1]))}/mo)",
+                "detail": f"Lightest month on average is {month_names[low_mo[0]]} ({fm(sum(low_mo[1])/len(low_mo[1]))}/mo).",
             })
         else:
             active_days = len({t.date_str for t in txns if t.amount < 0}) or 1
             cards.append({
                 "title": "Daily Burn Rate (Selected Period)",
                 "severity": "info",
-                "metric": f"₹{total_exp / active_days:,.0f} / active day",
-                "detail": f"Spent ₹{total_exp:,.0f} across {active_days} active spending days.",
+                "metric": f"{fm(total_exp / active_days)} / active day",
+                "detail": f"Spent {fm(total_exp)} across {active_days} active spending days.",
             })
 
         loan_txns = self._filter_txns(year=year, month=month, account=account, exclude_transfers=True, exclude_loans=False)
-        loan_to = sum(abs(t.amount) for t in loan_txns if t.category.lower() == "loan to")
-        loan_from = sum(abs(t.amount) for t in loan_txns if t.category.lower() == "loan from")
+        loan_to = sum(abs(t.amount) for t in loan_txns if t.kind == "loan" and t.amount < 0)
+        loan_from = sum(t.amount for t in loan_txns if t.kind == "loan" and t.amount > 0)
         scope_tag = "All-Time" if (year is None and month is None) else "Selected Scope"
         if loan_to or loan_from:
             net_loan = loan_to - loan_from
             cards.append({
                 "title": f"Loans Ledger ({scope_tag})",
-                "severity": "warn" if abs(net_loan) > 50000 else "info",
-                "metric": f"Net ₹{net_loan:,.0f}",
-                "detail": f"Loan To: ₹{loan_to:,.0f} | Loan From: ₹{loan_from:,.0f}.",
+                "severity": "warn" if abs(net_loan) > self.profile.scaled(50000) else "info",
+                "metric": f"Net {fm(net_loan)}",
+                "detail": f"Loan To: {fm(loan_to)} | Loan From: {fm(loan_from)}.",
             })
 
         exp_vals = list(ym_exp.values())
@@ -1048,8 +1218,6 @@ class BudgetEngine:
         exclude_loans: bool = True,
     ) -> dict[str, Any]:
         """Segregate all expense categories into Needs, Wants, Luxury, and Savings & Investments."""
-        classify_bucket = self.profile.classify_pillar
-
         txns = self._filter_txns(
             year=year,
             month=month,
@@ -1063,16 +1231,19 @@ class BudgetEngine:
         total_income = 0.0
 
         for t in txns:
-            if t.amount > 0:
-                total_income += t.amount
+            total_income += t.earned
+            v = t.spend
+            if v == 0:
                 continue
-            v = abs(t.amount)
-            b = classify_bucket(t.category)
+            b = t.pillar
             bucket_totals[b] += v
             cat_bucket_amt[(b, t.category)] += v
             cat_bucket_cnt[(b, t.category)] += 1
 
-        total_outflow = sum(bucket_totals.values()) or 1.0
+        for b in bucket_totals:
+            bucket_totals[b] = max(0.0, bucket_totals[b])
+        outflow_sum = sum(bucket_totals.values())
+        total_outflow = outflow_sum or 1.0
         # Yearly evolution across all years (respecting account/transfer/loan toggles)
         all_txns = self._filter_txns(
             account=account,
@@ -1081,16 +1252,15 @@ class BudgetEngine:
         )
         yr_bk: dict[int, Counter[str]] = defaultdict(Counter)
         for t in all_txns:
-            if t.amount < 0:
-                yr_bk[t.year][classify_bucket(t.category)] += abs(t.amount)
+            yr_bk[t.year][t.pillar] += t.spend
 
         yearly_evolution = [
             {
                 "year": yr,
-                "Needs": round(yr_bk[yr]["Needs"], 2),
-                "Wants": round(yr_bk[yr]["Wants"], 2),
-                "Luxury": round(yr_bk[yr]["Luxury"], 2),
-                "Savings": round(yr_bk[yr]["Savings"], 2),
+                "Needs": round(max(0.0, yr_bk[yr]["Needs"]), 2),
+                "Wants": round(max(0.0, yr_bk[yr]["Wants"]), 2),
+                "Luxury": round(max(0.0, yr_bk[yr]["Luxury"]), 2),
+                "Savings": round(max(0.0, yr_bk[yr]["Savings"]), 2),
             }
             for yr in self.years
         ]
@@ -1125,7 +1295,7 @@ class BudgetEngine:
 
         return {
             "total_income": round(total_income, 2),
-            "total_outflow": round(total_outflow, 2),
+            "total_outflow": round(outflow_sum, 2),
             "summary": summary,
             "benchmark": benchmark,
             "yearly": yearly_evolution,
@@ -1159,20 +1329,19 @@ class BudgetEngine:
         ym_exp: dict[str, float] = defaultdict(float)
         ym_inc: dict[str, float] = defaultdict(float)
         for t in txns:
-            if t.amount < 0:
-                v = abs(t.amount)
+            v = t.spend
+            if v:
                 cat_totals[t.category] += v
                 yr_cat[t.year][t.category] += v
                 ym_exp[t.ym] += v
-            else:
-                ym_inc[t.ym] += t.amount
+            ym_inc[t.ym] += t.earned
 
         top8 = [c for c, _ in cat_totals.most_common(8)]
         stream_rows = []
         for yr in self.years:
             row: dict[str, Any] = {"year": yr}
             for c in top8:
-                row[c] = round(yr_cat[yr].get(c, 0.0), 2)
+                row[c] = round(max(0.0, yr_cat[yr].get(c, 0.0)), 2)
             stream_rows.append(row)
 
         # 2) Radial Seasonality: Jan..Dec average monthly income & expense
@@ -1194,19 +1363,16 @@ class BudgetEngine:
         ]
 
         # 3) Slopegraph: Prior 12M vs Recent 12M for top 10 categories
-        all_yms = sorted(set(ym_exp.keys()) | set(ym_inc.keys()))
-        complete = all_yms[:-1] if len(all_yms) > 13 else all_yms
+        complete = self.complete_months(list(set(ym_exp.keys()) | set(ym_inc.keys())))
         r12_set = set(complete[-12:])
         p12_set = set(complete[-24:-12])
         c_r12: Counter[str] = Counter()
         c_p12: Counter[str] = Counter()
         for t in txns:
-            if t.amount >= 0:
-                continue
             if t.ym in r12_set:
-                c_r12[t.category] += abs(t.amount)
+                c_r12[t.category] += t.spend
             elif t.ym in p12_set:
-                c_p12[t.category] += abs(t.amount)
+                c_p12[t.category] += t.spend
         top_slope_cats = [c for c, _ in (c_r12 + c_p12).most_common(10)]
         slopegraph = [
             {
@@ -1248,7 +1414,7 @@ class BudgetEngine:
         cal_year = year if year is not None else (self.years[-1] if self.years else 2026)
         cal_map: dict[str, dict[str, Any]] = {}
         for t in txns:
-            if t.year == cal_year and (month is None or t.month == month) and t.amount < 0:
+            if t.year == cal_year and t.amount < 0:
                 rec = cal_map.get(t.date_str)
                 if rec is None:
                     rec = {"date": t.date_str, "expense": 0.0, "count": 0}
@@ -1260,11 +1426,16 @@ class BudgetEngine:
             for r in sorted(cal_map.values(), key=lambda x: x["date"])
         ]
 
-        # 6) Dumbbell: Avg Active Month vs Peak Single-Month per top 12 categories (respecting Year/Month/Account)
+        # 6) Dumbbell: Avg Active Month vs Peak Single-Month per top 12 categories.
+        # A typical month and a peak need several months, so a short selection uses the 24 months up to its end.
+        dumbbell_months = sorted({t.ym for t in scoped_txns})
+        if 0 < len(dumbbell_months) < 6:
+            dumbbell_months = [ym for ym in sorted({t.ym for t in txns}) if ym <= dumbbell_months[-1]][-24:]
+        in_dumbbell = set(dumbbell_months)
         scoped_cat_totals: Counter[str] = Counter()
         cat_ym_map: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
-        for t in scoped_txns:
-            if t.amount < 0:
+        for t in txns:
+            if t.amount < 0 and t.ym in in_dumbbell:
                 scoped_cat_totals[t.category] += abs(t.amount)
                 cat_ym_map[t.category][t.ym] += abs(t.amount)
         dumbbell = []
@@ -1306,6 +1477,7 @@ class BudgetEngine:
             "calendar_year": cal_year,
             "calendar_days": calendar_days,
             "dumbbell": dumbbell,
+            "dumbbell_months": len(dumbbell_months),
             "chord": {"accounts": top_acc, "matrix": matrix},
         }
 
@@ -1407,6 +1579,7 @@ class BudgetEngine:
         flow: str | None = None,
         search: str | None = None,
         member: str | None = None,
+        counterparty: str | None = None,
         exclude_transfers: bool = True,
         exclude_loans: bool = False,
         limit: int = 200,
@@ -1438,15 +1611,17 @@ class BudgetEngine:
                 continue
             if payee and t.payee != payee:
                 continue
+            if counterparty and t.counterparty != counterparty:
+                continue
             if note is not None and note != "":
                 t_note = t.note if t.note else "(No Note)"
                 if t_note != note:
                     continue
             if kind and t.kind != kind:
                 continue
-            if flow == "expense" and t.amount >= 0:
+            if flow == "expense" and t.spend == 0:
                 continue
-            if flow == "income" and t.amount <= 0:
+            if flow == "income" and t.earned == 0:
                 continue
             if q and not (
                 q in t.category.lower()

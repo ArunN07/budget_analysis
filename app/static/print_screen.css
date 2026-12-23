@@ -1,0 +1,65 @@
+/* Printing the page you are looking at (Ctrl+P or Cmd+P). The full report uses print_report.css instead. */
+@page {
+  size: A4 landscape;
+  margin: 7mm;
+}
+
+* { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+html, body {
+  background: var(--bg) !important; color: var(--text) !important;
+  width: 100% !important; min-height: 100% !important;
+  margin: 0 !important; padding: 0 !important; font-size: 10.5px !important; line-height: 1.35 !important;
+}
+.topbar, .sidebar, .sidebar-backdrop, .settings-menu, .slider-bar, .viz-pills, .drawer, .drawer-backdrop, .modal-backdrop, .modal-box, .panel-exp-wrap, .sub-exp-bar, .sort-ico, .sort-ind, .d3-tooltip { display: none !important; }
+.container, body.sidebar-open .container { margin-left: 0 !important; max-width: 100% !important; width: 100% !important; padding: 0 !important; }
+.print-banner {
+  background: var(--print-banner-bg) !important;
+  color: var(--text) !important; border: 1px solid var(--border) !important;
+  padding: 8px 14px !important; margin-bottom: 8px !important;
+}
+.print-banner h2 { font-size: 15px !important; margin: 0 0 2px !important; }
+.print-section-title {
+  color: var(--accent) !important; border-bottom: 1px solid var(--border) !important;
+  font-size: 13.5px !important; margin: 0 0 6px !important; padding-bottom: 4px !important;
+  page-break-after: avoid; break-after: avoid;
+}
+.tab-panel.active { display: block !important; }
+.card {
+  background: var(--card) !important; border: 1px solid var(--border) !important;
+  color: var(--text) !important; padding: 8px 10px !important; margin-bottom: 8px !important;
+  break-inside: avoid; page-break-inside: avoid;
+}
+.card:has(table) { break-inside: auto; page-break-inside: auto; }
+.card-header { break-after: avoid; page-break-after: avoid; margin-bottom: 5px !important; gap: 6px !important; }
+.card-title { font-size: 12px !important; }
+.card-hint { font-size: 9.5px !important; }
+.scope-badge { font-size: 9px !important; padding: 1px 6px !important; }
+.panel-summary { margin-top: 5px !important; padding: 4px 8px !important; font-size: 9.5px !important; line-height: 1.3 !important; }
+.kpi-grid { gap: 6px !important; margin-bottom: 7px !important; break-inside: avoid; page-break-inside: avoid; break-after: avoid; page-break-after: avoid; }
+.kpi { background: var(--card) !important; border: 1px solid var(--border) !important; padding: 6px 8px !important; }
+.kpi-label { font-size: 9.5px !important; }
+.kpi-value { font-size: 14px !important; margin-top: 2px !important; }
+.kpi-sub { font-size: 9.5px !important; margin-top: 1px !important; }
+.grid-2 { grid-template-columns: 1fr 1fr !important; gap: 8px !important; break-inside: avoid; page-break-inside: avoid; }
+.diag-layout { grid-template-columns: 220px minmax(0, 1fr) !important; gap: 10px !important; break-inside: avoid; page-break-inside: avoid; }
+.drill-card { break-inside: avoid; page-break-inside: avoid; }
+.drill-card + .drill-card { break-before: page; page-break-before: always; }
+.drill-split { grid-template-columns: minmax(0, 1.45fr) minmax(240px, 0.85fr) !important; gap: 12px !important; align-items: start !important; }
+.chart-box { min-height: 155px !important; break-inside: avoid; page-break-inside: avoid; }
+.chart-box.tall { min-height: var(--print-drill-min-h) !important; }
+.chart-box svg { max-height: 2.35in !important; width: 100% !important; height: auto !important; }
+.grid-2 .chart-box svg { max-height: 2.15in !important; }
+.drill-split .chart-box svg { max-height: var(--print-drill-max-h) !important; width: 100% !important; height: auto !important; }
+.table-wrap { max-height: none !important; overflow: visible !important; }
+.drill-list {
+  max-height: none !important; overflow: visible !important;
+  background: var(--bg-elev) !important; border: 1px solid var(--border) !important;
+  display: flex !important; flex-direction: column !important;
+}
+.drill-row { border-bottom: 1px solid var(--border) !important; padding: 4px 8px !important; font-size: 10px !important; }
+thead { display: table-header-group; }
+th { position: static !important; background: var(--bg-elev) !important; color: var(--muted) !important; border-color: var(--border) !important; }
+td { border-color: var(--border) !important; }
+tr { break-inside: avoid; page-break-inside: avoid; }
+th, td { padding: 4px 6px !important; font-size: 10px !important; }
+.issue-card { padding: 6px 8px !important; margin-bottom: 5px !important; font-size: 10.5px !important; break-inside: avoid; page-break-inside: avoid; }

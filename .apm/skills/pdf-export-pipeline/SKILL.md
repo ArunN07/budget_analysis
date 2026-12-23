@@ -1,34 +1,55 @@
 ---
 name: pdf-export-pipeline
-description: "Generate theme-aware A4 Landscape vector PDFs across all 13 tabs AND direct per-panel exports (PNG 2x, SVG, Full CSV, Excel .xls, Direct Panel/Full-Table PDF) via headless Chrome/Edge."
+description: "Generate the paginated A4 Landscape full report, single-page (tab) PDF and PNG, and per-panel exports (A4 PDF and PNG with notes, SVG, CSV, formatted Excel .xlsx) on Windows, macOS, and Linux, with a browser-print fallback when no Chrome-family browser is installed."
 ---
 
 # PDF & Per-Panel Export Pipeline Skill
 
-## 1. Full Dashboard PDF (`app/server.py` -> `GET /api/export-pdf`)
-- Discover Chrome, Edge, Brave, or Chromium across macOS (`/Applications/*.app/...`), Windows (`C:\Program Files\...`), and Linux (`which`).
-- Run `asyncio.create_subprocess_exec` (never blocking the uvicorn loop so Chrome can fetch `/api/*` concurrently from the same server).
-- Forward `theme=dark|light`, `drill_viz`, `drill_inc_viz`, and `table_sorts` (`<tableId>:<col>:<dir>,...`, replayed via `applyTableSortsFromUrl()`) to `/?print_mode=1&...`.
-- Always pass:
-  - `--headless=new --disable-gpu --no-sandbox --disable-extensions`
-  - `--user-data-dir=<temp_profile>` (prevents conflict with the user's open Chrome window on Windows)
-  - `--window-size=1540,1000 --virtual-time-budget=4500 --no-pdf-header-footer`
-- Use `tempfile.TemporaryDirectory(ignore_cleanup_errors=True)` to prevent Windows file-handle release `PermissionError`s.
+## 1. Full Report (`GET /api/export-pdf`)
+1. The server opens `/?print_mode=1&...` in headless Chrome, Edge, Brave, or Chromium. `BUDGET_BROWSER_PATH` overrides the search.
+2. `init()` renders every entry of `TAB_RENDERERS` once per entry of `CHART_SIZES` (`renderAtEverySize()`), then applies `table_sorts`, cuts tables to 20 rows, and loads the adviser's notes.
+3. `composePrintPages()` (`app/static/print_layout.js`) packs cards onto sheets, enlarges the charts until each sheet is full, then adds page numbers and the contents list.
+4. `_render_pdf()` returns as soon as the file ends with `%%EOF`, then stops the browser.
 
-## 2. Direct Per-Panel & Full-Table PDF (`app/server.py` -> `POST /api/export-panel-pdf`)
-- Never use `window.print()` (avoids browser Save-as-PDF dialog).
-- Accepts `{ title, subtitle, body_html, summary, theme, landscape }` and renders a clean self-contained A4 Landscape (`A4 landscape`, `0.35in` margin) HTML document via Headless Chrome/Edge in ~2–3s, returning a direct `.pdf` download (`Content-Disposition: attachment`).
-- Includes full Dark/Light `:root` CSS variables and styles for `.issue-card` (`.critical`/`.high`/`.medium`/`.low`), `.sev-tag`, `.pill`, `.badge`, `.diag-layout`, `.pillar-bar`, `.grid-2`, `.insight-grid`, and `.table-wrap` (`max-height: none`), plus repeating `<thead>` and alternating row shading for full tables.
-- **Zero Chart Overflow:** Always set `preserveAspectRatio="xMidYMid meet"` in `cloneThemedSvg()` and style `.body svg` with `max-width: 100%; max-height: 5.4in; width: auto; height: auto; margin: 0 auto;` (`4.2in` inside `.grid-2`) so both wide and tall/square SVGs fit cleanly on 1 A4 Landscape page.
-- **Zero UI Noise on Rich/Mixed Cards:** In `panel_export.js`, clone rich/multi-viz cards cleanly, strip `.card-header`, `.panel-summary`, `.panel-exp-wrap`, `.sub-exp-bar`, `.controls`, `.viz-pills`, `.sort-ico`, `button`, and `input`, and replace each `<svg>` with its themed inline clone.
+**Packing rules**
+- Cards stay whole. If the next block does not fit, a later one from the same section fills the gap, or the charts on the sheet use a smaller drawing.
+- **Filling a sheet:** `growCharts()` swaps in taller drawings of the same chart, smallest first, while the sheet still fits. `growBlocks()` then enlarges whole blocks slightly. Charts are redrawn, never stretched, so their text keeps its size.
+- **Equal sizes:** charts side by side always grow together. Panels that are compared with each other, such as Expense Share and Income Share, carry the same `data-match` in `index.html`: `equalizeMatches()` gives them one size, and if one has a sheet to itself, so does the other. Use the same `chartH()` value for both.
+- Two panels side by side that are too tall for one sheet are separated, and each gets the full width. A table that was already cut to 20 rows loses a few more (`trimRows()`) instead of continuing on a nearly empty sheet.
+- A block slightly taller than a sheet is scaled down. A much taller list or table continues in a "(continued)" card.
+- A chapter starts on the current sheet only if its title, key figures, and first panel fit. The cover sheet is the exception.
 
-## 3. Per-Panel Export UI (`app/static/panel_export.js`)
-- Auto-attaches a `↓ Export` dropdown to every `.card-header` across all 13 tabs (hidden in `@media print`).
-- **Chart Panels (SVG):** `Chart PNG (2× HiDPI)` (computed theme styles + card bg inlined onto 2× canvas), `Chart SVG (Vector)`, and `Panel PDF (Direct)`.
-- **Table Panels (`<table>`):** `Table CSV (Full Data)` (UTF-8 BOM for `₹`/`$`/`€` in Excel), `Table Excel (.xls)`, and `Full Table PDF (Direct)` — all preserve active 3-state column sort order (`sortMatrixRows`) with sort icons stripped from headers, and export 100% of filtered rows.
+**Pitfalls that have already happened**
+- Scaling before measuring makes blocks report 80% of their height, and pages overflow.
+- `transform: scale()` on a sheet: Chrome cuts the sheet at its unscaled height, so the bottom third disappears. Use `zoom`.
+- Anything wider than the paper makes Chrome shrink every page.
+- A failed shrink attempt must restore the previous sizes, not the original ones. A failed split must put the moved rows back: 11 of 12 adviser steps were once missing from the PDF.
+- A script error while composing still produces a PDF, but with sheets that are cut off. Look at the pages.
+- Only a rendered PDF shows clipping. DOM measurements looked correct while charts were missing, so always look at the pages.
 
-## 4. Print CSS (`app/static/styles.css`)
-- Use `@page { size: A4 landscape; margin: 7mm; }` with theme-aware CSS variables (`var(--bg)`, `var(--card)`, `var(--text)`).
-- Hide `.topbar`, `.sidebar`, `.settings-menu`, `.slider-bar`, `.viz-pills`, `.drawer`, `.modal-box`, `.panel-exp-wrap`, `.d3-tooltip`.
-- Prevent orphan headings & split charts: `break-before: page` per `.tab-panel` (except `#tab-overview`), `.drill-card + .drill-card { break-before: page; }`, `break-after: avoid` on `.print-section-title` & `.kpi-grid`, `break-inside: avoid` on `.card` & `.grid-2`, `th { position: static !important; }` (prevents Chrome sticky `thead` from covering top table rows in PDF), and compact A4 SVG height caps (`2.15in` in `.grid-2`, `2.35in` full-width, `5.1in` in side-by-side `.drill-split`).
-- In Full PDF (`?print_mode=1`), cull sub-pixel Sunburst arcs (`< 0.004 rad`), apply `?table_sorts=` to the **full** dataset, and then truncate **every** `.tab-panel table` to top 20 sorted rows via `truncateAllTablesForFullPdf(20)`. Interactive page browsing and per-panel exports (**Full CSV**, **Excel `.xls`**, **Full Table PDF (Direct)**) always load and export **100% of rows**, with individual `.sub-exp-bar` down-arrow icons on multi-visualization cards.
+## 2. One Page (`Export Page` in the top bar, `app/static/page_export.js`)
+- **PDF:** `GET /api/export-pdf?tab=<tab>` uses the same composer with one section. **PNG:** `GET /api/export-page-png?tab=<tab>` draws one tall image (1400px wide at 2×).
+- `view` (JSON) carries choices made inside the tab: drilldown path, filter pills, search text, and check boxes. A new control that changes a tab must be added to `PILL_GROUPS` or `INPUTS`, or the export will not match the screen.
+- **Never measure the page in one browser run and draw it in another.** Text wrapped differently and the last card was cut off. `_render_png()` draws on a canvas that is taller than the page and `trim_bottom()` (`app/png.py`) removes the empty rows. If content reaches the bottom of the canvas, it draws again at 1×.
+- Tables show 20 rows, as in the full report. Without a Chrome-family browser only the PDF (through the print window) is available.
+
+## 3. One Panel (`panel_export.js`)
+- **PDF and PNG:** the same endpoints with `tab=<tab>&panel=<element id>`. `isolatePanel()` gives the card the full width before it is drawn. `part=true` exports one chart of a card that has several, with the notes of the card.
+- A panel uses `PANEL_SHEET`, a narrower sheet than the report, so everything prints larger. The PNG has the same A4 landscape shape and is longer only when the content needs it.
+- **Key figures:** each page has one `.kpi-card`. Its menu exports all figures at once as PDF, PNG, SVG, CSV, or Excel.
+- **A card that is only a table** uses `POST /api/export-panel-pdf` (`{ title, subtitle, body_html, summary, advice, theme, as_html }`), because it needs every row over many pages. If the result is two pages, the server tries once at 80%. Keep the Content-Security-Policy in that template: `body_html` contains imported data.
+
+## 4. SVG, CSV, and Excel
+- `composeSvg()` draws the title, the scope, **every** chart or figure in the card, and the wrapped notes. The PNG is made from it when there is no Chrome-family browser.
+- Excel files come from `POST /api/export-table-xlsx` (`app/xlsx.py`): coloured header, borders, shaded rows, filter buttons. The old HTML-based `.xls` could not be opened by Apple Numbers.
+- Cards with several visuals also get one export button per visual. Exports keep the active sort order and contain all rows.
+- An empty table or a failure must show a message, never do nothing.
+
+## 5. macOS
+- Safari blocks windows opened after an `await`, reads blob URLs late (keep them for 60 seconds), and may fire `onload` before an SVG can be drawn (use `img.decode()`).
+- `/api/meta` returns `can_export_pdf`. When it is false, the report opens in a window with a print button.
+
+## 6. Verification
+- Render one month and all years, in light and dark, and **view the pages as images**.
+- Export every tab as PDF and PNG. A PNG must end with an even margin below the last card.
+- Export every panel in every format in Chromium and WebKit (Playwright) and check the files, not only the clicks.

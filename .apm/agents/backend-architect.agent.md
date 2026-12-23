@@ -11,6 +11,8 @@ Invoke this sub-agent when modifying `export_budgetpulse.py`, `app/analytics.py`
 - Maintain fast (<150ms) pure-Python stdlib analytics with zero heavy native dependencies.
 - Keep `BudgetEngine` reloadable on `POST /api/sync` so all models recalculate live from updated CSVs.
 - Ensure cross-platform compatibility across Windows (including corporate proxy SSPI) and macOS/Linux (`requires-python >= 3.11`, `pathlib.Path`, cross-platform Chrome/Edge discovery for PDF export).
+- Read **Money-Flow Semantics** in the backend instructions before changing any total; use `t.earned`, `t.spend`, `t.pillar`, and `engine.complete_months()` instead of re-deriving them.
+- Keep sync non-destructive: stage, validate, replace, and write the balances snapshot last.
 - Keep all filter parameters (`year`, `month`, `account`, `exclude_transfers`, `exclude_loans`) synchronized across endpoints.
 
 ## Skills to Apply

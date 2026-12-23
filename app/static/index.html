@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>BudgetPulse Analytics &amp; Forecasting</title>
+  <link rel="icon" href="data:," />
   <script>
     (function () {
       var p = new URLSearchParams(window.location.search);
@@ -11,7 +12,10 @@
       document.documentElement.dataset.theme = t === "light" ? "light" : "dark";
     })();
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=20261222" />
+  <link rel="stylesheet" href="/static/styles.css?v=20270107" />
+  <link id="css-print-screen" rel="stylesheet" media="print" href="/static/print_screen.css?v=20270107" />
+  <link rel="stylesheet" href="/static/print_report.css?v=20270107" />
+  <script>if (new URLSearchParams(location.search).get("print_mode") === "1") document.getElementById("css-print-screen").remove();</script>
   <script src="/static/vendor/d3.v7.min.js"></script>
   <script src="/static/vendor/d3-sankey.min.js"></script>
 </head>
@@ -50,6 +54,13 @@
         <input type="checkbox" id="toggle-loans" checked />
         Exclude Loans
       </label>
+      <div class="panel-exp-wrap">
+        <button id="btn-page-export" class="icon-btn theme-btn" title="Export the page you are viewing" aria-haspopup="true"><svg class="exp-ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-9z"/><path d="M13 3v7h7"/><path d="M12 12v6"/><path d="m9.5 15.5 2.5 2.5 2.5-2.5"/></svg><span class="page-exp-label">Export Page</span></button>
+        <div id="page-export-menu" class="panel-exp-menu">
+          <button type="button" class="panel-exp-item" data-kind="pdf">This page as PDF (A4)</button>
+          <button type="button" class="panel-exp-item" data-kind="png">This page as PNG (one image)</button>
+        </div>
+      </div>
       <button id="btn-theme" class="icon-btn theme-btn" title="Switch to Light Theme" aria-label="Switch Theme">
         <span id="theme-icon" class="theme-icon" aria-hidden="true"></span>
         <span id="theme-label" class="theme-label">Light</span>
@@ -63,7 +74,7 @@
           </button>
           <button id="btn-pdf" class="menu-item">
             <span>Export Full PDF</span>
-            <span class="menu-sub">Download widescreen vector report</span>
+            <span class="menu-sub">A4 landscape report of every page</span>
           </button>
           <button id="btn-sync" class="menu-item">
             <span>Smart Sync</span>
@@ -106,6 +117,7 @@
       <button class="tab" data-tab="insights">Insights &amp; Accounts</button>
       <div class="sidebar-group">Advisory &amp; ML</div>
       <button class="tab" data-tab="cfp">CFP Wealth Advisory</button>
+      <button class="tab" data-tab="predict">Predictions &amp; Early Warnings</button>
       <button class="tab" data-tab="forecast">ML, Forecast &amp; Diagnostics</button>
       <button class="tab" data-tab="loans">Loan Analytics (ML)</button>
       <button class="tab" data-tab="proscons">Category Pros &amp; Cons</button>
@@ -113,19 +125,29 @@
       <div class="sidebar-group">Purpose &amp; Explore</div>
       <button class="tab" data-tab="family">Family Care &amp; Support</button>
       <button class="tab" data-tab="eq">EQ, Values &amp; Purpose</button>
-      <button class="tab" data-tab="gallery">D3 Gallery</button>
+      <button class="tab" data-tab="investing">Investment Review</button>
+        <button class="tab" data-tab="separation">Life Since the Separation</button>
+        <button class="tab" data-tab="gallery">D3 Gallery</button>
     </nav>
   </aside>
 
   <main class="container">
+    <div id="load-error" class="load-error" role="alert" hidden>
+      <span id="load-error-text"></span>
+      <button id="load-error-retry" type="button" class="btn btn-ghost">Retry</button>
+    </div>
     <div id="print-banner" class="print-banner">
-      <h2 style="margin:0 0 4px;">BudgetPulse Complete Financial Report</h2>
+      <h2 id="print-heading" style="margin:0 0 4px;">BudgetPulse Complete Financial Report</h2>
       <div id="print-meta" class="card-hint"></div>
+      <div id="print-toc" class="print-toc"></div>
     </div>
     <section id="tab-overview" class="tab-panel active">
       <div class="print-section-title">1. Overview &amp; Cash Flow</div>
-      <div id="kpi-grid" class="kpi-grid"></div>
-      <div class="grid-2">
+      <div class="card kpi-card">
+        <div class="card-header"><h2 class="card-title">Key Figures: Overview</h2></div>
+        <div id="kpi-grid" class="kpi-grid"></div>
+      </div>
+      <div class="grid-2" data-match="overview-share">
         <div class="card">
           <div class="card-header">
             <h2 class="card-title">Expense Share (D3 Donut Chart)</h2>
@@ -141,20 +163,20 @@
           <div id="chart-overview-bars" class="chart-box" style="min-height: 330px;"></div>
         </div>
       </div>
-      <div class="grid-2">
+      <div class="grid-2" data-match="overview-share">
         <div class="card">
           <div class="card-header">
             <h2 class="card-title">Income Share (D3 Donut Chart)</h2>
             <span class="card-hint">Click any income slice to drill down: Category → Description → Payee → Note</span>
           </div>
-          <div id="chart-overview-inc-donut" class="chart-box" style="min-height: 320px;"></div>
+          <div id="chart-overview-inc-donut" class="chart-box" style="min-height: 330px;"></div>
         </div>
         <div class="card">
           <div class="card-header">
             <h2 class="card-title">Top Income Sources (D3 Bar Chart)</h2>
             <span class="card-hint">Click any income bar to drill down into sources</span>
           </div>
-          <div id="chart-overview-inc-bars" class="chart-box" style="min-height: 320px;"></div>
+          <div id="chart-overview-inc-bars" class="chart-box" style="min-height: 330px;"></div>
         </div>
       </div>
       <div class="card">
@@ -170,14 +192,14 @@
             <h2 class="card-title">Yearly Income vs Expense &amp; Savings Rate % (D3 Combo)</h2>
             <span class="card-hint">Click any year bar to filter the dashboard to that year</span>
           </div>
-          <div id="chart-yearly-evo" class="chart-box" style="min-height: 320px;"></div>
+          <div id="chart-yearly-evo" class="chart-box" style="min-height: 330px;"></div>
         </div>
         <div class="card">
           <div class="card-header">
             <h2 class="card-title">Monthly Surplus vs Deficit Streak (D3 Diverging Bars)</h2>
             <span class="card-hint">Green = saved money · Red = overspent — click any month bar</span>
           </div>
-          <div id="chart-surplus" class="chart-box" style="min-height: 320px;"></div>
+          <div id="chart-surplus" class="chart-box" style="min-height: 330px;"></div>
         </div>
       </div>
       <div class="card">
@@ -191,7 +213,7 @@
 
     <section id="tab-drilldown" class="tab-panel">
       <div class="print-section-title">2. Category → Description → Payee → Note Drilldown (Expenses &amp; Income)</div>
-      <div class="card drill-card">
+      <div class="card drill-card" data-match="drilldown">
         <div class="card-header">
           <h2 class="card-title">Expense Drilldown: Category → Description → Payee → Note</h2>
           <div class="controls">
@@ -213,7 +235,7 @@
         </div>
       </div>
 
-      <div class="card drill-card">
+      <div class="card drill-card" data-match="drilldown">
         <div class="card-header">
           <h2 class="card-title">Income Drilldown: Category → Description → Payee → Note</h2>
           <div class="controls">
@@ -239,13 +261,16 @@
           <h2 class="card-title">Top 6 Categories Multi-Year Trend (D3 Multi-Line Chart)</h2>
           <span class="card-hint">Tracks how your biggest categories evolved year by year (click legend to drill down)</span>
         </div>
-        <div id="chart-cat-trends" class="chart-box" style="min-height: 320px;"></div>
+        <div id="chart-cat-trends" class="chart-box" style="min-height: 330px;"></div>
       </div>
     </section>
 
     <section id="tab-buckets" class="tab-panel">
       <div class="print-section-title">Needs · Wants · Luxury · Savings Breakdown</div>
-      <div id="bucket-kpis" class="kpi-grid"></div>
+      <div class="card kpi-card">
+        <div class="card-header"><h2 class="card-title">Key Figures: Needs, Wants, Luxury &amp; Savings</h2></div>
+        <div id="bucket-kpis" class="kpi-grid"></div>
+      </div>
       <div class="grid-2">
         <div class="card">
           <div class="card-header">
@@ -369,6 +394,86 @@
       </div>
     </section>
 
+    <section id="tab-predict" class="tab-panel">
+      <div class="print-section-title">Predictions &amp; Early Warnings</div>
+      <div class="card kpi-card">
+        <div class="card-header"><h2 class="card-title">Key Figures: Predictions</h2></div>
+        <div id="predict-kpis" class="kpi-grid"></div>
+      </div>
+      <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Next 12 Months: Money Left or Short</h2>
+            <span class="card-hint">Each stem is one month · the band covers the likely range</span>
+          </div>
+          <div id="chart-gap-forecast" class="chart-box" style="min-height:320px;"></div>
+        </div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Landing Cone: Where This Month Will End</h2>
+            <span class="card-hint">Blue = spent so far · amber = expected landing</span>
+          </div>
+          <div id="chart-landing" class="chart-box" style="min-height:330px;"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">High-Spend Month Clock</h2>
+            <span class="card-hint">How often each calendar month ran 20% or more above normal</span>
+          </div>
+          <div id="chart-month-risk" class="chart-box" style="min-height:330px;"></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Bill Orbit: What Is Due Next</h2>
+          <span class="card-hint">Days run clockwise from today · bigger = larger bill · red = loan EMI — click a bill to see past payments</span>
+        </div>
+        <div class="drill-split">
+          <div><div id="chart-bill-orbit" class="chart-box" style="min-height:380px;"></div></div>
+          <div><div class="table-wrap" style="max-height:380px;"><table id="table-bills"><thead><tr><th>Due</th><th>Bill</th><th>Cycle</th><th>Confidence</th><th class="num">Amount</th></tr></thead><tbody></tbody></table></div></div>
+        </div>
+      </div>
+      <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Spending Eras: When Your Monthly Cost Changed for Good</h2>
+            <span class="card-hint">Each step is a level your cost settled at — click a month to inspect it</span>
+          </div>
+          <div id="chart-eras" class="chart-box" style="min-height:330px;"></div>
+        </div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Payee Galaxy: Who You Pay, by Habit</h2>
+            <span class="card-hint">Right = paid recently · up = paid in more months · bigger = more money — click a payee</span>
+          </div>
+          <div id="chart-payees" class="chart-box" style="min-height:380px;"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Unusual Payments to Double-Check</h2>
+            <span class="card-hint">Score 0–100: how far a payment sits from your normal pattern — click a row</span>
+          </div>
+          <div class="table-wrap" style="max-height:380px;"><table id="table-unusual"><thead><tr><th>Date</th><th>Payment</th><th>Why it stands out</th><th class="num">Score</th><th class="num">Amount</th></tr></thead><tbody></tbody></table></div>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Model Contest: Which Forecast Was Closest</h2>
+            <span class="card-hint">Average monthly miss on months the models had not seen · “Better by” compares with the best simple guess</span>
+          </div>
+          <div class="table-wrap" style="max-height:360px;"><table id="table-models"><thead><tr><th>Model</th><th class="num">Spending miss</th><th class="num">Better by</th><th class="num">Income miss</th><th class="num">Better by</th></tr></thead><tbody></tbody></table></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Monthly Set-Aside for Big Irregular Costs</h2>
+            <span class="card-hint">Put this much away each month so large yearly costs do not hit one salary</span>
+          </div>
+          <div class="table-wrap" style="max-height:360px;"><table id="table-sinking"><thead><tr><th>Category</th><th class="num">Per month</th><th class="num">Per year</th><th>Biggest month</th><th class="num">In that month</th></tr></thead><tbody></tbody></table></div>
+        </div>
+      </div>
+    </section>
+
     <section id="tab-forecast" class="tab-panel">
       <div class="print-section-title">4. ML, Forecasting, Credit Card Health &amp; Diagnostics</div>
       <div class="slider-bar">
@@ -392,9 +497,9 @@
           <input type="range" id="fc-inc-delta" min="-30" max="30" value="0" step="1" />
           <span id="fc-inc-val" class="badge">0%</span>
         </div>
-        <label class="toggle-chip" title="Cap extreme one-off spikes (e.g. property payments) so living-expense forecasts stay realistic">
+        <label class="toggle-chip" title="Limit extreme one-off payments (such as property) so the forecast reflects normal months">
           <input type="checkbox" id="fc-robust" checked />
-          Outlier-Robust ML
+          Ignore One-Off Spikes
         </label>
         <button id="fc-reset" class="btn btn-ghost">Reset</button>
       </div>
@@ -442,13 +547,16 @@
         </div>
       </div>
 
-      <div id="fc-kpis" class="kpi-grid"></div>
+      <div class="card kpi-card">
+        <div class="card-header"><h2 class="card-title">Key Figures: Forecast</h2></div>
+        <div id="fc-kpis" class="kpi-grid"></div>
+      </div>
 
       <div class="grid-2">
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title">Holt-Winters + Monte Carlo Cash Flow Forecast</h2>
-            <span id="hw-accuracy-badge" class="badge">Backtest MAPE</span>
+            <h2 class="card-title">Income &amp; Spending Forecast (Best of 8 Models)</h2>
+            <span id="hw-accuracy-badge" class="badge">Tested accuracy</span>
           </div>
           <div id="chart-forecast" class="chart-box"></div>
         </div>
@@ -536,7 +644,10 @@
 
     <section id="tab-insights" class="tab-panel">
       <div class="print-section-title">5. Insights, Pareto 80/20 &amp; Accounts</div>
-      <div id="insight-cards" class="insight-grid"></div>
+      <div class="card kpi-card">
+        <div class="card-header"><h2 class="card-title">Key Figures: Insights</h2></div>
+        <div id="insight-cards" class="insight-grid"></div>
+      </div>
       <div class="card">
         <div class="card-header">
           <h2 class="card-title">Debt Return Loyalty, Money Leaks &amp; Luxury Audit (Live Model)</h2>
@@ -581,14 +692,14 @@
             <h2 class="card-title">Pareto 80/20 Expense Concentration (D3 Cumulative Curve)</h2>
             <span class="card-hint">Bars = spend · Amber line = cumulative % · Dashed = 80%</span>
           </div>
-          <div id="chart-pareto" class="chart-box" style="min-height: 320px;"></div>
+          <div id="chart-pareto" class="chart-box" style="min-height: 330px;"></div>
         </div>
         <div class="card">
           <div class="card-header">
             <h2 class="card-title">Transaction Size Distribution (D3 Dual-Axis Histogram)</h2>
-            <span class="card-hint">Blue bars = transaction count · Amber line = total ₹ spend per bucket</span>
+            <span class="card-hint">Blue bars = transaction count · Amber line = total spend per bucket</span>
           </div>
-          <div id="chart-tx-hist" class="chart-box" style="min-height: 320px;"></div>
+          <div id="chart-tx-hist" class="chart-box" style="min-height: 330px;"></div>
         </div>
       </div>
       <div class="card">
@@ -645,7 +756,7 @@
           <span class="card-hint">Assets step up (green) · Credit Card Debt steps down (red) · Final bar = Net Worth — click any bar or row</span>
         </div>
         <div class="drill-split">
-          <div id="chart-accounts-bar" class="chart-box" style="min-height: 320px;"></div>
+          <div id="chart-accounts-bar" class="chart-box" style="min-height: 330px;"></div>
           <div class="table-wrap" style="max-height: 340px;">
             <table id="table-active-accounts">
               <thead>
@@ -689,7 +800,10 @@
 
     <section id="tab-loans" class="tab-panel">
       <div class="print-section-title">Loan Expenditure &amp; Utilization ML Analytics</div>
-      <div id="loan-kpis" class="kpi-grid"></div>
+      <div class="card kpi-card">
+        <div class="card-header"><h2 class="card-title">Key Figures: Loans</h2></div>
+        <div id="loan-kpis" class="kpi-grid"></div>
+      </div>
       <div class="grid-2">
         <div class="card">
           <div class="card-header">
@@ -720,6 +834,22 @@
             <span class="card-hint">Click any borrower bubble to inspect their Loan Ledger</span>
           </div>
           <div id="chart-loan-clusters" class="chart-box" style="min-height:320px;"></div>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">EMI Countdown: What Ends and When</h2>
+            <span class="card-hint">Estimated from the amounts and dates in your records</span>
+          </div>
+          <div class="table-wrap" style="max-height:360px;"><table id="table-emi"><thead><tr><th>Loan</th><th>Status</th><th class="num">EMI</th><th class="num">Paid so far</th><th class="num">Total paid</th><th>Likely end</th></tr></thead><tbody></tbody></table></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Lending Tide: How Lent Money Comes Back</h2>
+            <span class="card-hint">The curve is your own history of repayments</span>
+          </div>
+          <div id="chart-lending" class="chart-box" style="min-height:300px;"></div><div class="table-wrap" style="max-height:230px;"><table id="table-lending"><thead><tr><th>Person</th><th class="num">Still out</th><th class="num">Oldest (days)</th><th class="num">Chance in 1 yr</th><th class="num">Likely in 1 yr</th></tr></thead><tbody></tbody></table></div>
         </div>
       </div>
     </section>
@@ -772,7 +902,26 @@
 
     <section id="tab-family" class="tab-panel">
       <div class="print-section-title">Family Care &amp; Support Evidence Report</div>
-      <div id="family-kpis" class="kpi-grid"></div>
+      <div class="card kpi-card">
+        <div class="card-header"><h2 class="card-title">Key Figures: Family Care</h2></div>
+        <div id="family-kpis" class="kpi-grid"></div>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Circle of Care</h2>
+            <span class="card-hint">Closer = more recent · bigger = more support · lit ticks = months with support · dashed = supported earlier</span>
+          </div>
+          <div id="chart-care-circle" class="chart-box" style="min-height:390px;"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Care Outlook: Next 12 Months</h2>
+            <span class="card-hint">Blue = support so far · pink = expected, with its likely range</span>
+          </div>
+          <div id="chart-care-outlook" class="chart-box" style="min-height:390px;"></div>
+        </div>
+      </div>
       <div id="family-loan-banner" class="card" style="padding:12px 16px;">
         <div class="card-header" style="margin-bottom:6px;">
           <h2 id="fam-focus-title" class="card-title">Primary Member — Financial Support &amp; Loan Transparency Summary</h2>
@@ -890,7 +1039,33 @@
 
     <section id="tab-eq" class="tab-panel">
       <div class="print-section-title">Emotional Quotient (EQ), Values, Family Care &amp; Purpose</div>
-      <div id="eq-kpis" class="kpi-grid"></div>
+      <div class="card kpi-card">
+        <div class="card-header"><h2 class="card-title">Key Figures: Values &amp; EQ</h2></div>
+        <div id="eq-kpis" class="kpi-grid"></div>
+      </div>
+      <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">What Your Money Says About Your Purpose</h2>
+            <span class="card-hint">A reflection on 12 months of choices, not a verdict on you</span>
+          </div>
+          <div id="purpose-text"></div>
+        </div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Values Constellation</h2>
+            <span class="card-hint">Bigger star = more of your chosen money · dotted line = values that rise and fall together</span>
+          </div>
+          <div id="chart-values-sky" class="chart-box" style="min-height:400px;"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">100 Tiles of Your Income</h2>
+            <span class="card-hint">Tiles outlined in red were not covered by income</span>
+          </div>
+          <div id="chart-hundred" class="chart-box" style="min-height:400px;"></div>
+        </div>
+      </div>
       <div class="card">
         <div class="card-header">
           <h2 class="card-title">Did You Prove the Worth of Your Salary &amp; Take Care of Your People?</h2>
@@ -901,11 +1076,43 @@
       <div class="grid-2">
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title">5-Pillar Emotional Quotient Radar (D3 Polar Radar)</h2>
-            <span class="card-hint">Family Care · Social/Dharma · Spiritual · Wealth Building · Self-Care</span>
+            <h2 class="card-title">Money EQ Radar: Five Skills</h2>
+            <span class="card-hint">Each skill is measured from how you handle money, 0–100</span>
           </div>
           <div id="chart-eq-radar" class="chart-box" style="min-height:350px;"></div>
         </div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Money EQ: Evidence and Next Step</h2>
+            <span class="card-hint">How each skill was measured and the one habit that would raise it</span>
+          </div>
+          <div class="table-wrap" style="max-height:420px;"><table id="table-eq-skills"><thead><tr><th>Skill</th><th class="num">Score</th><th>What your records show</th><th>Next step</th></tr></thead><tbody></tbody></table></div>
+        </div>
+      </div>
+      <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Life Chapters River</h2>
+            <span class="card-hint">The stream is where your money went · each band is a chapter your data splits into</span>
+          </div>
+          <div id="chart-life-river" class="chart-box" style="min-height:420px;"></div>
+        </div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Life Spiral</h2>
+            <span class="card-hint">One turn is one year, from the centre outwards · thicker = busier month · colour = the value that led — click a month</span>
+          </div>
+          <div id="chart-life-spiral" class="chart-box" style="min-height:440px;"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Rhythm of Your Values</h2>
+            <span class="card-hint">One dot per month · bigger = a stronger month for that value</span>
+          </div>
+          <div id="chart-value-rhythm" class="chart-box" style="min-height:440px;"></div>
+        </div>
+      </div>
+      <div class="grid-2">
         <div class="card">
           <div class="card-header">
             <h2 class="card-title">Taking Care of Your People (D3 Family Care Breakdown)</h2>
@@ -913,8 +1120,6 @@
           </div>
           <div id="chart-eq-family" class="chart-box" style="min-height:350px;"></div>
         </div>
-      </div>
-      <div class="grid-2">
         <div class="card">
           <div class="card-header">
             <h2 class="card-title">Social Service, Dharma &amp; Religious Devotion (D3 Bar Chart)</h2>
@@ -922,6 +1127,7 @@
           </div>
           <div id="chart-eq-social" class="chart-box" style="min-height:310px;"></div>
         </div>
+      </div>
         <div class="card">
           <div class="card-header">
             <h2 class="card-title">Values &amp; Purpose Over Time (D3 Multi-Year Stacked Area)</h2>
@@ -929,12 +1135,14 @@
           </div>
           <div id="chart-eq-yearly" class="chart-box" style="min-height:310px;"></div>
         </div>
-      </div>
     </section>
 
     <section id="tab-coach" class="tab-panel">
       <div class="print-section-title">Personalized Self-Improvement Roadmap</div>
-      <div id="coach-kpis" class="kpi-grid"></div>
+      <div class="card kpi-card">
+        <div class="card-header"><h2 class="card-title">Key Figures: Improvement Plan</h2></div>
+        <div id="coach-kpis" class="kpi-grid"></div>
+      </div>
       <div class="grid-2">
         <div class="card">
           <div class="card-header">
@@ -945,8 +1153,8 @@
         </div>
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title">Action Priority Matrix: Effort vs. Annual ₹ Impact (D3 Bubble Chart)</h2>
-            <span class="card-hint">Top-left bubbles = Quickest Wins (low effort, highest ₹/year gain)</span>
+            <h2 class="card-title">Action Priority Matrix: Effort vs. Annual Impact (D3 Bubble Chart)</h2>
+            <span class="card-hint">Top-left bubbles = Quickest Wins (low effort, highest yearly gain)</span>
           </div>
           <div id="chart-coach-matrix" class="chart-box" style="min-height:330px;"></div>
         </div>
@@ -985,7 +1193,24 @@
 
     <section id="tab-cfp" class="tab-panel">
       <div class="print-section-title">CFP Private Wealth Advisory Report</div>
-      <div id="cfp-kpis" class="kpi-grid"></div>
+      <div class="card kpi-card">
+        <div class="card-header"><h2 class="card-title">Key Figures: Wealth Advisory</h2></div>
+        <div id="cfp-kpis" class="kpi-grid"></div>
+      </div>
+      <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Your Adviser's Plan, in Order</h2>
+            <span class="card-hint">Ranked by urgency and by what each step is worth</span>
+          </div>
+          <div id="advisor-plan"></div>
+        </div>
+      <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Closing the Monthly Gap</h2>
+            <span class="card-hint">Red = where you are heading · blue = what each step gives back · last bar = where you end up</span>
+          </div>
+          <div id="chart-gap-bridge" class="chart-box" style="min-height:260px;"></div>
+        </div>
       <div class="grid-2">
         <div class="card">
           <div class="card-header">
@@ -1009,6 +1234,51 @@
         </div>
         <div id="cfp-memo"></div>
       </div>
+    </section>
+
+    <section id="tab-investing" class="tab-panel">
+      <div class="print-section-title">Investment Review</div>
+      <div class="card kpi-card"><div class="card-header"><h2 class="card-title">Key Figures: Investment Review</h2></div><div id="inv-kpis" class="kpi-grid"></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">An Honest Look at Your Investments</h2><span class="card-hint">Decisions are judged here, not you</span></div><div id="inv-verdict"></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">In and Out: Every Year of Investing</h2><span class="card-hint">Above the line: put in · below the line: taken out</span></div><div id="chart-inv-years" class="chart-box" style="min-height:340px;"></div></div>
+      <div class="grid-2">
+        <div class="card"><div class="card-header"><h2 class="card-title">Race Against a Deposit: Yearly Returns</h2><span class="card-hint">Only what can be measured</span></div><div id="chart-inv-returns" class="chart-box" style="min-height:340px;"></div></div>
+        <div class="card"><div class="card-header"><h2 class="card-title">Where the Money Sits</h2><span class="card-hint">What is still inside, at what you paid or the value you entered</span></div><div id="chart-inv-mix" class="chart-box" style="min-height:340px;"></div></div>
+      </div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Pulse of Your Funds: Buying and Selling</h2><span class="card-hint">Each side has its own scale, so that small months stay visible</span></div><div id="chart-inv-pulse" class="chart-box" style="min-height:300px;"></div></div>
+      <div class="grid-2">
+        <div class="card"><div class="card-header"><h2 class="card-title">Where Sold Funds Went</h2><span class="card-hint">What else happened in the quarters with fund sales</span></div><div id="chart-inv-sales" class="chart-box" style="min-height:300px;"></div></div>
+        <div class="card"><div class="card-header"><h2 class="card-title">Who Gets Your Income First</h2><span class="card-hint">Lenders or your own future · values above 70% are cut off and labelled</span></div><div id="chart-inv-lenders" class="chart-box" style="min-height:300px;"></div></div>
+      </div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Family Ledger: Who Owes Whom</h2><span class="card-hint">Above the line they owe you, below it you owe them · dashed: the running repayment plan</span></div><div id="chart-inv-people" class="chart-box" style="min-height:340px;"></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">People, Instalments, and Payments You Passed On</h2><span class="card-hint">Read from the person, amount, and note of every entry</span></div><div class="table-wrap"><table id="table-inv-people"><thead><tr><th>Person</th><th class="num">Balance</th><th class="num">Regular instalment</th><th>Paid back by</th><th class="num">Newly lent, 12 months</th><th>Paid for them and returned</th></tr></thead><tbody></tbody></table></div></div>
+      <div class="grid-2">
+        <div class="card"><div class="card-header"><h2 class="card-title">Investor Habit Rings</h2><span class="card-hint">A full ring is 100</span></div><div id="chart-inv-habits" class="chart-box" style="min-height:340px;"></div></div>
+        <div class="card"><div class="card-header"><h2 class="card-title">Ten Years, Two Habits</h2><span class="card-hint">An illustration, not a promise</span></div><div id="chart-inv-path" class="chart-box" style="min-height:330px;"></div></div>
+      </div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Every Investment and Its Result</h2></div><div class="table-wrap"><table id="table-inv-holdings"><thead><tr><th>Investment</th><th class="num">Put in</th><th class="num">Came back</th><th class="num">Worth today</th><th class="num">Return a year</th><th class="num">Against a deposit</th><th>Status</th></tr></thead><tbody></tbody></table></div><div id="inv-values" class="purpose-picker"></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Mistakes and How to Fix Them</h2></div><div class="table-wrap"><table id="table-inv-mistakes"><thead><tr><th>What happened</th><th>Weight</th><th>What your records show</th><th>What it costs</th><th>The rule from now on</th></tr></thead><tbody></tbody></table></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Your Repair Plan</h2><span class="card-hint">In this order</span></div><div id="inv-steps"></div></div>
+    </section>
+
+    <section id="tab-separation" class="tab-panel">
+      <div class="print-section-title">Life Since the Separation</div>
+      <div class="card kpi-card"><div class="card-header"><h2 class="card-title">Key Figures: Life Since the Separation</h2></div><div id="sep-kpis" class="kpi-grid"></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Looking Back, Gently</h2><span class="card-hint">What changed, what held, and what to keep apart</span></div><div id="sep-letter"></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Two Lives, One Line: Monthly Living Cost</h2><span class="card-hint">Without EMIs · click a month to see its payments</span></div><div id="chart-sep-line" class="chart-box" style="min-height:350px;"></div></div>
+      <div class="grid-2">
+        <div class="card"><div class="card-header"><h2 class="card-title">Where Life Moved: Spending by Area</h2><span class="card-hint">Monthly average before and after</span></div><div id="chart-sep-shift" class="chart-box" style="min-height:430px;"></div></div>
+        <div class="card"><div class="card-header"><h2 class="card-title">Life Rose: What Your Money Is For</h2><span class="card-hint">Share of living money, before and now</span></div><div id="chart-sep-wheel" class="chart-box" style="min-height:430px;"></div></div>
+      </div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Health Heartbeat: You and Your Family</h2><span class="card-hint">Every beat is a month with medical payments · a taller beat costs more</span></div><div id="chart-sep-health" class="chart-box" style="min-height:390px;"></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Where You Spend More, and Where Less</h2><span class="card-hint">Monthly averages, with a check whether the change is lasting</span></div><div class="table-wrap"><table id="table-sep-cats"><thead><tr><th>Category</th><th class="num">Before</th><th class="num">After</th><th class="num">Latest 12 months</th><th>What it is</th><th>Largest payment since then</th></tr></thead><tbody></tbody></table></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">What Carried You: Days of Strength</h2><span class="card-hint">A bigger circle means more days in that quarter</span></div><div id="chart-sep-recovery" class="chart-box" style="min-height:300px;"></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Getting Around: Cab and Auto or Public Transport</h2><span class="card-hint">City rides per month · KSRTC, trains, and trips to other towns are left out</span></div><div id="chart-sep-rides" class="chart-box" style="min-height:320px;"></div></div>
+      <div class="grid-2">
+        <div class="card"><div class="card-header"><h2 class="card-title">Where a Month Goes: Before and After</h2><span class="card-hint">Average month in three periods</span></div><div id="chart-sep-money" class="chart-box" style="min-height:300px;"></div></div>
+        <div class="card"><div class="card-header"><h2 class="card-title">The Case, Step by Step</h2><span class="card-hint">Everything paid so far</span></div><div id="chart-sep-legal" class="chart-box" style="min-height:300px;"></div></div>
+      </div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Next Steps for You and Your Family</h2><span class="card-hint">One at a time is enough</span></div><div id="sep-steps"></div></div>
     </section>
 
     <section id="tab-gallery" class="tab-panel">
@@ -1064,7 +1334,7 @@
           <h2 class="card-title">100% Share of Wallet Over Time (D3 Normalized Stacked Area)</h2>
           <span class="card-hint">Shows how your budget proportions shifted from 2013–2026 independent of total spend</span>
         </div>
-        <div id="chart-norm-share" class="chart-box" style="min-height: 320px;"></div>
+        <div id="chart-norm-share" class="chart-box" style="min-height: 330px;"></div>
       </div>
       <div class="card">
         <div class="card-header">
@@ -1103,6 +1373,7 @@
           </thead>
           <tbody></tbody>
         </table>
+        <button id="drawer-more" type="button" class="btn btn-ghost drawer-more" hidden>Load more</button>
       </div>
     </div>
   </aside>
@@ -1161,11 +1432,19 @@
   </div>
 
   <div id="tooltip" class="d3-tooltip"></div>
-  <script src="/static/app.js?v=20261222"></script>
-  <script src="/static/deep_tabs.js?v=20261222"></script>
-  <script src="/static/family_savings_tabs.js?v=20261222"></script>
-  <script src="/static/generic_import.js?v=20261222"></script>
-  <script src="/static/panel_export.js?v=20261222"></script>
+  <script src="/static/app.js?v=20270107"></script>
+  <script src="/static/deep_tabs.js?v=20270107"></script>
+  <script src="/static/family_savings_tabs.js?v=20270107"></script>
+  <script src="/static/predict_tab.js?v=20270107"></script>
+  <script src="/static/purpose_tabs.js?v=20270107"></script>
+<script src="/static/separation_tab.js?v=20270107"></script>
+<script src="/static/investing_tab.js?v=20270107"></script>
+  <script src="/static/advisor_notes.js?v=20270107"></script>
+  <script src="/static/panel_guide.js?v=20270107"></script>
+  <script src="/static/print_layout.js?v=20270107"></script>
+  <script src="/static/generic_import.js?v=20270107"></script>
+  <script src="/static/panel_export.js?v=20270107"></script>
+  <script src="/static/page_export.js?v=20270107"></script>
 </body>
 </html>
 
