@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import json
+import math
+import re
 from dataclasses import asdict, dataclass, field
+from datetime import date
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +26,37 @@ CURRENCY_PRESETS: dict[str, dict[str, str]] = {
 
 DEFAULT_TRANSFER_CATEGORIES = ["transfer", "internal transfer", "credit card payment", "cc payment", "self transfer"]
 DEFAULT_LOAN_CATEGORIES = ["loan to", "loan from"]
+# Bank/EMI borrowing: money received is capital (never income); repayments stay in the operating budget.
+DEFAULT_FINANCING_CATEGORIES = ["loan", "bank loan", "personal loan", "home loan", "car loan", "education loan", "gold loan"]
+# Inflows in these categories are always income, even when the category is mostly used for spending.
+DEFAULT_INCOME_CATEGORIES = ["gift"]
+CATCH_ALL_CATEGORIES = frozenset({"", "uncategorized", "other", "others", "misc", "miscellaneous", "general", "unknown"})
+EARNED_KEYWORDS = ("salary", "income", "interest", "dividend", "bonus", "gratuity", "wage", "payroll")
+# Single source of truth for cross-module category tags (ml_engine, deep_insights, family_insights).
+# Wealth and discretionary spend are NOT tags: they come from classify_pillar().
+DEFAULT_CATEGORY_TAGS: dict[str, list[str]] = {
+    "leak": ["internet payment loses", "transaction fee", "late fee", "finance charge", "penalty", "fine", "bank interest", "loan interest", "credit card interest", "bank charge", "money loss"],
+    "obligation": ["loan", "divorce", "marriage", "tax", "emi", "debt"],
+    "religious": ["homa", "pooja", "temple", "pilgrimage", "religious", "seva"],
+    "social": ["dharma", "charity", "donation", "gift", "help", "social"],
+    "family": ["family", "parents", "father's business", "pavithra", "amogha", "shwetha", "geetha", "marriage", "home needs", "household", "health insurance", "term insurance"],
+    "fixed": ["household", "family", "loan", "emi", "lic", "insurance", "medical", "internet", "home needs", "education", "utilities", "parents", "pavithra", "amogha", "shwetha"],
+}
+# What spending says about values, checked in this order. Anything else in the Savings pillar is "Security & Future".
+DEFAULT_VALUE_KEYWORDS: dict[str, list[str]] = {
+    "Responsibility": ["loan", "emi", "debt", "tax", "divorce", "late fee", "penalty", "bank charge", "bank interest", "internet payment loses", "transaction fee", "money loss"],
+    "Security & Future": ["insurance", "lic"],
+    "Faith & Devotion": ["homa", "pooja", "temple", "pilgrimage", "religious", "seva", "church", "mosque", "gurudwara"],
+    "Generosity & Dharma": ["dharma", "charity", "donation", "gift", "treat", "help", "social"],
+    "Health": ["medical", "health", "gym", "fitness", "doctor", "pharmacy", "hospital"],
+    "Family & People": ["family", "parents", "father", "mother", "marriage", "wedding", "child", "kids", "pavithra", "amogha", "shwetha", "geetha", "adithya", "govardhan", "yogi"],
+    "Learning & Growth": ["book", "course", "education", "learning", "training", "school", "tuition"],
+    "Joy & Experiences": ["trip", "travel", "vacation", "movie", "entertainment", "party", "dining", "hotel", "shopping", "gadget", "ornament", "jewel", "outside food", "restaurant", "hobby", "music"],
+    "Home & Living": ["household", "home", "house", "rent", "grocer", "utilities", "electricity", "internet", "mobile", "transport", "fuel", "vehicle", "repair", "maintenance", "office"],
+}
+# Life events that charts may show but written narratives must never bring up.
+DEFAULT_QUIET_TOPICS = ["divorce", "legal", "funeral", "bribe"]
+INR_PER_FOREIGN_UNIT = 50.0  # Advice thresholds are tuned in INR; other presets divide by this (₹500 ≈ $10).
 DEFAULT_PILLAR_KEYWORDS: dict[str, list[str]] = {
     "Savings": ["investment", "chit", "father's business", "saving", "mutual", "stock", "fd", "ppf", "nps", "lic", "401k", "ira", "etf", "sip"],
     "Luxury": ["trip", "shopping", "gadget", "ornament", "entertainment", "movie", "party", "dining", "vacation", "hotel", "jewel", "luxury", "travel"],
@@ -47,6 +82,63 @@ DEFAULT_SAVINGS_TARGETS: dict[str, Any] = {
 }
 
 
+@lru_cache(maxsize=2048)
+def keyword_pattern(keyword: str) -> re.Pattern[str]:
+    """Compile a word-anchored matcher.
+
+    Keywords of up to 4 characters match whole words only (plural allowed), so "lic" matches "LIC Premium"
+    but not "Policy" or "Public". Longer keywords match from the start of a word ("jewel" -> "Jewellery").
+    """
+    kw = keyword.strip().lower()
+    tail = r"(?:e?s)?(?!\w)" if len(kw) <= 4 else ""
+    return re.compile(rf"(?<!\w){re.escape(kw)}{tail}", re.IGNORECASE)
+
+
+def matches_any(text: str, keywords: list[str] | tuple[str, ...]) -> bool:
+    return any(keyword_pattern(k).search(text) for k in keywords if k.strip())
+
+
+def _group_indian(n: int) -> str:
+    s = str(n)
+    if len(s) <= 3:
+        return s
+    head, tail = s[:-3], s[-3:]
+    parts = []
+    while head:
+        parts.insert(0, head[-2:])
+        head = head[:-2]
+    return ",".join([*parts, tail])
+
+
+# Words on a payment that show that a trip was a pilgrimage, and well-known places of pilgrimage.
+TRIP_WORDS = ("trip", "travel", "vacation", "holiday")
+DEVOTION_WORDS = (
+    "temple", "pooja", "puja", "homa", "hundi", "kanike", "dakshina", "seva", "guru", "guruji", "ashram", "ashrama", "mutt", "mandir", "mandira", "swamy", "devi", "sri rama", "bhagavanta",
+    "vedike", "archane", "abhisheka", "prasada", "darshan", "yathra", "yatra", "pilgrimage", "piligrimage", "church", "mosque", "dargah", "gurudwara", "flowers", "coconut", "kumkum",
+    "kashi", "sringeri", "horanadu", "kollur", "kukke", "dharmasthala", "puttaparthi", "tirupati", "belaguru", "hariharapura", "mahadeshwara", "divine park", "devine park", "mullayyana",
+)
+
+
+def clean_meanings(raw: Any, values: dict[str, Any]) -> list[dict[str, Any]]:
+    """Rules such as {"contains": ["temple town"], "categories": ["Trip"], "except": [], "near": "", "value": "Faith & Devotion", "care": false}.
+
+    contains/except: text in the description or payee. categories: exact names. near: only within two days of a payment
+    with this text. care: treatment, shown on its own on Life Since the Separation.
+    """
+    def texts(rule: dict[str, Any], key: str) -> list[str]:
+        items = rule.get(key)
+        return [str(x).strip().lower() for x in items if str(x).strip()] if isinstance(items, list) else []
+
+    out = []
+    for rule in raw if isinstance(raw, list) else []:
+        if isinstance(rule, dict) and rule.get("value") in values and (texts(rule, "contains") or texts(rule, "categories")):
+            out.append({
+                "contains": texts(rule, "contains"), "categories": texts(rule, "categories"), "except": texts(rule, "except"),
+                "near": str(rule.get("near") or "").strip().lower(), "value": rule["value"], "care": bool(rule.get("care")),
+            })
+    return out
+
+
 @dataclass
 class FinanceProfile:
     profile_name: str = "BudgetPulse Default (INR)"
@@ -57,6 +149,17 @@ class FinanceProfile:
     compact_style: str = "indian"
     transfer_categories: list[str] = field(default_factory=lambda: list(DEFAULT_TRANSFER_CATEGORIES))
     loan_categories: list[str] = field(default_factory=lambda: list(DEFAULT_LOAN_CATEGORIES))
+    financing_categories: list[str] = field(default_factory=lambda: list(DEFAULT_FINANCING_CATEGORIES))
+    income_categories: list[str] = field(default_factory=lambda: list(DEFAULT_INCOME_CATEGORIES))
+    category_tags: dict[str, list[str]] = field(default_factory=lambda: {k: list(v) for k, v in DEFAULT_CATEGORY_TAGS.items()})
+    value_keywords: dict[str, list[str]] = field(default_factory=lambda: {k: list(v) for k, v in DEFAULT_VALUE_KEYWORDS.items()})
+    quiet_topics: list[str] = field(default_factory=lambda: list(DEFAULT_QUIET_TOPICS))
+    life_values: list[str] = field(default_factory=list)  # The three values the user says matter most, in order.
+    # What payments really are, when the category cannot say it. First match wins; see clean_meanings().
+    meanings: list[dict[str, Any]] = field(default_factory=list)
+    life_event: dict[str, str] = field(default_factory=dict)  # {"date": "YYYY-MM-DD", "person": name}; private, set on the page.
+    undelivered: list[str] = field(default_factory=list)  # Investments that were paid for but never handed over.
+    investment_values: dict[str, float] = field(default_factory=dict)  # Investment name -> what it is worth today, entered by the user.
     pillar_keywords: dict[str, list[str]] = field(default_factory=lambda: {k: list(v) for k, v in DEFAULT_PILLAR_KEYWORDS.items()})
     category_overrides: dict[str, str] = field(default_factory=dict)
     family_members: list[dict[str, Any]] = field(default_factory=lambda: [dict(m, keywords=list(m["keywords"])) for m in DEFAULT_FAMILY_MEMBERS])
@@ -70,6 +173,42 @@ class FinanceProfile:
             return "loan"
         return "income" if amount >= 0 else "expense"
 
+    def is_financing(self, category: str) -> bool:
+        return category.strip().lower() in {x.strip().lower() for x in self.financing_categories}
+
+    def classify_inflow(self, category: str, is_spending_category: bool) -> str:
+        """Classify a positive operating amount as income, capital, or refund.
+
+        capital: borrowed money or withdrawn savings/investments (never income).
+        refund:  money coming back in a category that is mostly spending (reduces that spending).
+        """
+        c = category.strip().lower()
+        if c in {x.strip().lower() for x in self.income_categories}:
+            return "income"
+        if self.is_financing(category):
+            return "capital"
+        if matches_any(c, EARNED_KEYWORDS):
+            return "income"
+        if self.classify_pillar(category) == "Savings":
+            return "capital"
+        if is_spending_category and c not in CATCH_ALL_CATEGORIES:
+            return "refund"
+        return "income"
+
+    def has_tag(self, category: str, tag: str) -> bool:
+        return matches_any(category, self.category_tags.get(tag, []))
+
+    def classify_value(self, category: str, pillar: str) -> str:
+        """Map a category to the life value it expresses; unmatched spending is "Everyday Self"."""
+        for value, keywords in self.value_keywords.items():
+            if matches_any(category, keywords):
+                return value
+        return "Security & Future" if pillar == "Savings" else "Everyday Self"
+
+    def scaled(self, inr_value: float) -> float:
+        """Convert an INR-tuned advice threshold to a sensible figure in the active currency."""
+        return inr_value if self.currency_code == "INR" else inr_value / INR_PER_FOREIGN_UNIT
+
     def classify_pillar(self, category: str) -> str:
         c_clean = category.strip()
         if c_clean in self.category_overrides:
@@ -79,12 +218,14 @@ class FinanceProfile:
             if k.strip().lower() == c:
                 return v
         for pillar in ("Savings", "Luxury", "Wants"):
-            if any(kw.strip().lower() in c for kw in self.pillar_keywords.get(pillar, []) if kw.strip()):
+            if matches_any(c, self.pillar_keywords.get(pillar, [])):
                 return pillar
         return "Needs"
 
     def format_money(self, value: float) -> str:
-        return f"{'-' if value < 0 else ''}{self.currency_symbol}{abs(value):,.0f}"
+        n = int(round(abs(value)))
+        digits = _group_indian(n) if self.compact_style == "indian" else f"{n:,}"
+        return f"{'-' if value < 0 and n else ''}{self.currency_symbol}{digits}"
 
     def tx_size_buckets(self) -> list[tuple[str, float, float]]:
         s = self.currency_symbol
@@ -109,9 +250,17 @@ class FinanceProfile:
         for k in ("profile_name", "active_source", "currency_code", "currency_symbol", "locale", "compact_style"):
             if raw.get(k):
                 setattr(base, k, str(raw[k]))
-        for list_k in ("transfer_categories", "loan_categories"):
+        for list_k in ("transfer_categories", "loan_categories", "financing_categories", "income_categories", "life_values", "quiet_topics", "undelivered"):
             if isinstance(raw.get(list_k), list):
                 setattr(base, list_k, [str(x).strip() for x in raw[list_k] if str(x).strip()])
+        if isinstance(raw.get("category_tags"), dict):
+            for tag in DEFAULT_CATEGORY_TAGS:
+                if isinstance(raw["category_tags"].get(tag), list):
+                    base.category_tags[tag] = [str(x).strip() for x in raw["category_tags"][tag] if str(x).strip()]
+        if isinstance(raw.get("value_keywords"), dict):
+            for value in DEFAULT_VALUE_KEYWORDS:
+                if isinstance(raw["value_keywords"].get(value), list):
+                    base.value_keywords[value] = [str(x).strip() for x in raw["value_keywords"][value] if str(x).strip()]
         if isinstance(raw.get("pillar_keywords"), dict):
             for p in ("Savings", "Luxury", "Wants"):
                 if isinstance(raw["pillar_keywords"].get(p), list):
@@ -130,6 +279,17 @@ class FinanceProfile:
                     })
             if cleaned_mem:
                 base.family_members = cleaned_mem
+        base.meanings = clean_meanings(raw.get("meanings"), base.value_keywords)
+        if isinstance(raw.get("life_event"), dict):
+            try:
+                day = date.fromisoformat(str(raw["life_event"].get("date") or ""))
+                base.life_event = {"date": day.isoformat(), "person": str(raw["life_event"].get("person") or "").strip()[:60]}
+            except ValueError:
+                pass  # No valid date means no event.
+        if isinstance(raw.get("investment_values"), dict):
+            for name, value in raw["investment_values"].items():
+                if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0:
+                    base.investment_values[str(name)] = float(value)
         if isinstance(raw.get("savings_targets"), dict):
             for tk in ("save_pct", "needs_pct", "wants_pct", "luxury_pct", "stepup_per_quarter_pct", "stepup_cap_pct"):
                 if tk in raw["savings_targets"]:

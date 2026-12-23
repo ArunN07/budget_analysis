@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
+import os
+import re
 import tempfile
 import threading
 import time
@@ -11,17 +14,19 @@ import webbrowser
 from datetime import date
 from pathlib import Path
 from shutil import which
-from typing import Any
-from urllib.parse import urlencode
+from typing import Annotated, Any
+from urllib.parse import urlencode, urlsplit
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from app.advisor import build_advisor_plan, build_gap_bridge, build_panel_notes
 from app.adapters import inspect_csv, normalize_csv_to_canonical
 from app.analytics import BudgetEngine
+from app.clustering import build_payee_segments
 from app.config import settings
 from app.deep_insights import (
     build_category_pros_cons,
@@ -32,19 +37,42 @@ from app.deep_insights import (
     build_timeseries_management,
 )
 from app.family_insights import build_family_care_report, build_utilization_and_savings_plan
+from app.forecasting import build_forecast, simulate
+from app.investing import build_investing
 from app.ml_engine import (
     build_behavioral_intelligence,
     build_credit_card_health,
     run_ml_analysis,
 )
+from app.png import trim_bottom
+from app.predictive import (
+    build_bill_calendar,
+    build_emi_outlook,
+    build_lending_outlook,
+    build_month_landing,
+    build_month_risk,
+    build_sinking_fund,
+    build_spending_eras,
+    build_unusual_payments,
+)
+from app.purpose import (
+    CHOICE_VALUES,
+    build_family_outlook,
+    build_hundred,
+    build_life_chapters,
+    build_life_spiral,
+    build_purpose,
+    build_values,
+)
 from app.profile import (
     CURRENCY_PRESETS,
-    IMPORTED_LEDGER_PATH,
     FinanceProfile,
     load_profile,
     save_profile,
 )
-from export_budgetpulse import FULL_EXPORT_PATH, INITIAL_BALANCES_PATH, run_smart_sync
+from app.separation import build_separation
+from app.xlsx import build_xlsx
+from export_budgetpulse import run_smart_sync
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -72,6 +100,24 @@ async def _no_cache_static(request: Request, call_next):
     return response
 
 
+# Host names this server answers to. main() adds the --host value; "*" (from --host 0.0.0.0) allows any.
+ALLOWED_HOSTS = {"127.0.0.1", "localhost", "::1"}
+_sync_lock = threading.Lock()
+
+
+@app.middleware("http")
+async def _same_origin_only(request: Request, call_next):
+    """Stop other websites from reading this ledger (DNS rebinding) or triggering writes (cross-site POST)."""
+    host = request.headers.get("host", "")
+    if "*" not in ALLOWED_HOSTS and urlsplit(f"//{host}").hostname not in ALLOWED_HOSTS:
+        return JSONResponse({"detail": "Unknown host."}, status_code=403)
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        origin = request.headers.get("origin")
+        if origin is not None and urlsplit(origin).netloc != host:
+            return JSONResponse({"detail": "Cross-site requests are not allowed."}, status_code=403)
+    return await call_next(request)
+
+
 class CsvPreviewPayload(BaseModel):
     csv_text: str
 
@@ -89,9 +135,21 @@ class ProfileUpdatePayload(BaseModel):
     profile_name: str | None = None
     transfer_categories: list[str] | None = None
     loan_categories: list[str] | None = None
+    financing_categories: list[str] | None = None
+    income_categories: list[str] | None = None
     category_overrides: dict[str, str] | None = None
     family_members: list[dict[str, Any]] | None = None
     savings_targets: dict[str, Any] | None = None
+    life_values: list[str] | None = None
+    life_event: dict[str, str] | None = None
+    investment_values: dict[str, float] | None = None
+    undelivered: list[str] | None = None
+
+
+class TablePayload(BaseModel):
+    title: str
+    headers: list[str]
+    rows: list[list[str]]
 
 
 class PanelPdfPayload(BaseModel):
@@ -99,8 +157,10 @@ class PanelPdfPayload(BaseModel):
     subtitle: str = ""
     body_html: str
     summary: str = ""
+    advice: str = ""
     theme: str = "dark"
     landscape: bool = True
+    as_html: bool = False
 
 
 def _parse_int_opt(val: str | None) -> int | None:
@@ -117,9 +177,14 @@ def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
 
 
+def _meta() -> dict[str, Any]:
+    # Without a Chrome-family browser the frontend falls back to the browser's own print window.
+    return {**engine.get_metadata(), "can_export_pdf": _find_browser_exe() is not None}
+
+
 @app.get("/api/meta")
 def api_meta() -> dict[str, Any]:
-    return engine.get_metadata()
+    return _meta()
 
 
 @app.get("/api/overview")
@@ -128,7 +193,7 @@ def api_overview(
     month: str | None = Query(default="ALL"),
     account: str | None = Query(default="ALL"),
     exclude_transfers: bool = Query(default=True),
-    exclude_loans: bool = Query(default=False),
+    exclude_loans: bool = Query(default=True),
 ) -> dict[str, Any]:
     return engine.get_overview_and_cashflow(
         year=_parse_int_opt(year),
@@ -152,7 +217,7 @@ def api_drilldown(
     account: str | None = Query(default="ALL"),
     flow: str = Query(default="expense"),
     exclude_transfers: bool = Query(default=True),
-    exclude_loans: bool = Query(default=False),
+    exclude_loans: bool = Query(default=True),
 ) -> dict[str, Any]:
     return engine.get_category_drilldown(
         year=_parse_int_opt(year),
@@ -171,7 +236,7 @@ def api_heatmap(
     month: str | None = Query(default="ALL"),
     account: str | None = Query(default="ALL"),
     exclude_transfers: bool = Query(default=True),
-    exclude_loans: bool = Query(default=False),
+    exclude_loans: bool = Query(default=True),
 ) -> dict[str, Any]:
     return engine.get_heatmap(
         year=_parse_int_opt(year),
@@ -237,12 +302,14 @@ def api_daily_expenses(
 def api_sankey(
     year: str | None = Query(default="ALL"),
     month: str | None = Query(default="ALL"),
+    account: str | None = Query(default="ALL"),
     exclude_transfers: bool = Query(default=True),
-    exclude_loans: bool = Query(default=False),
+    exclude_loans: bool = Query(default=True),
 ) -> dict[str, Any]:
     return engine.get_sankey(
         year=_parse_int_opt(year),
         month=_parse_int_opt(month),
+        account=account,
         exclude_transfers=exclude_transfers,
         exclude_loans=exclude_loans,
     )
@@ -408,6 +475,81 @@ def api_timeseries_management(
     )
 
 
+@app.get("/api/predictions")
+def api_predictions() -> dict[str, Any]:
+    """Whole-ledger predictive models. They ignore the top-bar filters because each needs the full history."""
+    fc = build_forecast(engine)
+    out: dict[str, Any] = {
+        "landing": build_month_landing(engine), "bills": build_bill_calendar(engine), "unusual": build_unusual_payments(engine), "eras": build_spending_eras(engine),
+        "payees": build_payee_segments(engine), "month_risk": build_month_risk(engine), "sinking_fund": build_sinking_fund(engine), "forecast": {"available": False},
+    }
+    if fc.get("available"):
+        sim = simulate(fc, engine.projection_base_net_worth(), 12)
+        out["forecast"] = {
+            "available": True, "method": fc["method"], "comparison": fc["comparison"], "accuracy": fc["accuracy"], "income_scores": fc["income_scores"], "expense_scores": fc["expense_scores"],
+            "component_models": fc["component_models"], "total_gap": round(sum(fc["income"][:12]) - sum(fc["expense"][:12]), 2), "total_low": round(sim["total_p10"], 2), "total_high": round(sim["total_p90"], 2),
+            "months": [{
+                "ym": fc["future_months"][i], "income": round(fc["income"][i], 2), "expense": round(fc["expense"][i], 2), "gap": round(fc["income"][i] - fc["expense"][i], 2),
+                "gap_low": round(sim["gap"][i]["p10"], 2), "gap_high": round(sim["gap"][i]["p90"], 2), "deficit_prob_pct": sim["deficit_prob"][i],
+                "components": {c: round(v[i], 2) for c, v in fc["components"].items()},
+            } for i in range(12)],
+        }
+    return out
+
+
+@app.get("/api/life-values")
+def api_life_values() -> dict[str, Any]:
+    return {
+        "values": build_values(engine), "purpose": build_purpose(engine), "chapters": build_life_chapters(engine), "spiral": build_life_spiral(engine), "hundred": build_hundred(engine),
+    }
+
+
+@app.get("/api/separation")
+def api_separation() -> dict[str, Any]:
+    return {**build_separation(engine), "people": [m["name"] for m in engine.profile.family_members]}
+
+
+@app.get("/api/investing")
+def api_investing() -> dict[str, Any]:
+    return build_investing(engine)
+
+
+@app.get("/api/family-outlook")
+def api_family_outlook() -> dict[str, Any]:
+    return build_family_outlook(engine)
+
+
+@app.get("/api/lending-emi")
+def api_lending_emi() -> dict[str, Any]:
+    return {"lending": build_lending_outlook(engine), "emi": build_emi_outlook(engine)}
+
+
+@app.get("/api/advisor-plan")
+def api_advisor_plan() -> dict[str, Any]:
+    return {"plan": build_advisor_plan(engine), "bridge": build_gap_bridge(engine)}
+
+
+@app.get("/api/advisor-notes")
+def api_advisor_notes(
+    year: str | None = Query(default="ALL"),
+    month: str | None = Query(default="ALL"),
+    account: str | None = Query(default="ALL"),
+    exclude_transfers: bool = Query(default=True),
+    exclude_loans: bool = Query(default=True),
+) -> dict[str, dict[str, str]]:
+    return build_panel_notes(engine, _parse_int_opt(year), _parse_int_opt(month), account, exclude_transfers, exclude_loans)
+
+
+@app.post("/api/export-table-xlsx")
+def api_export_table_xlsx(payload: TablePayload) -> Response:
+    """Real .xlsx workbook: opens in Excel, Numbers, and LibreOffice without a format warning."""
+    return Response(
+        content=build_xlsx(payload.title, payload.headers, payload.rows),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="table.xlsx"'},
+    )
+
+
 @app.get("/api/insights")
 def api_insights(
     year: str | None = Query(default="ALL"),
@@ -440,6 +582,7 @@ def api_transactions(
     flow: str | None = Query(default=None),
     search: str | None = Query(default=None),
     member: str | None = Query(default=None),
+    counterparty: str | None = Query(default=None),
     exclude_transfers: bool = Query(default=True),
     exclude_loans: bool = Query(default=False),
     limit: int = Query(default=200, ge=1, le=1000),
@@ -459,6 +602,7 @@ def api_transactions(
         flow=flow,
         search=search,
         member=member,
+        counterparty=counterparty,
         exclude_transfers=exclude_transfers,
         exclude_loans=exclude_loans,
         limit=limit,
@@ -467,121 +611,182 @@ def api_transactions(
 
 
 def _find_browser_exe() -> str | None:
-    candidates = [
-        # macOS
-        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-        "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
-        "/Applications/Chromium.app/Contents/MacOS/Chromium",
-        # Windows
-        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+    """Find a Chromium-family browser. BUDGET_BROWSER_PATH overrides the search."""
+    override = os.getenv("BUDGET_BROWSER_PATH")
+    if override and Path(override).exists():
+        return override
+    mac_apps = [
+        "Google Chrome.app/Contents/MacOS/Google Chrome", "Microsoft Edge.app/Contents/MacOS/Microsoft Edge", "Brave Browser.app/Contents/MacOS/Brave Browser",
+        "Chromium.app/Contents/MacOS/Chromium", "Vivaldi.app/Contents/MacOS/Vivaldi", "Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
     ]
+    win_apps = [r"Google\Chrome\Application\chrome.exe", r"Microsoft\Edge\Application\msedge.exe", r"BraveSoftware\Brave-Browser\Application\brave.exe"]
+    candidates = [root / app for app in mac_apps for root in (Path("/Applications"), Path.home() / "Applications")]
+    candidates += [Path(os.environ[var]) / app for app in win_apps for var in ("ProgramFiles", "ProgramFiles(x86)", "LocalAppData") if os.environ.get(var)]
     for path in candidates:
-        if Path(path).exists():
-            return path
-    return (
-        which("google-chrome")
-        or which("chrome")
-        or which("msedge")
-        or which("chromium")
-        or which("chromium-browser")
+        if path.exists():
+            return str(path)
+    return next((found for name in ("google-chrome", "google-chrome-stable", "chrome", "msedge", "microsoft-edge", "chromium", "chromium-browser", "brave-browser") if (found := which(name))), None)
+
+
+def _file_ends_with(path: Path, marker: bytes) -> bool:
+    if not path.exists() or path.stat().st_size < 1000:
+        return False
+    with path.open("rb") as fh:
+        fh.seek(-min(1024, path.stat().st_size), 2)
+        return marker in fh.read()
+
+
+def _pdf_page_count(data: bytes) -> int:
+    return len(re.findall(rb"/Type\s*/Page\b(?!s)", data))
+
+
+NO_BROWSER = "No Chrome, Edge, Brave, or Chromium was found to create the file."
+
+
+async def _start_browser(work_dir: Path, *args: str) -> asyncio.subprocess.Process:
+    browser = _find_browser_exe()
+    if not browser:
+        raise HTTPException(status_code=501, detail=NO_BROWSER)
+    profile_dir = work_dir / "chrome_profile"
+    profile_dir.mkdir(exist_ok=True)
+    return await asyncio.create_subprocess_exec(
+        browser,
+        "--headless=new",
+        "--disable-gpu",
+        "--no-sandbox",
+        "--disable-extensions",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--use-mock-keychain",  # macOS: never ask for the login keychain
+        "--password-store=basic",
+        "--hide-scrollbars",
+        f"--user-data-dir={profile_dir}",
+        *args,
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.DEVNULL,
     )
+
+
+async def _stop_browser(proc: asyncio.subprocess.Process, grace: float = 2) -> None:
+    if proc.returncode is None:
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(proc.wait(), timeout=grace)
+    if proc.returncode is None:
+        proc.kill()
+        await proc.wait()
+
+
+async def _render_file(work_dir: Path, args: tuple[str, ...], out: Path, end_marker: bytes, timeout: int, label: str) -> bytes:
+    """Let headless Chrome/Edge write one file, making sure the browser never outlives a timeout."""
+    out.unlink(missing_ok=True)
+    proc = await _start_browser(work_dir, *args)
+    # Chrome on macOS can keep running after writing the file, so a finished file counts as done.
+    deadline = time.monotonic() + timeout
+    while proc.returncode is None and not _file_ends_with(out, end_marker):
+        if time.monotonic() > deadline:
+            await _stop_browser(proc, grace=0)
+            raise HTTPException(status_code=504, detail=f"{label} timed out after {timeout}s.")
+        await asyncio.sleep(0.1)
+    await _stop_browser(proc)
+    if not _file_ends_with(out, end_marker):
+        raise HTTPException(status_code=500, detail=f"{label} failed: the browser did not produce a file.")
+    return out.read_bytes()
+
+
+async def _render_pdf(url: str, work_dir: Path, timeout: int, label: str, extra_args: tuple[str, ...] = ()) -> bytes:
+    out = work_dir / "output.pdf"
+    return await _render_file(work_dir, (*extra_args, "--no-pdf-header-footer", f"--print-to-pdf={out}", url), out, b"%%EOF", timeout, label)
+
+
+VIRTUAL_TIME = "--virtual-time-budget=20000"
+MAX_IMAGE_PX = 16000  # Chrome cannot draw a taller picture.
+# Width, padding below the last card (print_report.css), and (scale, canvas height in pixels) to try in this order.
+PAGE_IMAGE = (1400, 28, ((2.0, MAX_IMAGE_PX), (1.0, MAX_IMAGE_PX)))
+PANEL_IMAGE = (1050, 25, ((2.8, 3400), (2.8, MAX_IMAGE_PX), (1.5, MAX_IMAGE_PX)))
+
+
+async def _render_png(url: str, work_dir: Path, timeout: int, layout: tuple[int, int, tuple[tuple[float, int], ...]] = PAGE_IMAGE) -> bytes:
+    """Draw on a canvas that is taller than the page, then cut off the empty part.
+
+    Measuring the page first is not safe: text wraps differently between two browser runs, which cut off the last card.
+    """
+    width, margin, attempts = layout
+    png = b""
+    for scale, height in attempts:
+        out = work_dir / "output.png"
+        args = (f"--window-size={width},{int(height / scale)}", f"--force-device-scale-factor={scale}", VIRTUAL_TIME, f"--screenshot={out}", url)
+        raw = await _render_file(work_dir, args, out, b"IEND", timeout, "Page export")
+        png, empty = await asyncio.to_thread(trim_bottom, raw, int(margin * scale))
+        if empty >= margin * scale / 2:
+            break  # There is space below the last card, so the whole page is in the picture.
+    return png
+
+
+_PAGE = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+TABS = frozenset(re.findall(r'data-tab="(\w+)"', _PAGE))
+ELEMENT_IDS = frozenset(re.findall(r'\bid="([\w-]+)"', _PAGE))
+
+
+class ReportParams(BaseModel):
+    """The dashboard's filters and settings, passed on to print mode."""
+
+    year: str = "ALL"
+    month: str = "ALL"
+    account: str = "ALL"
+    exclude_transfers: bool = True
+    exclude_loans: bool = True
+    drill_viz: str = "donut"
+    drill_inc_viz: str = "donut"
+    drill_flow: str = "expense"
+    horizon: int = 12
+    expense_delta_pct: float = 0.0
+    income_delta_pct: float = 0.0
+    robust_outliers: bool = True
+    theme: str = "dark"
+    table_sorts: str = ""
+    tab: str = ""  # One tab only; empty means the whole report.
+    panel: str = ""  # Id of a chart, table, or card on that tab; empty means the whole tab.
+    part: bool = False  # Only that chart or table, not the rest of its card.
+    view: str = Field(default="", max_length=4000)  # Choices made inside the tab (see page_export.js).
+
+    def url(self, request: Request, **extra: str) -> str:
+        if self.tab and self.tab not in TABS:
+            raise HTTPException(status_code=400, detail="Unknown page.")
+        if self.panel and (not self.tab or self.panel not in ELEMENT_IDS):
+            raise HTTPException(status_code=400, detail="Unknown panel.")
+        values = {k: str(v).lower() if isinstance(v, bool) else str(v) for k, v in self.model_dump().items()}
+        values["theme"] = "light" if self.theme.strip().lower() == "light" else "dark"
+        return f"{str(request.base_url).rstrip('/')}/?{urlencode({'print_mode': '1', **values, **extra})}"
+
+    def download(self, content: bytes, ext: str, media_type: str) -> Response:
+        name = f"budgetpulse_{self.tab or 'report'}_{date.today().isoformat()}.{ext}"
+        return Response(content=content, media_type=media_type, headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @app.get("/api/export-pdf")
-async def api_export_pdf(
-    request: Request,
-    year: str = Query(default="ALL"),
-    month: str = Query(default="ALL"),
-    account: str = Query(default="ALL"),
-    exclude_transfers: bool = Query(default=True),
-    exclude_loans: bool = Query(default=True),
-    drill_viz: str = Query(default="donut"),
-    drill_inc_viz: str = Query(default="donut"),
-    drill_flow: str = Query(default="expense"),
-    horizon: int = Query(default=12),
-    expense_delta_pct: float = Query(default=0.0),
-    income_delta_pct: float = Query(default=0.0),
-    robust_outliers: bool = Query(default=True),
-    theme: str = Query(default="dark"),
-    table_sorts: str = Query(default=""),
-) -> Response:
-    browser = _find_browser_exe()
-    if not browser:
-        raise HTTPException(
-            status_code=500,
-            detail="Chrome or Edge browser not found for PDF rendering.",
-        )
-
-    theme_val = "light" if theme.strip().lower() == "light" else "dark"
-    qs = urlencode(
-        {
-            "print_mode": "1",
-            "theme": theme_val,
-            "year": year,
-            "month": month,
-            "account": account,
-            "exclude_transfers": str(exclude_transfers).lower(),
-            "exclude_loans": str(exclude_loans).lower(),
-            "drill_viz": drill_viz,
-            "drill_inc_viz": drill_inc_viz,
-            "drill_flow": drill_flow,
-            "horizon": str(horizon),
-            "expense_delta_pct": str(expense_delta_pct),
-            "income_delta_pct": str(income_delta_pct),
-            "robust_outliers": str(robust_outliers).lower(),
-            "table_sorts": table_sorts,
-        }
-    )
-    target_url = f"{str(request.base_url).rstrip('/')}/?{qs}"
-
+async def api_export_pdf(request: Request, params: Annotated[ReportParams, Query()]) -> Response:
+    """The whole report, or one page of it with ?tab=."""
+    url = params.url(request)
     with tempfile.TemporaryDirectory(prefix="bp_pdf_", ignore_cleanup_errors=True) as tmp_dir:
-        pdf_path = Path(tmp_dir) / "report.pdf"
-        profile_dir = Path(tmp_dir) / "chrome_profile"
-        profile_dir.mkdir(exist_ok=True)
-        proc = await asyncio.create_subprocess_exec(
-            browser,
-            "--headless=new",
-            "--disable-gpu",
-            "--no-sandbox",
-            "--disable-extensions",
-            f"--user-data-dir={profile_dir}",
-            "--window-size=1540,1000",
-            "--virtual-time-budget=4500",
-            "--no-pdf-header-footer",
-            f"--print-to-pdf={pdf_path}",
-            target_url,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        _, stderr = await asyncio.wait_for(proc.communicate(), timeout=90)
-        if not pdf_path.exists() or pdf_path.stat().st_size == 0:
-            raise HTTPException(
-                status_code=500,
-                detail=f"Headless PDF generation failed: {stderr.decode(errors='ignore')[:300]}",
-            )
-        pdf_bytes = pdf_path.read_bytes()
+        pdf = await _render_pdf(url, Path(tmp_dir), timeout=90, label="PDF export", extra_args=("--window-size=1540,1000", VIRTUAL_TIME))
+    return params.download(pdf, "pdf", "application/pdf")
 
-    filename = f"budgetpulse_report_{date.today().isoformat()}.pdf"
-    return Response(
-        content=pdf_bytes,
-        media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-    )
+
+@app.get("/api/export-page-png")
+async def api_export_page_png(request: Request, params: Annotated[ReportParams, Query()]) -> Response:
+    """One page as a single tall image, or one panel of it in the shape of an A4 landscape sheet."""
+    if not params.tab:
+        raise HTTPException(status_code=400, detail="Choose a page to export.")
+    url = params.url(request, image="1")
+    with tempfile.TemporaryDirectory(prefix="bp_png_", ignore_cleanup_errors=True) as tmp_dir:
+        png = await _render_png(url, Path(tmp_dir), timeout=60, layout=PANEL_IMAGE if params.panel else PAGE_IMAGE)
+    return params.download(png, "png", "image/png")
 
 
 @app.post("/api/export-panel-pdf")
 async def api_export_panel_pdf(payload: PanelPdfPayload) -> Response:
-    """Render a single chart or full table directly to a downloadable PDF via Headless Chrome/Edge."""
+    """A complete table with its notes as an A4 landscape PDF, or as a page to print when no browser can make the PDF."""
     import html as _html
-    import re as _re
-
-    browser = _find_browser_exe()
-    if not browser:
-        raise HTTPException(status_code=500, detail="Chrome or Edge browser not found for PDF rendering.")
 
     is_light = payload.theme.strip().lower() == "light"
     bg = "#f4f7fb" if is_light else "#090e1a"
@@ -591,57 +796,27 @@ async def api_export_panel_pdf(payload: PanelPdfPayload) -> Response:
     text = "#0f172a" if is_light else "#e6edf7"
     muted = "#475569" if is_light else "#8fa1c2"
     accent = "#0284c7" if is_light else "#38bdf8"
-    page_sz = "A4 landscape" if payload.landscape else "A4 portrait"
 
     safe_title = _html.escape(payload.title or "Panel Report")
     safe_sub = _html.escape(payload.subtitle or f"Generated {date.today().isoformat()}")
     summary_block = (
-        f'<div class="summary"><strong>Summary:</strong> {_html.escape(payload.summary)}</div>'
+        f'<div class="summary">{_html.escape(payload.summary)}</div>'
         if payload.summary
         else ""
     )
+    advice_block = f'<div class="advice">{_html.escape(payload.advice)}</div>' if payload.advice else ""
 
     green = "#059669" if is_light else "#10b981"
     red = "#e11d48" if is_light else "#f43f5e"
-    amber = "#d97706" if is_light else "#f59e0b"
-    violet = "#4f46e5" if is_light else "#818cf8"
-    track = "#e2e8f0" if is_light else "#1e293b"
 
-    doc_html = f"""<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8" /><style>
-      :root {{ --bg: {bg}; --bg-elev: {elev}; --card: {card_bg}; --border: {border}; --text: {text}; --muted: {muted}; --accent: {accent}; --green: {green}; --red: {red}; --amber: {amber}; --violet: {violet}; }}
-      @page {{ size: {page_sz}; margin: 0.35in; }}
+    doc_html = f"""<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8" /><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:" /><style>
+      @page {{ size: A4 landscape; margin: 0.35in; }}
       * {{ box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }}
       html, body {{ margin: 0; padding: 0; background: {bg}; color: {text}; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; font-size: 11.5px; line-height: 1.45; }}
       .wrap {{ background: {card_bg}; border: 1px solid {border}; border-radius: 12px; padding: 16px 18px; }}
       .hdr {{ display: flex; justify-content: space-between; align-items: baseline; gap: 12px; border-bottom: 1px solid {border}; padding-bottom: 9px; margin-bottom: 12px; }}
       .hdr h1 {{ margin: 0; font-size: 16px; color: {text}; }}
       .hdr .sub {{ font-size: 10.5px; color: {muted}; white-space: nowrap; }}
-      .body {{ overflow: hidden; }}
-      .body svg {{ display: block; max-width: 100% !important; max-height: 5.4in !important; width: auto !important; height: auto !important; margin: 0 auto; }}
-      .grid-2 .chart-box svg {{ max-height: 4.2in !important; }}
-      .grid-2 {{ display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }}
-      .diag-layout {{ display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 14px; align-items: start; }}
-      .insight-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-bottom: 10px; }}
-      .insight-card {{ background: {elev}; border: 1px solid {border}; border-left: 3px solid {accent}; border-radius: 8px; padding: 9px 11px; break-inside: avoid; }}
-      .insight-card.warn {{ border-left-color: {amber}; }}
-      .insight-card.good {{ border-left-color: {green}; }}
-      .insight-metric {{ font-size: 15px; font-weight: 700; margin: 3px 0; }}
-      .issue-card {{ background: {elev}; border: 1px solid {border}; border-left: 4px solid {accent}; border-radius: 8px; padding: 9px 12px; margin-bottom: 8px; break-inside: avoid; page-break-inside: avoid; }}
-      .issue-card.critical {{ border-left-color: #ef4444; background: rgba(239, 68, 68, 0.08); }}
-      .issue-card.high {{ border-left-color: {red}; }}
-      .issue-card.medium {{ border-left-color: {amber}; }}
-      .issue-card.low {{ border-left-color: {accent}; }}
-      .sev-tag {{ display: inline-block; font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; padding: 2px 7px; border-radius: 999px; margin-right: 6px; }}
-      .sev-critical {{ background: rgba(239, 68, 68, 0.18); color: {"#b91c1c" if is_light else "#fca5a5"}; }}
-      .sev-high {{ background: rgba(244, 63, 94, 0.18); color: {"#be123c" if is_light else "#fda4af"}; }}
-      .sev-medium {{ background: rgba(245, 158, 11, 0.18); color: {"#b45309" if is_light else "#fcd34d"}; }}
-      .sev-low {{ background: rgba(56, 189, 248, 0.18); color: {"#0369a1" if is_light else "#7dd3fc"}; }}
-      .pill, .badge {{ display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 700; background: rgba(56, 189, 248, 0.14); color: {accent}; margin-right: 6px; }}
-      .pillar-row {{ display: flex; align-items: center; gap: 8px; margin-top: 5px; font-size: 11px; }}
-      .pillar-bar {{ flex: 1; height: 7px; background: {track}; border-radius: 99px; overflow: hidden; }}
-      .pillar-fill {{ height: 100%; background: linear-gradient(90deg, {accent}, {green}); border-radius: 99px; }}
-      .card-hint {{ font-size: 10.5px; color: {muted}; }}
-      .table-wrap {{ max-height: none !important; overflow: visible !important; margin-bottom: 8px; }}
       table {{ width: 100%; border-collapse: collapse; font-size: 10.5px; font-variant-numeric: tabular-nums; }}
       thead {{ display: table-header-group; }}
       th {{ background: {elev}; color: {muted}; text-align: left; padding: 6px 7px; border-bottom: 2px solid {border}; font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.04em; }}
@@ -650,45 +825,30 @@ async def api_export_panel_pdf(payload: PanelPdfPayload) -> Response:
       tbody tr:nth-child(even) {{ background: {"#f8fafc" if is_light else "#0c1322"}; }}
       .num {{ text-align: right; white-space: nowrap; font-weight: 600; }}
       .neg {{ color: {red}; }}
-      .pos {{ color: {green}; }}
-      .info {{ color: {accent}; }}
-      .warn {{ color: {amber}; }}
+      .summary, .advice {{ white-space: pre-line; break-inside: avoid; }}
       .summary {{ margin-top: 10px; padding: 8px 11px; border-radius: 8px; background: {elev}; border: 1px solid {border}; color: {muted}; font-size: 11px; }}
-      .summary strong {{ color: {accent}; }}
+      .advice {{ margin-top: 10px; padding: 8px 11px; border-radius: 8px; background: {elev}; border: 1px solid {border}; border-left: 4px solid {green}; font-size: 11.5px; }}
     </style></head><body><div class="wrap">
       <div class="hdr"><h1>{safe_title}</h1><div class="sub">{safe_sub}</div></div>
       <div class="body">{payload.body_html}</div>
+      {advice_block}
       {summary_block}
     </div></body></html>"""
 
+    if payload.as_html:
+        return Response(content=doc_html, media_type="text/html; charset=utf-8")
+
     with tempfile.TemporaryDirectory(prefix="bp_panel_pdf_", ignore_cleanup_errors=True) as tmp_dir:
         html_path = Path(tmp_dir) / "panel.html"
-        pdf_path = Path(tmp_dir) / "panel.pdf"
-        profile_dir = Path(tmp_dir) / "chrome_profile"
-        profile_dir.mkdir(exist_ok=True)
         html_path.write_text(doc_html, encoding="utf-8")
-        proc = await asyncio.create_subprocess_exec(
-            browser,
-            "--headless=new",
-            "--disable-gpu",
-            "--no-sandbox",
-            "--disable-extensions",
-            f"--user-data-dir={profile_dir}",
-            "--no-pdf-header-footer",
-            f"--print-to-pdf={pdf_path}",
-            html_path.as_uri(),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        _, stderr = await asyncio.wait_for(proc.communicate(), timeout=60)
-        if not pdf_path.exists() or pdf_path.stat().st_size == 0:
-            raise HTTPException(
-                status_code=500,
-                detail=f"Panel PDF generation failed: {stderr.decode(errors='ignore')[:300]}",
-            )
-        pdf_bytes = pdf_path.read_bytes()
+        pdf_bytes = await _render_pdf(html_path.as_uri(), Path(tmp_dir), timeout=60, label="Panel PDF export")
+        if _pdf_page_count(pdf_bytes) == 2:
+            # A few lines over one page: try once at a slightly smaller size, and keep it only if it then fits.
+            html_path.write_text(doc_html.replace("<body>", '<body style="zoom:0.8">'), encoding="utf-8")
+            smaller = await _render_pdf(html_path.as_uri(), Path(tmp_dir), timeout=60, label="Panel PDF export")
+            pdf_bytes = smaller if _pdf_page_count(smaller) == 1 else pdf_bytes
 
-    slug = _re.sub(r"[^a-z0-9]+", "_", (payload.title or "panel").lower()).strip("_")[:48] or "panel"
+    slug = re.sub(r"[^a-z0-9]+", "_", (payload.title or "panel").lower()).strip("_")[:48] or "panel"
     filename = f"{slug}_{date.today().isoformat()}.pdf"
     return Response(
         content=pdf_bytes,
@@ -699,6 +859,8 @@ async def api_export_panel_pdf(payload: PanelPdfPayload) -> Response:
 
 @app.post("/api/sync")
 def api_sync(full: bool = Query(default=False)) -> dict[str, Any]:
+    if not _sync_lock.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="A sync is already running.")
     try:
         summary = run_smart_sync(force_full=full)
         if profile.active_source == "budgetpulse":
@@ -712,14 +874,17 @@ def api_sync(full: bool = Query(default=False)) -> dict[str, Any]:
             "total_rows": summary["total_rows"],
             "accounts": summary["balances_count"],
             "max_date": summary["max_date"],
+            "meta": _meta(),
         }
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+    finally:
+        _sync_lock.release()
 
 
 @app.post("/api/reload")
 def api_reload(reset_profile: bool = Query(default=False)) -> dict[str, Any]:
-    """Reload config.json & profile.json (regenerating if missing/reset) and rebuild in-memory engine."""
+    """Reload profile.json (regenerating if missing/reset) and rebuild the engine. config.json is read at startup."""
     global profile
     if reset_profile:
         profile = FinanceProfile()
@@ -728,7 +893,7 @@ def api_reload(reset_profile: bool = Query(default=False)) -> dict[str, Any]:
         profile = load_profile(settings.profile_path)
     tx_p, bal_p = _resolve_source_paths(profile)
     engine.switch_source(tx_p, bal_p, profile=profile)
-    return {"status": "ok", "profile": profile.to_dict(), "meta": engine.get_metadata()}
+    return {"status": "ok", "profile": profile.to_dict(), "meta": _meta()}
 
 
 @app.get("/api/profile")
@@ -746,7 +911,7 @@ def api_get_profile() -> dict[str, Any]:
 @app.post("/api/profile")
 def api_update_profile(payload: ProfileUpdatePayload) -> dict[str, Any]:
     if payload.active_source in {"budgetpulse", "imported_csv"}:
-        if payload.active_source == "imported_csv" and not IMPORTED_LEDGER_PATH.exists():
+        if payload.active_source == "imported_csv" and not settings.imported_ledger_path.exists():
             raise HTTPException(status_code=400, detail="No imported CSV ledger found yet. Import a CSV first.")
         profile.active_source = payload.active_source
     if payload.currency_code:
@@ -757,6 +922,10 @@ def api_update_profile(payload: ProfileUpdatePayload) -> dict[str, Any]:
         profile.transfer_categories = [c.strip() for c in payload.transfer_categories if c.strip()]
     if payload.loan_categories is not None:
         profile.loan_categories = [c.strip() for c in payload.loan_categories if c.strip()]
+    if payload.financing_categories is not None:
+        profile.financing_categories = [c.strip() for c in payload.financing_categories if c.strip()]
+    if payload.income_categories is not None:
+        profile.income_categories = [c.strip() for c in payload.income_categories if c.strip()]
     if payload.category_overrides is not None:
         profile.category_overrides = {
             k.strip(): v.strip()
@@ -765,12 +934,23 @@ def api_update_profile(payload: ProfileUpdatePayload) -> dict[str, Any]:
         }
     if payload.family_members:
         profile.family_members = FinanceProfile.from_dict({"family_members": payload.family_members}).family_members
+    if payload.life_values is not None:
+        profile.life_values = [v for v in dict.fromkeys(payload.life_values) if v in CHOICE_VALUES][:3]
+    if payload.life_event is not None:
+        event = FinanceProfile.from_dict({"life_event": payload.life_event}).life_event
+        if payload.life_event.get("date") and not event:
+            raise HTTPException(status_code=400, detail="Enter a valid date.")
+        profile.life_event = event
+    if payload.undelivered is not None:
+        profile.undelivered = list(dict.fromkeys(x.strip() for x in payload.undelivered if x.strip()))
+    if payload.investment_values is not None:
+        profile.investment_values = FinanceProfile.from_dict({"investment_values": payload.investment_values}).investment_values
     if payload.savings_targets:
         profile.savings_targets = FinanceProfile.from_dict({"savings_targets": payload.savings_targets}).savings_targets
     save_profile(profile)
     tx_p, bal_p = _resolve_source_paths(profile)
     engine.switch_source(tx_p, bal_p, profile=profile)
-    return {"status": "ok", "profile": profile.to_dict(), "meta": engine.get_metadata()}
+    return {"status": "ok", "profile": profile.to_dict(), "meta": _meta()}
 
 
 @app.post("/api/import/preview")
@@ -784,7 +964,7 @@ def api_import_preview(payload: CsvPreviewPayload) -> dict[str, Any]:
 @app.post("/api/import/commit")
 def api_import_commit(payload: CsvCommitPayload) -> dict[str, Any]:
     try:
-        result = normalize_csv_to_canonical(payload.csv_text, payload.mapping, settings.imported_ledger_path)
+        result = normalize_csv_to_canonical(payload.csv_text, payload.mapping, settings.imported_ledger_path, payload.currency_code)
         if payload.currency_code:
             profile.apply_currency_preset(payload.currency_code)
         if payload.profile_name and payload.profile_name.strip():
@@ -793,7 +973,7 @@ def api_import_commit(payload: CsvCommitPayload) -> dict[str, Any]:
         save_profile(profile)
         tx_p, bal_p = _resolve_source_paths(profile)
         engine.switch_source(tx_p, bal_p, profile=profile)
-        return {"status": "ok", "import": result, "profile": profile.to_dict(), "meta": engine.get_metadata()}
+        return {"status": "ok", "import": result, "profile": profile.to_dict(), "meta": _meta()}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -805,6 +985,7 @@ def main() -> None:
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args()
 
+    ALLOWED_HOSTS.add("*" if args.host in ("0.0.0.0", "::") else args.host)
     url = f"http://{args.host}:{args.port}"
     if not args.no_browser:
         def _open() -> None:

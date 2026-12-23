@@ -12,8 +12,9 @@ import statistics
 from collections import Counter, defaultdict
 from typing import Any
 
-from app.analytics import BudgetEngine
+from app.analytics import BudgetEngine, Transaction
 from app.ml_engine import _kmeans_pp, build_behavioral_intelligence, build_credit_card_health
+from app.purpose import build_money_eq
 
 
 def build_loan_analytics(
@@ -32,9 +33,9 @@ def build_loan_analytics(
     emi_by_payee: Counter[str] = Counter()
     emi_total = emi_inflow = total_income = personal_lent = personal_returned = 0.0
 
+    is_financing = {c: engine.profile.is_financing(c) for c in {t.category for t in all_tx}}
     for t in scoped:
-        cl = t.category.lower()
-        if cl == "loan":
+        if is_financing[t.category]:
             if t.amount < 0:
                 v = abs(t.amount)
                 emi_total += v
@@ -42,11 +43,11 @@ def build_loan_analytics(
                 emi_by_payee[t.payee] += v
             else:
                 emi_inflow += t.amount
-        elif cl in ("loan to", "loan from"):
+        elif t.kind == "loan":
             if t.amount < 0: personal_lent += abs(t.amount)
             else: personal_returned += t.amount
-        elif t.amount > 0:
-            total_income += t.amount
+        else:
+            total_income += t.earned
 
     yr_emi: dict[int, float] = defaultdict(float)
     yr_inc: dict[int, float] = defaultdict(float)
@@ -55,15 +56,14 @@ def build_loan_analytics(
     loan_months: set[str] = set()
 
     for t in all_tx:
-        cl = t.category.lower()
-        if cl == "loan":
+        if is_financing[t.category]:
             if t.amount < 0: yr_emi[t.year] += abs(t.amount)
             loan_months.add(t.ym)
-        elif cl in ("loan to", "loan from"):
+        elif t.kind == "loan":
             if t.amount < 0: yr_lent[t.year] += abs(t.amount)
             else: yr_ret[t.year] += t.amount
-        elif t.amount > 0:
-            yr_inc[t.year] += t.amount
+        else:
+            yr_inc[t.year] += t.earned
 
     yearly_trend = [
         {
@@ -86,7 +86,7 @@ def build_loan_analytics(
         ("Household & Living", ("household", "transportation", "vehicle")),
     )
     for t in all_tx:
-        if t.ym in loan_months and t.amount < 0 and t.category.lower() not in ("loan", "loan to", "loan from"):
+        if t.ym in loan_months and t.amount < 0 and t.kind != "loan" and not is_financing[t.category]:
             cl = f"{t.category} {t.description}".lower()
             matched = False
             for label, kws in major_purpose_kw:
@@ -154,11 +154,11 @@ def build_category_pros_cons(
         account=account, exclude_transfers=exclude_transfers, exclude_loans=exclude_loans
     )
     all_yms = sorted({t.ym for t in all_tx})
-    comp = all_yms[:-1] if len(all_yms) > 13 else all_yms
+    comp = engine.complete_months(all_yms)
     r12_set, p12_set = set(comp[-12:]), set(comp[-24:-12])
 
-    wealth_kw = ("investment", "chit", "lic", "ornament", "saving", "father's business")
-    leak_kw = ("internet payment loses", "transaction fee", "late fee", "penalty", "interest")
+    profile = engine.profile
+    yoy_floor = profile.scaled(500)
 
     def analyze_flow(is_expense: bool) -> list[dict[str, Any]]:
         cat_tot: Counter[str] = Counter()
@@ -168,19 +168,21 @@ def build_category_pros_cons(
         cat_p12: Counter[str] = Counter()
 
         for t in scoped:
-            if (is_expense and t.amount >= 0) or (not is_expense and t.amount <= 0):
+            v = t.spend if is_expense else t.earned
+            if v == 0:
                 continue
-            cat_tot[t.category] += abs(t.amount)
+            cat_tot[t.category] += v
             cat_cnt[t.category] += 1
 
         for t in all_tx:
-            if (is_expense and t.amount >= 0) or (not is_expense and t.amount <= 0):
+            v = t.spend if is_expense else t.earned
+            if v == 0:
                 continue
-            v = abs(t.amount)
             cat_ym[t.category][t.ym] += v
             if t.ym in r12_set: cat_r12[t.category] += v
             elif t.ym in p12_set: cat_p12[t.category] += v
 
+        cat_tot = +cat_tot
         grand = sum(cat_tot.values()) or 1.0
         rows = []
         for cat, tot in cat_tot.most_common(45):
@@ -189,29 +191,30 @@ def build_category_pros_cons(
             std_m = statistics.pstdev(mvals) if len(mvals) > 1 else 0.0
             cv = (std_m / avg_m * 100.0) if avg_m > 0 else 0.0
             r12_v, p12_v = cat_r12[cat], cat_p12[cat]
-            yoy = ((r12_v - p12_v) / p12_v * 100.0) if p12_v > 500 else 0.0
+            yoy = ((r12_v - p12_v) / p12_v * 100.0) if p12_v > yoy_floor else 0.0
             share = tot / grand * 100.0
-            cl = cat.lower()
+            is_wealth = profile.classify_pillar(cat) == "Savings"
+            is_leak = profile.has_tag(cat, "leak")
 
             pros, cons = [], []
             if is_expense:
-                if any(k in cl for k in wealth_kw): pros.append("Builds long-term wealth / protection")
-                if yoy <= -10 and p12_v > 500: pros.append(f"Reduced {abs(yoy):.0f}% YoY — good control")
+                if is_wealth: pros.append("Builds long-term wealth / protection")
+                if yoy <= -10 and p12_v > yoy_floor: pros.append(f"Reduced {abs(yoy):.0f}% YoY — good control")
                 if cv < 45 and len(mvals) >= 4: pros.append(f"Predictable budget (low CV {cv:.0f}%)")
                 if share < 3: pros.append("Contained share of total spend")
 
-                if any(k in cl for k in leak_kw): cons.append("Unrecoverable fee/loss — aim for ₹0")
-                if yoy >= 20 and p12_v > 500: cons.append(f"Lifestyle creep: +{yoy:.0f}% YoY")
+                if is_leak: cons.append("Unrecoverable fee/loss — aim for zero")
+                if yoy >= 20 and p12_v > yoy_floor: cons.append(f"Lifestyle creep: +{yoy:.0f}% YoY")
                 if cv >= 90 and len(mvals) >= 4: cons.append(f"Erratic spikes (CV {cv:.0f}%)")
-                if share >= 15 and not any(k in cl for k in wealth_kw): cons.append(f"Heavy concentration ({share:.1f}%)")
+                if share >= 15 and not is_wealth: cons.append(f"Heavy concentration ({share:.1f}%)")
                 if not pros: pros.append("Tracked recurring / necessary category")
                 if not cons: cons.append("No major red flags detected")
-                grade = "A" if (any(k in cl for k in wealth_kw) or (yoy <= 5 and cv < 60)) else ("C" if (any(k in cl for k in leak_kw) or yoy >= 30) else "B")
+                grade = "A" if (is_wealth or (yoy <= 5 and cv < 60)) else ("C" if (is_leak or yoy >= 30) else "B")
             else:
-                if yoy >= 10 and p12_v > 500: pros.append(f"Growing income (+{yoy:.0f}% YoY)")
+                if yoy >= 10 and p12_v > yoy_floor: pros.append(f"Growing income (+{yoy:.0f}% YoY)")
                 if cv < 40 and len(mvals) >= 4: pros.append(f"Steady cashflow (CV {cv:.0f}%)")
                 if share >= 25: pros.append(f"Core income anchor ({share:.1f}%)")
-                if yoy <= -15 and p12_v > 500: cons.append(f"Declining stream ({yoy:.0f}% YoY)")
+                if yoy <= -15 and p12_v > yoy_floor: cons.append(f"Declining stream ({yoy:.0f}% YoY)")
                 if cv >= 85 and len(mvals) >= 4: cons.append(f"Irregular / lumpy inflow (CV {cv:.0f}%)")
                 if share >= 80: cons.append("High single-source dependency — diversify")
                 if not pros: pros.append("Supplementary income inflow")
@@ -234,45 +237,43 @@ def build_eq_report(
     account: str | None = None,
 ) -> dict[str, Any]:
     """Emotional Quotient (EQ), Social Service, Religious/Spiritual, Family Care & Salary Worth."""
-    social_kw = ("dharma", "charity", "donation", "gift", "help", "social")
-    religious_kw = ("homa", "pooja", "temple", "pilgrimage", "religious", "seva")
-    family_kw = (
-        "family", "parents", "father's business", "pavithra", "amogha", "shwetha",
-        "geetha", "marriage", "home needs", "household", "health insurance", "term insurance",
-    )
-    wealth_kw = ("investment", "chit", "lic", "ornament", "saving", "mutual")
+    profile = engine.profile
+    fm = profile.format_money
+
+    def value_group(cat: str, pillar: str) -> str:
+        if profile.has_tag(cat, "religious"): return "religious"
+        if profile.has_tag(cat, "social"): return "social"
+        if pillar == "Savings": return "wealth"
+        if profile.has_tag(cat, "family"): return "family"
+        return "self"
 
     txns = engine._filter_txns(
         year=year, month=month, account=account, exclude_transfers=True, exclude_loans=True
     )
     all_tx = engine._filter_txns(account=account, exclude_transfers=True, exclude_loans=True)
 
-    total_income = 0.0
-    total_expense = 0.0
-    social_tot = religious_tot = family_tot = wealth_tot = self_tot = 0.0
+    groups = {t.category: value_group(t.category, t.pillar) for t in all_tx}
+
+    def group_of(t: Transaction) -> str:
+        return {"Faith & Devotion": "religious", "Health": "self"}.get(t.meaning) or groups[t.category]
+
+    total_income = sum(t.earned for t in txns)
+    total_expense = sum(t.spend for t in txns)
+    totals: Counter[str] = Counter()
     family_breakdown: Counter[str] = Counter()
     social_rel_breakdown: Counter[str] = Counter()
 
     for t in txns:
-        if t.amount > 0:
-            total_income += t.amount
-            continue
-        v = abs(t.amount)
-        total_expense += v
-        cl = t.category.lower()
-        if any(k in cl for k in religious_kw):
-            religious_tot += v
-            social_rel_breakdown[t.category] += v
-        elif any(k in cl for k in social_kw):
-            social_tot += v
-            social_rel_breakdown[t.category] += v
-        elif any(k in cl for k in family_kw):
-            family_tot += v
-            family_breakdown[t.category] += v
-        elif any(k in cl for k in wealth_kw):
-            wealth_tot += v
-        else:
-            self_tot += v
+        grp = group_of(t)
+        totals[grp] += t.spend
+        if grp == "family":
+            family_breakdown[t.category] += t.spend
+        elif grp in ("religious", "social"):
+            social_rel_breakdown[t.category] += t.spend
+    family_breakdown, social_rel_breakdown = +family_breakdown, +social_rel_breakdown
+    social_tot, religious_tot, family_tot, wealth_tot, self_tot = (
+        max(0.0, totals[g]) for g in ("social", "religious", "family", "wealth", "self")
+    )
 
     denom_inc = total_income if total_income > 0 else (total_expense or 1.0)
     fam_pct = round(family_tot / denom_inc * 100.0, 1)
@@ -284,39 +285,27 @@ def build_eq_report(
     # Yearly EQ values trend across all years
     yr_eq: dict[int, dict[str, float]] = defaultdict(lambda: {"family": 0.0, "social": 0.0, "religious": 0.0, "wealth": 0.0})
     for t in all_tx:
-        if t.amount >= 0:
-            continue
-        v, cl = abs(t.amount), t.category.lower()
-        if any(k in cl for k in religious_kw): yr_eq[t.year]["religious"] += v
-        elif any(k in cl for k in social_kw): yr_eq[t.year]["social"] += v
-        elif any(k in cl for k in family_kw): yr_eq[t.year]["family"] += v
-        elif any(k in cl for k in wealth_kw): yr_eq[t.year]["wealth"] += v
+        if group_of(t) != "self":
+            yr_eq[t.year][group_of(t)] += t.spend
 
     yearly_values = [
-        {"year": yr, **{k: round(yr_eq[yr][k], 2) for k in ("family", "social", "religious", "wealth")}}
+        {"year": yr, **{k: round(max(0.0, yr_eq[yr][k]), 2) for k in ("family", "social", "religious", "wealth")}}
         for yr in engine.years
     ]
 
-    # EQ Radar scores (0-100)
-    eq_pillars = [
-        {"axis": "Family Care", "score": min(100, int(fam_pct * 2.2))},
-        {"axis": "Social / Dharma", "score": min(100, int(soc_pct * 18))},
-        {"axis": "Spiritual / Religious", "score": min(100, int(rel_pct * 18))},
-        {"axis": "Wealth Building", "score": min(100, int(wlth_pct * 3.5))},
-        {"axis": "Self-Care Balance", "score": min(100, max(20, int(100 - abs(self_pct - 20) * 2)))},
-    ]
-    eq_score = int(sum(p["score"] for p in eq_pillars) / len(eq_pillars))
+    eq = build_money_eq(engine)
+    eq_pillars = [{"axis": k["axis"], "score": k["score"], "evidence": k["evidence"], "formula": k["formula"], "step": k["step"]} for k in eq["skills"]]
+    eq_score = eq["score"]
 
     worth_verdict = (
-        f"YES — You unequivocally proved the worth of your salary. Out of ₹{total_income:,.0f} earned, "
-        f"you devoted ₹{family_tot:,.0f} ({fam_pct}%) to taking care of your family & loved ones, "
-        f"built ₹{wealth_tot:,.0f} ({wlth_pct}%) in long-term wealth/protection, and gave "
-        f"₹{social_tot + religious_tot:,.0f} ({soc_pct + rel_pct:.1f}%) toward Dharma, social generosity, and spiritual devotion."
+        f"Out of {fm(total_income)} earned, {fm(family_tot)} ({fam_pct}%) went to family and home, {fm(wealth_tot)} ({wlth_pct}%) to savings and protection, "
+        f"and {fm(social_tot + religious_tot)} ({soc_pct + rel_pct:.1f}%) to giving and faith."
+        if total_income > 0 else "No income is recorded in this period, so there is nothing to compare spending with yet."
     )
     people_verdict = (
-        f"You took exceptional care of your people: ₹{family_tot:,.0f} across {len(family_breakdown)} family categories "
-        f"(led by {', '.join(c for c, _ in family_breakdown.most_common(3)) or 'Family Care'}). "
-        f"Your next growth step is protecting your own cash buffer so your generosity stays sustainable."
+        f"{len(family_breakdown)} family categories received support, led by {', '.join(c for c, _ in family_breakdown.most_common(3))}. "
+        "The number that matters most is one this ledger cannot show: how supported they felt."
+        if family_breakdown else "No family spending is recorded in this period."
     )
 
     return {
@@ -332,6 +321,7 @@ def build_eq_report(
         "worth_verdict": worth_verdict,
         "people_verdict": people_verdict,
         "eq_pillars": eq_pillars,
+        "eq_strongest": eq.get("strongest"), "eq_growth": eq.get("growth"),
         "family_breakdown": [{"category": c, "amount": round(v, 2)} for c, v in family_breakdown.most_common(12)],
         "social_religious_breakdown": [{"category": c, "amount": round(v, 2)} for c, v in social_rel_breakdown.most_common(10)],
         "yearly_values": yearly_values,
@@ -342,7 +332,10 @@ def build_self_improvement_plan(engine: BudgetEngine) -> dict[str, Any]:
     behav = build_behavioral_intelligence(engine)
     ov = engine.get_overview_and_cashflow(exclude_transfers=True, exclude_loans=True)
     cf = ov["cashflow"]
-    r12 = cf[-13:-1] if len(cf) > 13 else cf
+    fm = engine.profile.format_money
+    scaled = engine.profile.scaled
+    complete = set(engine.complete_months([c["ym"] for c in cf]))
+    r12 = [c for c in cf if c["ym"] in complete][-12:]
     avg_inc = sum(c["income"] for c in r12) / max(len(r12), 1)
     avg_exp = sum(c["expense"] for c in r12) / max(len(r12), 1)
     cur_nw = ov["kpis"]["net_worth"]
@@ -350,9 +343,9 @@ def build_self_improvement_plan(engine: BudgetEngine) -> dict[str, Any]:
     cc_s = cc["summary"]
     dl = behav["debt_loyalty"]
     lux = behav["luxury_audit"]
-    leaks = {lk["source"].split("(")[0].strip(): lk["amount"] for lk in behav["money_leaks"]}
-    fee_loss = leaks.get("Pure Losses & Fees", cc_s["r12_cc_fees_losses"])
-    micro_leak = leaks.get("Micro-Spend Leakage ≤₹500", 0.0)
+    leaks = {lk["id"]: lk["amount"] for lk in behav["money_leaks"]}
+    fee_loss = leaks["fees_losses"]
+    micro_leak = leaks["micro_spend"]
     pending_loans = dl["total_pending_top"]
 
     actions = [
@@ -361,19 +354,19 @@ def build_self_improvement_plan(engine: BudgetEngine) -> dict[str, Any]:
             "horizon": "Immediate (0–30 Days)",
             "pillar": "Credit Protection",
             "title": "Stop Putting Others' Loans on Credit Cards",
-            "current": f"₹{cc_s['r12_cc_loan_to']:,.0f}/yr charged as Loan To on CCs",
-            "target": "₹0 lending on credit cards",
+            "current": f"{fm(cc_s['r12_cc_loan_to'])}/yr charged as Loan To on CCs",
+            "target": "No lending on credit cards",
             "effort": 2,
-            "annual_impact": round(min(120000.0, cc_s["latest_cc_loan_to"] + 25000.0), 2),
-            "why": "Keeps CIBIL utilization below 30% and prevents credit-score damage when others delay repayment.",
+            "annual_impact": round(min(scaled(120000), cc_s["latest_cc_loan_to"] + scaled(25000)) if cc_s["r12_cc_loan_to"] or cc_s["latest_cc_loan_to"] else 0.0, 2),
+            "why": "Keeps credit utilization below 30% and prevents credit-score damage when others delay repayment.",
         },
         {
             "id": "eliminate_losses",
             "horizon": "Immediate (0–30 Days)",
             "pillar": "Zero-Waste Cashflow",
             "title": "Eliminate Payment Losses & CC Transaction Fees",
-            "current": f"₹{fee_loss:,.0f}/yr lost to fees & payment losses",
-            "target": "₹0 — switch LIC/bills to zero-fee UPI AutoPay",
+            "current": f"{fm(fee_loss)}/yr lost to fees & payment losses (net of refunds)",
+            "target": "Zero — switch bills to a fee-free auto-debit",
             "effort": 2,
             "annual_impact": round(fee_loss * 0.90, 2),
             "why": "Pure unrecoverable cash drain with zero lifestyle sacrifice when eliminated.",
@@ -382,19 +375,19 @@ def build_self_improvement_plan(engine: BudgetEngine) -> dict[str, Any]:
             "id": "micro_cap",
             "horizon": "30–60 Days",
             "pillar": "Daily Habit",
-            "title": "Cap Micro-Spends (≤ ₹500) With Weekly UPI Budget",
-            "current": f"₹{micro_leak:,.0f}/yr (₹{micro_leak/12:,.0f}/mo) in small txns",
+            "title": f"Cap Micro-Spends (≤ {fm(scaled(500))}) With a Weekly Budget",
+            "current": f"{fm(micro_leak)}/yr ({fm(micro_leak/12)}/mo) in small txns",
             "target": "Trim 25% via fixed weekly allowance",
             "effort": 4,
             "annual_impact": round(micro_leak * 0.25, 2),
-            "why": "Small daily snacks, rides, and impulse spends quietly drain ₹2L+/year.",
+            "why": f"Small daily snacks, rides, and impulse spends quietly drain {fm(micro_leak)} a year.",
         },
         {
             "id": "recover_loans",
             "horizon": "30–90 Days",
             "pillar": "Asset Recovery",
             "title": "Structured Recovery Plan for Pending Personal Loans",
-            "current": f"₹{pending_loans:,.0f} stuck across pending borrowers",
+            "current": f"{fm(pending_loans)} stuck across pending borrowers",
             "target": "Recover 25% over next 12 months via monthly installments",
             "effort": 7,
             "annual_impact": round(pending_loans * 0.25, 2),
@@ -404,11 +397,11 @@ def build_self_improvement_plan(engine: BudgetEngine) -> dict[str, Any]:
             "id": "emergency_fund",
             "horizon": "90 Days",
             "pillar": "Safety Net",
-            "title": "Build Dedicated ₹1.5L Liquid Emergency Buffer",
-            "current": f"Liquid cash ₹{cc_s['liquid_assets']:,.0f} vs CC debt ₹{cc_s['total_cc_debt']:,.0f}",
-            "target": "Auto-transfer ₹15,000/mo on Day 1 (payday) to separate savings",
+            "title": f"Build Dedicated {fm(scaled(150000))} Liquid Emergency Buffer",
+            "current": f"Liquid cash {fm(cc_s['liquid_assets'])} vs CC debt {fm(cc_s['total_cc_debt'])}",
+            "target": f"Auto-transfer {fm(scaled(15000))}/mo on Day 1 (payday) to separate savings",
             "effort": 5,
-            "annual_impact": 180000.0,
+            "annual_impact": round(scaled(180000), 2),
             "why": "Pay-yourself-first automation on Day 1 eliminates end-of-month cash crunches.",
         },
         {
@@ -416,7 +409,7 @@ def build_self_improvement_plan(engine: BudgetEngine) -> dict[str, Any]:
             "horizon": "3–12 Months",
             "pillar": "Lifestyle Discipline",
             "title": "Trim 15% From Variable Discretionary / Luxury Spend",
-            "current": f"₹{lux['luxury_r12']:,.0f}/yr discretionary spend",
+            "current": f"{fm(lux['luxury_r12'])}/yr discretionary spend",
             "target": "Cap discretionary at 10% of net income",
             "effort": 6,
             "annual_impact": round(lux["luxury_r12"] * 0.15, 2),
@@ -466,7 +459,9 @@ def build_timeseries_management(
     ov = engine.get_overview_and_cashflow(
         account=account, exclude_transfers=exclude_transfers, exclude_loans=exclude_loans
     )
-    cf = ov["cashflow"]
+    fm = engine.profile.format_money
+    complete = set(engine.complete_months([c["ym"] for c in ov["cashflow"]]))
+    cf = [c for c in ov["cashflow"] if c["ym"] in complete]
     if not cf:
         return {"rolling_12m": [], "depletion_curve": [], "momentum": [], "insights": []}
 
@@ -478,7 +473,8 @@ def build_timeseries_management(
             continue
         r_inc = sum(c["income"] for c in w)
         r_exp = sum(c["expense"] for c in w)
-        r_sr = ((r_inc - r_exp) / r_inc * 100.0) if r_inc > 0 else 0.0
+        r_saved = r_inc - r_exp + sum(c["invested"] for c in w)
+        r_sr = (r_saved / r_inc * 100.0) if r_inc > 0 else 0.0
         rolling_12m.append({
             "ym": cf[i]["ym"],
             "rolling_savings_rate": round(max(-80.0, min(80.0, r_sr)), 1),
@@ -506,8 +502,7 @@ def build_timeseries_management(
     txns = engine._filter_txns(
         account=account, exclude_transfers=exclude_transfers, exclude_loans=exclude_loans
     )
-    all_yms = [c["ym"] for c in cf]
-    r12_set = set(all_yms[-13:-1] if len(all_yms) > 13 else all_yms)
+    r12_set = set(engine.complete_months([c["ym"] for c in cf])[-12:])
     dom_all = [0.0] * 32
     dom_r12 = [0.0] * 32
     for t in txns:
@@ -543,7 +538,7 @@ def build_timeseries_management(
 
     insights = [
         f"Payday Velocity: 50% of your monthly budget is spent by Day {day_50_r12} of the month (recent 12M).",
-        f"Spending Momentum: Your 3-month average burn (₹{latest_m.get('ma3', 0):,.0f}) is {m_diff_pct:+.1f}% vs. your 12-month trend (₹{latest_m.get('ma12', 0):,.0f}) — regime: {latest_m.get('regime', 'neutral').upper()}.",
+        f"Spending Momentum: Your 3-month average burn ({fm(latest_m.get('ma3', 0))}) is {m_diff_pct:+.1f}% vs. your 12-month trend ({fm(latest_m.get('ma12', 0))}) — regime: {latest_m.get('regime', 'neutral').upper()}.",
         f"Rolling 12M Savings Rate: Currently {latest_r.get('rolling_savings_rate', 0)}% (target: ≥ 20%).",
     ]
     return {
@@ -558,41 +553,40 @@ def build_cfp_advisory(engine: BudgetEngine) -> dict[str, Any]:
     """Certified Financial Planner (CFP) metrics: Emergency Runway, Fixed Ratio, FI Progress & 5Y Wealth Plan."""
     ov = engine.get_overview_and_cashflow(exclude_transfers=True, exclude_loans=True)
     cf = ov["cashflow"]
-    r12 = cf[-13:-1] if len(cf) > 13 else cf
+    profile = engine.profile
+    fm = profile.format_money
+    complete = set(engine.complete_months([c["ym"] for c in cf]))
+    r12 = [c for c in cf if c["ym"] in complete][-12:]
     r12_yms = {c["ym"] for c in r12}
     months_n = max(len(r12), 1)
-
-    wealth_kw = ("investment", "chit", "lic", "ornament", "saving", "mutual", "father's business")
-    fixed_kw = (
-        "household", "family", "loan", "emi", "lic", "insurance", "medical",
-        "internet", "home needs", "education", "utilities", "parents", "pavithra", "amogha", "shwetha",
-    )
 
     r12_inc = 0.0
     r12_fixed = 0.0
     r12_essential = 0.0
     inc_sources: Counter[str] = Counter()
-    cum_wealth_built = 0.0
+    wealth_contributed = wealth_withdrawn = 0.0
+    fixed = {c: profile.has_tag(c, "fixed") for c in {t.category for t in engine.transactions}}
 
     for t in engine._filter_txns(exclude_transfers=True, exclude_loans=True):
-        cl = t.category.lower()
-        if t.amount < 0 and any(k in cl for k in wealth_kw):
-            cum_wealth_built += abs(t.amount)
+        if t.pillar == "Savings":
+            wealth_contributed += t.spend
+            if t.kind == "capital":
+                wealth_withdrawn += t.amount
         if t.ym not in r12_yms:
             continue
-        if t.amount > 0:
-            r12_inc += t.amount
-            inc_sources[t.category] += t.amount
-        else:
-            v = abs(t.amount)
-            if any(k in cl for k in fixed_kw):
-                r12_fixed += v
-            if not any(k in cl for k in ("trip", "shopping", "gadget", "gift", "outside food", "entertainment", "personal expense", "internet payment loses")):
-                r12_essential += v
+        r12_inc += t.earned
+        inc_sources[t.category] += t.earned
+        if fixed[t.category]:
+            r12_fixed += t.spend
+        if t.pillar == "Needs":
+            r12_essential += t.spend
+    inc_sources = +inc_sources
+    # Only money still deployed counts toward FI; withdrawn investments are not wealth any more.
+    cum_wealth_built = max(0.0, wealth_contributed - wealth_withdrawn)
 
     avg_mo_essential = r12_essential / months_n
     avg_mo_inc = r12_inc / months_n
-    balances = engine.get_account_balances()["totals"]
+    balances = engine.net_worth_totals()
     liquid_cash = max(0.0, balances["assets"])
     cc_debt = abs(balances["liabilities"])
 
@@ -608,9 +602,9 @@ def build_cfp_advisory(engine: BudgetEngine) -> dict[str, Any]:
     top_inc_name, top_inc_val = inc_sources.most_common(1)[0] if inc_sources else ("Primary", 0.0)
     primary_inc_share = (top_inc_val / r12_inc * 100.0) if r12_inc > 0 else 100.0
 
-    # 5-Year Wealth Compounding Projection: Status Quo vs CFP Plan (₹25k/mo SIP + fee/leak redirect @ 12% CAGR)
+    # 5-Year Wealth Compounding Projection: Status Quo vs CFP Plan (monthly SIP + fee/leak redirect @ 12% CAGR)
     imp = build_self_improvement_plan(engine)
-    monthly_boost = max(25000.0, imp["summary"]["recurring_monthly_boost"])
+    monthly_boost = max(profile.scaled(25000), imp["summary"]["recurring_monthly_boost"])
     r_mo = 0.12 / 12.0
     base_corpus = max(0.0, cum_wealth_built)
     sq_corpus = base_corpus
@@ -630,20 +624,20 @@ def build_cfp_advisory(engine: BudgetEngine) -> dict[str, Any]:
         {
             "pillar": "1. Liquidity First (Emergency Runway)",
             "status": "critical" if runway_months < 1.5 else ("medium" if runway_months < 6 else "good"),
-            "detail": f"Your liquid cash (₹{liquid_cash:,.0f}) covers {runway_months:.2f} months of essential expenses (₹{avg_mo_essential:,.0f}/mo). CFP target is 6 months (₹{target_6m:,.0f}).",
-            "action": f"Park ₹{max(0.0, target_3m - liquid_cash):,.0f} in a liquid fund / sweep-in FD first to reach 3-month safety before any new discretionary commitments.",
+            "detail": f"Your liquid cash ({fm(liquid_cash)}) covers {runway_months:.2f} months of essential expenses ({fm(avg_mo_essential)}/mo). CFP target is 6 months ({fm(target_6m)}).",
+            "action": f"Park {fm(max(0.0, target_3m - liquid_cash))} in a liquid fund / sweep-in FD first to reach 3-month safety before any new discretionary commitments.",
         },
         {
             "pillar": "2. Fixed Commitment Breathing Room",
             "status": "high" if fixed_ratio_pct > 65 else ("medium" if fixed_ratio_pct > 50 else "good"),
-            "detail": f"{fixed_ratio_pct:.1f}% of your recent 12M income (₹{r12_fixed:,.0f} / ₹{r12_inc:,.0f}) is committed to EMIs, family essentials, and insurance.",
+            "detail": f"{fixed_ratio_pct:.1f}% of your recent 12M income ({fm(r12_fixed)} / {fm(r12_inc)}) is committed to EMIs, family essentials, and insurance.",
             "action": "Keep fixed commitments under 55% of net income; avoid adding new EMIs until existing loans close.",
         },
         {
             "pillar": "3. Long-Term Wealth & FI Compounding",
             "status": "good" if fi_progress_pct >= 20 else "medium",
-            "detail": f"Cumulative wealth & protection deployed is ₹{cum_wealth_built:,.0f} ({fi_progress_pct:.1f}% of your 25× FI number ₹{fi_number:,.0f}). Primary income '{top_inc_name}' is {primary_inc_share:.0f}% of inflows.",
-            "action": f"Automate a Day-1 SIP of ₹{monthly_boost:,.0f}/mo into diversified index/equity funds (12% CAGR) to add ₹{(cfp_corpus - sq_corpus):,.0f} extra wealth over 5 years.",
+            "detail": f"Net wealth & protection still deployed is {fm(cum_wealth_built)} ({fm(wealth_contributed)} contributed − {fm(wealth_withdrawn)} withdrawn; {fi_progress_pct:.1f}% of your 25× FI number {fm(fi_number)}). Based on amounts paid in, not market value. Primary income '{top_inc_name}' is {primary_inc_share:.0f}% of inflows.",
+            "action": f"{'Close the monthly gap first; investing money you need for bills adds risk. Then automate' if sum(c['net'] for c in r12) < 0 else 'Automate'} a salary-day SIP of {fm(monthly_boost)} a month in diversified index funds. At 12% a year, which is not guaranteed, that adds {fm(cfp_corpus - sq_corpus)} over 5 years.",
         },
     ]
 
@@ -656,6 +650,8 @@ def build_cfp_advisory(engine: BudgetEngine) -> dict[str, Any]:
             "target_6m": round(target_6m, 2),
             "fixed_ratio_pct": round(fixed_ratio_pct, 1),
             "cum_wealth_built": round(cum_wealth_built, 2),
+            "wealth_contributed": round(wealth_contributed, 2),
+            "wealth_withdrawn": round(wealth_withdrawn, 2),
             "fi_number": round(fi_number, 2),
             "fi_progress_pct": round(fi_progress_pct, 1),
             "primary_income_name": top_inc_name,

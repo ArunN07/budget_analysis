@@ -21,6 +21,10 @@ const state = {
   fcRobust: true,
   isPrintMode: false,
   theme: "dark",
+  monthsByYear: {},
+  canExportPdf: true,
+  chartScale: 1,
+  partialMonth: null,
   currency: { code: "INR", symbol: "₹", locale: "en-IN", compactStyle: "indian" },
 };
 
@@ -71,7 +75,12 @@ const fmtCompact = (v) => {
   return `${sign}${cur.symbol}${abs.toFixed(0)}`;
 };
 
+const fmtRate = (pct) => (Math.abs(pct) > 999 ? `${pct < 0 ? "below −" : "above "}999%` : `${pct}%`);
+
 function applyMetaState(meta) {
+  state.monthsByYear = meta.months_by_year || {};
+  state.partialMonth = meta.partial_month || null;
+  state.canExportPdf = meta.can_export_pdf !== false;
   state.currency = {
     code: meta.currency || "INR",
     symbol: meta.currency_symbol || "₹",
@@ -83,28 +92,33 @@ function applyMetaState(meta) {
     `${srcTag}${(meta.total_transactions || 0).toLocaleString()} txns · ${meta.min_date || "-"} → ${meta.max_date || "-"}`;
 }
 
-window.reloadDashboardFromMeta = async function reloadDashboardFromMeta(meta) {
-  applyMetaState(meta);
-  const monthsByYear = meta.months_by_year || {};
-  if (meta.years && meta.years.length) {
-    const latestYr = String(meta.years[meta.years.length - 1]);
-    state.year = latestYr;
-    const yrMonths = monthsByYear[latestYr] || [];
-    state.month = yrMonths.length ? String(yrMonths[yrMonths.length - 1]) : "ALL";
-  } else {
-    state.year = "ALL";
-    state.month = "ALL";
-  }
-  state.account = "ALL";
+function selectDefaultPeriod(meta) {
+  // Open on the latest complete month: an in-progress month usually has no salary yet.
+  state.year = meta.default_year ? String(meta.default_year) : "ALL";
+  state.month = meta.default_month ? String(meta.default_month) : "ALL";
+}
+
+function renderFilterOptions(meta) {
+  const years = meta.years || [];
+  const accounts = meta.accounts || [];
+  if (state.year !== "ALL" && !years.includes(Number(state.year))) state.year = "ALL";
+  if (state.account !== "ALL" && !accounts.includes(state.account)) state.account = "ALL";
   const yearSel = document.getElementById("filter-year");
   yearSel.innerHTML = `<option value="ALL">All Years</option>` +
-    [...(meta.years || [])].reverse().map((y) => `<option value="${y}">${y}</option>`).join("");
+    [...years].reverse().map((y) => `<option value="${y}">${y}</option>`).join("");
   yearSel.value = state.year;
-  syncMonthOptions(monthsByYear);
+  syncMonthOptions();
   const accSel = document.getElementById("filter-account");
-  accSel.innerHTML = `<option value="ALL">All Accounts (${(meta.accounts || []).length})</option>` +
-    (meta.accounts || []).map((a) => `<option value="${escapeHtml(a)}">${escapeHtml(a)}</option>`).join("");
-  accSel.value = "ALL";
+  accSel.innerHTML = `<option value="ALL">All Accounts (${accounts.length})</option>` +
+    accounts.map((a) => `<option value="${escapeHtml(a)}">${escapeHtml(a)}</option>`).join("");
+  accSel.value = state.account;
+}
+
+window.reloadDashboardFromMeta = async function reloadDashboardFromMeta(meta) {
+  applyMetaState(meta);
+  selectDefaultPeriod(meta);
+  state.account = "ALL";
+  renderFilterOptions(meta);
   await refreshActiveTab();
 };
 
@@ -135,40 +149,122 @@ function queryParams(extra = {}) {
   return p.toString();
 }
 
-async function apiGet(path) {
-  const res = await fetch(path);
-  if (!res.ok) throw new Error(`API error ${res.status}`);
-  return res.json();
+/** Best human-readable message from a failed API response. */
+async function readError(res) {
+  const body = await res.text();
+  try {
+    const detail = JSON.parse(body).detail;
+    if (typeof detail === "string") return detail;
+  } catch (_) {}
+  return body || `HTTP ${res.status}`;
+}
+
+// Every dashboard render owns one controller. Starting a new render aborts the previous one, so a slow
+// response for old filters can never overwrite the current view.
+let renderController = new AbortController();
+
+const printResponses = new Map(); // Exports render each tab several times; the data is the same every time.
+
+async function apiGet(path, { signal = renderController.signal } = {}) {
+  if (state.isPrintMode) {
+    if (!printResponses.has(path)) {
+      printResponses.set(path, fetch(path).then(async (res) => {
+        if (!res.ok) throw new Error(await readError(res));
+        return res.text();
+      }));
+    }
+    return JSON.parse(await printResponses.get(path));
+  }
+  const res = await fetch(path, { signal });
+  if (!res.ok) throw new Error(await readError(res));
+  const data = await res.json();
+  signal?.throwIfAborted();
+  return data;
+}
+
+/** Run a render; returns true only if it finished and is still the current one. */
+async function guardedRender(renderFn) {
+  renderController.abort();
+  const mine = new AbortController();
+  renderController = mine;
+  try {
+    await renderFn();
+    if (mine.signal.aborted) return false;
+    setLoadError(null);
+    return true;
+  } catch (err) {
+    if (mine.signal.aborted) return false;
+    console.error(err);
+    setLoadError(err);
+    return false;
+  }
+}
+
+function setLoadError(err) {
+  const box = document.getElementById("load-error");
+  document.querySelectorAll(".tab-panel.load-failed").forEach((el) => el.classList.remove("load-failed"));
+  if (!box) return;
+  box.hidden = !err;
+  if (!err) return;
+  document.getElementById("load-error-text").textContent =
+    `Couldn't load data for these filters: ${err.message || err}. The greyed-out figures below are from the previous selection.`;
+  document.getElementById(`tab-${state.activeTab}`)?.classList.add("load-failed");
 }
 
 function escapeHtml(s) {
   return String(s ?? "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 const MONTH_NAMES = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-function syncMonthOptions(monthsByYear) {
+/** Exports draw every chart at several heights and keep the one that fills the sheet (see print_layout.js). */
+const chartH = (px) => Math.round(px * state.chartScale);
+
+/** Round marks (1, 3, 10, 30…) for a log axis; D3's own set collides once labels carry a currency symbol. */
+const logTicks = (x) => {
+  const [lo, hi] = x.domain();
+  return d3.range(Math.floor(Math.log10(lo)), Math.ceil(Math.log10(hi)) + 1).flatMap((e) => [10 ** e, 3 * 10 ** e]).filter((v) => v >= lo && v <= hi);
+};
+
+/** Label heights nudged apart so that close values stay readable. */
+function spreadLabels(values, gap, max) {
+  const order = d3.range(values.length).sort((a, b) => values[a] - values[b]), out = [...values];
+  order.forEach((i, k) => { if (k) out[i] = Math.max(out[i], out[order[k - 1]] + gap); });
+  for (let k = order.length - 1, limit = max; k >= 0; k--, limit -= gap) out[order[k]] = Math.min(out[order[k]], limit);
+  return out;
+}
+
+const isPartialMonth = (year, month) =>
+  Boolean(state.partialMonth) && state.partialMonth === `${year}-${String(month).padStart(2, "0")}`;
+
+function syncMonthOptions() {
   const monthSel = document.getElementById("filter-month");
   const avail = state.year === "ALL"
     ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
-    : (monthsByYear[state.year] || []);
+    : (state.monthsByYear[state.year] || []);
   monthSel.innerHTML = `<option value="ALL">All Months</option>` +
-    avail.map((m) => `<option value="${m}">${MONTH_NAMES[m]}</option>`).join("");
+    avail.map((m) => `<option value="${m}">${MONTH_NAMES[m]}${isPartialMonth(state.year, m) ? " (in progress)" : ""}</option>`).join("");
   if (state.month !== "ALL" && !avail.includes(Number(state.month))) {
     state.month = "ALL";
   }
   monthSel.value = state.month;
 }
 
+// Spread into openDrawer() filters for panels built on full history, so the top-bar period does not hide rows.
+const ALL_TIME = { year: "ALL", month: "ALL" };
+
 async function openDrawer(filter = {}, title = "Transactions") {
   state.drawerFilter = { ...filter };
   document.getElementById("drawer-title").textContent = title;
   document.getElementById("drawer-search").value = filter.search || "";
   const effective = { ...filter };
-  if (!effective.ym && !effective.date) {
+  const isAllTime = effective.year === "ALL" && effective.month === "ALL";
+  if (!effective.ym && !effective.date && !isAllTime) {
     if (state.year !== "ALL") effective.year = state.year;
     if (state.month !== "ALL") effective.month = MONTH_NAMES[Number(state.month)] || state.month;
   }
@@ -176,7 +272,7 @@ async function openDrawer(filter = {}, title = "Transactions") {
     .filter(([, v]) => v && v !== "ALL")
     .map(([k, v]) => `<span class="pill">${escapeHtml(k)}: ${escapeHtml(v)}</span>`)
     .join("");
-  document.getElementById("drawer-pills").innerHTML = pills || '<span class="pill">All Filtered</span>';
+  document.getElementById("drawer-pills").innerHTML = (isAllTime ? '<span class="pill">All time</span>' : "") + pills || '<span class="pill">All Filtered</span>';
   document.getElementById("drawer").classList.add("open");
   document.getElementById("drawer-backdrop").classList.add("open");
   await loadDrawerTransactions();
@@ -187,18 +283,27 @@ function closeDrawer() {
   document.getElementById("drawer-backdrop").classList.remove("open");
 }
 
-async function loadDrawerTransactions() {
+const DRAWER_PAGE_SIZE = 300;
+let drawerController = new AbortController();
+
+async function loadDrawerTransactions({ append = false } = {}) {
+  drawerController.abort();
+  const mine = new AbortController();
+  drawerController = mine;
+  const tbody = document.querySelector("#table-drawer tbody");
+  const summary = document.getElementById("drawer-summary");
+  const moreBtn = document.getElementById("drawer-more");
+  const offset = append ? tbody.querySelectorAll("tr").length : 0;
   const q = document.getElementById("drawer-search").value.trim();
-  const extra = { ...state.drawerFilter, limit: "300" };
+  const extra = { ...state.drawerFilter, limit: String(DRAWER_PAGE_SIZE), offset: String(offset) };
   if (q) extra.search = q;
   if (extra.ym || extra.date) { extra.year = "ALL"; extra.month = "ALL"; }
-  const data = await apiGet(`/api/transactions?${queryParams(extra)}`);
-  document.getElementById("drawer-summary").textContent =
-    `${data.total.toLocaleString()} txns | Net ${fmtINR(data.sum)}`;
-  const tbody = document.querySelector("#table-drawer tbody");
-  tbody.innerHTML = data.items
-    .map(
-      (t) => `
+  moreBtn.disabled = true;
+  try {
+    const data = await apiGet(`/api/transactions?${queryParams(extra)}`, { signal: mine.signal });
+    const rowsHtml = data.items
+      .map(
+        (t) => `
     <tr>
       <td>${escapeHtml(t.date)}</td>
       <td>${escapeHtml(t.account)}</td>
@@ -206,8 +311,21 @@ async function loadDrawerTransactions() {
       <td><strong>${escapeHtml(t.description)}</strong><br/><span style="color:#8fa1c2;font-size:11px">${escapeHtml(t.payee)}${t.note ? " · " + escapeHtml(t.note) : ""}</span></td>
       <td class="num ${t.amount >= 0 ? "pos" : "neg"}">${fmtINR(t.amount)}</td>
     </tr>`
-    )
-    .join("");
+      )
+      .join("");
+    if (append) tbody.insertAdjacentHTML("beforeend", rowsHtml);
+    else tbody.innerHTML = rowsHtml;
+    const shown = offset + data.items.length;
+    summary.textContent = `${data.total.toLocaleString()} txns | Net ${fmtINR(data.sum)}`;
+    moreBtn.hidden = shown >= data.total;
+    moreBtn.textContent = `Load more (${shown.toLocaleString()} of ${data.total.toLocaleString()} shown)`;
+  } catch (err) {
+    if (mine.signal.aborted) return;
+    if (!append) tbody.innerHTML = "";
+    summary.textContent = `Couldn't load transactions: ${err.message}`;
+  } finally {
+    if (!mine.signal.aborted) moreBtn.disabled = false;
+  }
 }
 
 async function init() {
@@ -234,32 +352,15 @@ async function init() {
     if (urlP.get("robust_outliers")) state.fcRobust = urlP.get("robust_outliers") === "true";
   }
 
-  const meta = await apiGet("/api/meta");
+  const meta = await apiGet("/api/meta", { signal: null });
   applyMetaState(meta);
-
-  const monthsByYear = meta.months_by_year || {};
-  if (!isPrintMode && meta.years && meta.years.length) {
-    const latestYr = String(meta.years[meta.years.length - 1]);
-    state.year = latestYr;
-    const yrMonths = monthsByYear[latestYr] || [];
-    if (yrMonths.length) {
-      state.month = String(yrMonths[yrMonths.length - 1]);
-    }
-  }
+  if (!isPrintMode) selectDefaultPeriod(meta);
+  renderFilterOptions(meta);
   const yearSel = document.getElementById("filter-year");
-  yearSel.innerHTML = `<option value="ALL">All Years</option>` +
-    [...meta.years].reverse().map((y) => `<option value="${y}">${y}</option>`).join("");
-  yearSel.value = state.year;
-  syncMonthOptions(monthsByYear);
-
   const accSel = document.getElementById("filter-account");
-  accSel.innerHTML = `<option value="ALL">All Accounts (${meta.accounts.length})</option>` +
-    meta.accounts.map((a) => `<option value="${escapeHtml(a)}">${escapeHtml(a)}</option>`).join("");
-  accSel.value = state.account;
-
   yearSel.addEventListener("change", () => {
     state.year = yearSel.value;
-    syncMonthOptions(monthsByYear);
+    syncMonthOptions();
     refreshActiveTab();
   });
   const monthSel = document.getElementById("filter-month");
@@ -341,7 +442,7 @@ async function init() {
     state.fcRobust = document.getElementById("fc-robust").checked;
     document.getElementById("fc-exp-val").textContent = `${state.fcExpDelta > 0 ? "+" : ""}${state.fcExpDelta}%`;
     document.getElementById("fc-inc-val").textContent = `${state.fcIncDelta > 0 ? "+" : ""}${state.fcIncDelta}%`;
-    renderForecast();
+    guardedRender(renderForecast);
   };
   document.getElementById("fc-horizon").addEventListener("change", bindFc);
   document.getElementById("fc-exp-delta").addEventListener("input", bindFc);
@@ -365,7 +466,13 @@ async function init() {
   });
   document.getElementById("drawer-close").addEventListener("click", closeDrawer);
   document.getElementById("drawer-backdrop").addEventListener("click", closeDrawer);
-  document.getElementById("drawer-search").addEventListener("input", () => loadDrawerTransactions());
+  let searchTimer;
+  document.getElementById("drawer-search").addEventListener("input", () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => loadDrawerTransactions(), 200);
+  });
+  document.getElementById("drawer-more").addEventListener("click", () => loadDrawerTransactions({ append: true }));
+  document.getElementById("load-error-retry").addEventListener("click", () => refreshActiveTab());
 
   const setBtnLabel = (btn, text) => {
     const sp = btn.querySelector("span");
@@ -380,10 +487,12 @@ async function init() {
     setBtnLabel(isFull ? fullBtn : smartBtn, isFull ? "Full Syncing..." : "Syncing...");
     try {
       const res = await fetch(`/api/sync?full=${isFull ? "true" : "false"}`, { method: "POST" });
-      if (!res.ok) throw new Error(await res.text());
+      if (!res.ok) throw new Error(await readError(res));
       const info = await res.json();
+      const meta = info.meta;
+      applyMetaState(meta);
+      renderFilterOptions(meta);
       await refreshActiveTab();
-      const meta = await apiGet("/api/meta");
       document.getElementById("meta-badge").textContent =
         `${meta.total_transactions.toLocaleString()} txns · ${info.mode} sync: ${info.updated_accounts} updated (${info.elapsed_sec}s)`;
       settingsMenu?.classList.remove("open");
@@ -404,7 +513,7 @@ async function init() {
     setBtnLabel(btn, "Rebuilding...");
     try {
       const res = await fetch("/api/reload", { method: "POST" });
-      if (!res.ok) throw new Error(await res.text());
+      if (!res.ok) throw new Error(await readError(res));
       const out = await res.json();
       await window.reloadDashboardFromMeta(out.meta);
       settingsMenu?.classList.remove("open");
@@ -422,24 +531,37 @@ async function init() {
     const mName = state.month === "ALL" ? "All Months" : MONTH_NAMES[Number(state.month)];
     document.getElementById("print-meta").textContent =
       `Scope: Year ${state.year} · ${mName} · Account: ${state.account} · Transfers Excluded: ${state.excludeTransfers} · Loans Excluded: ${state.excludeLoans} · Generated: ${new Date().toLocaleString()}`;
-    await Promise.all([
-      renderOverview(),
-      renderDrilldown(),
-      renderBuckets(),
-      renderHeatmap(),
-      renderForecast(),
-      renderInsights(),
-      renderGallery(),
-      window.renderLoansTab ? window.renderLoansTab() : Promise.resolve(),
-      window.renderProsConsTab ? window.renderProsConsTab() : Promise.resolve(),
-      window.renderFamilyCareTab ? window.renderFamilyCareTab() : Promise.resolve(),
-      window.renderEqTab ? window.renderEqTab() : Promise.resolve(),
-      window.renderCoachTab ? window.renderCoachTab() : Promise.resolve(),
-      window.renderCfpTab ? window.renderCfpTab() : Promise.resolve(),
-    ]);
+    const onlyTab = urlP.get("tab") in TAB_RENDERERS ? urlP.get("tab") : null;
+    const panel = onlyTab && document.getElementById(urlP.get("panel") || "")?.closest(".card") ? urlP.get("panel") : null;
+    const isImage = urlP.get("image") === "1";
+    if (panel) window.isolatePanel(panel, urlP.get("part") === "true");
+    const renderAll = async () => {
+      const results = await Promise.allSettled(Object.entries(TAB_RENDERERS).filter(([tab]) => !onlyTab || tab === onlyTab).map(([, render]) => render()));
+      if (onlyTab) window.applyPageView(urlP.get("view"));
+      return results;
+    };
+    // Before a panel is measured, it needs its notes and its final number of rows.
+    const renderReady = async () => {
+      const results = await renderAll();
+      if (window.applyTableSortsFromUrl) window.applyTableSortsFromUrl();
+      if (isImage) truncateAllTablesForFullPdf(20);
+      return results;
+    };
+    if (panel) await window.renderAdvisorNotes().catch(console.error);
+    const sections = panel ? await window.renderPanel(panel, renderReady) : isImage ? await renderAll() : await window.renderAtEverySize(renderAll);
+    const failed = sections.filter((r) => r.status === "rejected");
+    if (failed.length) {
+      failed.forEach((r) => console.error(r.reason));
+      document.getElementById("print-meta").textContent += ` · WARNING: ${failed.length} section(s) could not be loaded and are incomplete`;
+    }
     if (window.applyTableSortsFromUrl) window.applyTableSortsFromUrl();
-    truncateAllTablesForFullPdf(20);
+    if (!panel || isImage) truncateAllTablesForFullPdf(20);
+    try { await window.renderAdvisorNotes(); } catch (err) { console.error(err); }
+    if (window.updateScopeBadges) window.updateScopeBadges();
+    if (isImage) window.composePageImage(onlyTab, panel);
+    else window.composePrintPages(onlyTab, panel);
     window.__PRINT_READY = true;
+    if (urlP.get("browser_print") === "1") window.offerBrowserPrint();
     return;
   }
 
@@ -463,27 +585,39 @@ function truncateAllTablesForFullPdf(maxRows = 20) {
     dataRows.slice(maxRows).forEach((tr) => tr.remove());
     const cols = table.querySelectorAll("thead th").length || 1;
     const note = document.createElement("tr");
-    note.innerHTML = `<td colspan="${cols}" class="card-hint" style="text-align:center;">Showing top ${maxRows} of ${total.toLocaleString()} rows in Full PDF — use per-panel export for full CSV / Excel / PDF.</td>`;
+    note.className = "rows-note";
+    note.dataset.total = String(total);
+    note.innerHTML = `<td colspan="${cols}" class="card-hint" style="text-align:center;">Showing top ${maxRows} of ${total.toLocaleString()} rows. Export this panel on its own to get every row.</td>`;
     tbody.appendChild(note);
     pinned.forEach((tr) => tbody.appendChild(tr));
   });
 }
 
+const TAB_RENDERERS = {
+  overview: () => renderOverview(),
+  drilldown: () => renderDrilldown(),
+  buckets: () => renderBuckets(),
+  heatmap: () => renderHeatmap(),
+  predict: () => window.renderPredictTab?.(),
+  forecast: () => renderForecast(),
+  insights: () => renderInsights(),
+  gallery: () => renderGallery(),
+  loans: () => window.renderLoansTab?.(),
+  proscons: () => window.renderProsConsTab?.(),
+  family: () => window.renderFamilyCareTab?.(),
+  eq: () => window.renderEqTab?.(),
+  investing: () => window.renderInvestingTab(),
+  separation: () => window.renderSeparationTab(),
+  coach: () => window.renderCoachTab?.(),
+  cfp: () => window.renderCfpTab?.(),
+};
+
 async function refreshActiveTab() {
   if (window.updateScopeBadges) window.updateScopeBadges();
-  if (state.activeTab === "overview") await renderOverview();
-  else if (state.activeTab === "drilldown") await renderDrilldown();
-  else if (state.activeTab === "buckets") await renderBuckets();
-  else if (state.activeTab === "heatmap") await renderHeatmap();
-  else if (state.activeTab === "forecast") await renderForecast();
-  else if (state.activeTab === "insights") await renderInsights();
-  else if (state.activeTab === "gallery") await renderGallery();
-  else if (state.activeTab === "loans" && window.renderLoansTab) await window.renderLoansTab();
-  else if (state.activeTab === "proscons" && window.renderProsConsTab) await window.renderProsConsTab();
-  else if (state.activeTab === "family" && window.renderFamilyCareTab) await window.renderFamilyCareTab();
-  else if (state.activeTab === "eq" && window.renderEqTab) await window.renderEqTab();
-  else if (state.activeTab === "coach" && window.renderCoachTab) await window.renderCoachTab();
-  else if (state.activeTab === "cfp" && window.renderCfpTab) await window.renderCfpTab();
+  window.clearAdvisorNotes();
+  if (!(await guardedRender(TAB_RENDERERS[state.activeTab]))) return;
+  // Notes are extra: if they fail, the panels above them are still correct.
+  try { await window.renderAdvisorNotes(); } catch (err) { if (err.name !== "AbortError") console.error(err); }
 }
 
 /* ---------- TAB 1: OVERVIEW, CASHFLOW TIMELINE & SANKEY ---------- */
@@ -497,29 +631,29 @@ async function renderOverview() {
   const k = ov.kpis;
   document.getElementById("kpi-grid").innerHTML = `
     <div class="kpi">
-      <div class="kpi-label">Computed Net Worth</div>
+      <div class="kpi-label">${state.account === "ALL" ? "Net Worth" : "Account Balance"} (Live)</div>
       <div class="kpi-value ${k.net_worth >= 0 ? "info" : "neg"}">${fmtINR(k.net_worth)}</div>
       <div class="kpi-sub">Assets ${fmtCompact(k.assets)} · Debt ${fmtCompact(k.liabilities)}</div>
     </div>
     <div class="kpi">
       <div class="kpi-label">Total Income</div>
       <div class="kpi-value pos">${fmtINR(k.total_income)}</div>
-      <div class="kpi-sub">Avg ${fmtCompact(k.avg_monthly_income)} / mo</div>
+      <div class="kpi-sub">${k.capital_inflow > 0 ? `Excludes ${fmtCompact(k.capital_inflow)} borrowed or withdrawn from savings` : `Avg ${fmtCompact(k.avg_monthly_income)} / mo`}</div>
     </div>
     <div class="kpi">
       <div class="kpi-label">Total Expense</div>
       <div class="kpi-value neg">${fmtINR(k.total_expense)}</div>
-      <div class="kpi-sub">Avg ${fmtCompact(k.avg_monthly_expense)} / mo</div>
+      <div class="kpi-sub">${k.invested > 0 ? `Includes ${fmtCompact(k.invested)} moved to savings` : `Avg ${fmtCompact(k.avg_monthly_expense)} / mo`}</div>
     </div>
     <div class="kpi">
       <div class="kpi-label">Net Savings</div>
       <div class="kpi-value ${k.net_savings >= 0 ? "pos" : "neg"}">${fmtINR(k.net_savings)}</div>
-      <div class="kpi-sub">Savings Rate: ${k.savings_rate}%</div>
+      <div class="kpi-sub">Savings Rate: ${fmtRate(k.savings_rate)} · savings count as saved</div>
     </div>
     <div class="kpi">
       <div class="kpi-label">Scope</div>
       <div class="kpi-value">${k.tx_count.toLocaleString()}</div>
-      <div class="kpi-sub">${k.months_count} active months</div>
+      <div class="kpi-sub">${k.months_count} active month${k.months_count === 1 ? "" : "s"}</div>
     </div>
   `;
   const ddRoot = d3.hierarchy(dd).sum((d) => d.value || 0).sort((a, b) => b.value - a.value);
@@ -543,14 +677,14 @@ async function renderOverview() {
   const incRoot = d3.hierarchy(ddInc).sum((d) => d.value || 0).sort((a, b) => b.value - a.value);
   drawPieOrDonut("chart-overview-inc-donut", incRoot, {
     isDonut: true,
-    height: 320,
+    height: 330,
     onSelect: (node) =>
       node.data.level === "other_group"
         ? openDrawer({ flow: "income" }, "Other Income Sources")
         : jumpToCategoryDrilldown(node.data.name, "income"),
   });
   drawDrillBarChart("chart-overview-inc-bars", incRoot, {
-    height: 320,
+    height: 330,
     maxBars: 10,
     includeOther: true,
     onSelect: (node) =>
@@ -558,9 +692,10 @@ async function renderOverview() {
         ? openDrawer({ flow: "income" }, "Other Income Sources")
         : jumpToCategoryDrilldown(node.data.name, "income"),
   });
-  drawCashflowChart(ov.cashflow);
+  drawCashflowChart(trendFor(ov, "chart-cashflow"));
   drawYearlyComboChart(ov.yearly || []);
-  drawSurplusDivergingChart(ov.cashflow || []);
+  drawSurplusDivergingChart(trendFor(ov, "chart-surplus"));
+  if (window.updateScopeBadges) window.updateScopeBadges();
   drawSankeyChart(sk);
 }
 
@@ -570,7 +705,7 @@ async function jumpToOtherDrilldown(categoryNames, label = "Other Expenses") {
   document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === "tab-drilldown"));
   const pill = document.getElementById("active-tab-pill");
   if (pill) pill.textContent = "Category Drilldown (D3)";
-  await renderDrilldown();
+  if (!(await guardedRender(renderDrilldown))) return;
   const root = d3.hierarchy(state.drillData).sum((d) => d.value || 0).sort((a, b) => b.value - a.value);
   const nameSet = new Set(categoryNames);
   const subset = (root.children || []).filter((c) => nameSet.has(c.data.name));
@@ -598,7 +733,7 @@ async function jumpToCategoryDrilldown(categoryName, flow = "expense") {
   document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === "tab-drilldown"));
   const pill = document.getElementById("active-tab-pill");
   if (pill) pill.textContent = "Category Drilldown (D3)";
-  await renderDrilldown();
+  if (!(await guardedRender(renderDrilldown))) return;
   const isInc = flow === "income";
   const raw = isInc ? state.drillIncData : state.drillData;
   const root = d3.hierarchy(raw).sum((d) => d.value || 0).sort((a, b) => b.value - a.value);
@@ -613,13 +748,25 @@ async function jumpToCategoryDrilldown(categoryName, flow = "expense") {
   }
 }
 
+/** A short selection makes a useless time series, so show the 24 months up to it and fade the rest. */
+function trendFor(ov, chartId) {
+  const cf = ov.cashflow || [], card = document.getElementById(chartId)?.closest(".card");
+  const useTrend = cf.length < 6 && (ov.trend || []).length > cf.length;
+  if (card) {
+    if (useTrend) card.dataset.scopeNote = `Last ${ov.trend.length} months · your selection is solid`;
+    else delete card.dataset.scopeNote;
+  }
+  return useTrend ? ov.trend : cf;
+}
+const fadeOf = (d) => (d.selected === false ? 0.38 : 1);
+
 function drawCashflowChart(data) {
   const el = document.getElementById("chart-cashflow");
   el.innerHTML = "";
   if (!data.length) { el.innerHTML = "<p class='card-hint'>No data for current filters.</p>"; return; }
 
   const width = Math.max(el.clientWidth, 680);
-  const height = 360;
+  const height = chartH(360);
   const m = { top: 24, right: 68, bottom: 42, left: 68 };
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
 
@@ -648,10 +795,10 @@ function drawCashflowChart(data) {
 
   bars.append("rect").attr("x", (d) => x(d.ym)).attr("y", (d) => y(d.income))
     .attr("width", bw).attr("height", (d) => Math.max(0, y(0) - y(d.income)))
-    .attr("fill", "#10b981").attr("opacity", 0.78).attr("rx", 2);
+    .attr("fill", "#10b981").attr("opacity", (d) => 0.78 * fadeOf(d)).attr("rx", 2);
   bars.append("rect").attr("x", (d) => x(d.ym) + bw).attr("y", (d) => y(d.expense))
     .attr("width", bw).attr("height", (d) => Math.max(0, y(0) - y(d.expense)))
-    .attr("fill", "#f43f5e").attr("opacity", 0.82).attr("rx", 2);
+    .attr("fill", "#f43f5e").attr("opacity", (d) => 0.82 * fadeOf(d)).attr("rx", 2);
 
   const lineMA = d3.line().x((d) => x(d.ym) + x.bandwidth() / 2).y((d) => y(d.expense_ma3)).curve(d3.curveMonotoneX);
   svg.append("path").datum(data).attr("fill", "none").attr("stroke", "#f59e0b").attr("stroke-width", 2).attr("d", lineMA);
@@ -680,7 +827,7 @@ function drawSankeyChart(sk) {
   if (!sk.links || !sk.links.length) { el.innerHTML = "<p class='card-hint'>No flow data available.</p>"; return; }
 
   const width = Math.max(el.clientWidth, 720);
-  const height = 450;
+  const height = chartH(450);
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
   const sankey = d3.sankey().nodeWidth(18).nodePadding(14).extent([[16, 16], [width - 16, height - 16]]);
   const graph = sankey({ nodes: sk.nodes.map((d) => ({ ...d })), links: sk.links.map((d) => ({ ...d })) });
@@ -895,7 +1042,7 @@ function drawTreemap(focusNode, containerId = "chart-drilldown", flow = "expense
   if (!children.length) { el.innerHTML = "<p class='card-hint'>No items at this level.</p>"; return; }
 
   const width = Math.max(el.clientWidth, 720);
-  const height = 470;
+  const height = chartH(470);
   const sub = d3.hierarchy({ name: focusNode.data.name, children: children.map((c) => c.data) })
     .sum((d) => d.value || 0).sort((a, b) => b.value - a.value);
   d3.treemap().size([width, height]).paddingOuter(4).paddingInner(4).round(true)(sub);
@@ -1008,7 +1155,7 @@ function drawSunburst(focusNode, containerId = "chart-drilldown", flow = "expens
 /* ---------- TAB 3: HEATMAP, HIGH-EXPENSE DATES & WEEKDAY PATTERN ---------- */
 async function renderHeatmap() {
   const [hm, ins, daily] = await Promise.all([
-    apiGet(`/api/heatmap?${queryParams()}`),
+    apiGet(`/api/heatmap?${queryParams(ALL_TIME)}`),
     apiGet(`/api/insights?${queryParams()}`),
     apiGet(`/api/daily-expenses?${queryParams()}`),
   ]);
@@ -1033,7 +1180,7 @@ function drawDailyHighChart(daily) {
   if (!data.length) { el.innerHTML = "<p class='card-hint'>No expense dates in current filter.</p>"; return; }
 
   const width = Math.max(el.clientWidth, 480);
-  const height = 330;
+  const height = chartH(330);
   const m = { top: 18, right: 16, bottom: 56, left: 64 };
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
 
@@ -1066,7 +1213,7 @@ function drawDayOfMonthChart(dom) {
   if (!dom.length) return;
 
   const width = Math.max(el.clientWidth, 480);
-  const height = 330;
+  const height = chartH(330);
   const m = { top: 18, right: 16, bottom: 34, left: 64 };
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
 
@@ -1119,7 +1266,7 @@ function drawHeatmapChart(hm) {
   if (!years.length) return;
 
   const width = Math.max(el.clientWidth, 720);
-  const cellH = 30;
+  const cellH = chartH(30);
   const m = { top: 28, right: 20, bottom: 20, left: 56 };
   const height = m.top + m.bottom + years.length * cellH;
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
@@ -1138,6 +1285,8 @@ function drawHeatmapChart(hm) {
     .call((g) => g.select(".domain").remove())
     .selectAll("text").attr("fill", "#94a3b8").style("font-size", "12px");
 
+  const filtered = state.year !== "ALL" || state.month !== "ALL";
+  const isSelected = (d) => filtered && (state.year === "ALL" || d.year === Number(state.year)) && (state.month === "ALL" || d.month === Number(state.month));
   const cells = svg.append("g").selectAll("g").data(hm.cells).join("g").style("cursor", "pointer")
     .on("mousemove", (evt, d) => showTip(evt,
       `<strong>${d.ym}</strong> (${d.count} txns)<br/>Expense: <span class="neg">${fmtINR(d.expense)}</span><br/>Income: <span class="pos">${fmtINR(d.income)}</span><br/>Net: ${fmtINR(d.net)}<br/><em style="color:#8fa1c2">Click to inspect month</em>`
@@ -1148,7 +1297,8 @@ function drawHeatmapChart(hm) {
   cells.append("rect")
     .attr("x", (d) => x(d.month)).attr("y", (d) => y(d.year))
     .attr("width", x.bandwidth()).attr("height", y.bandwidth())
-    .attr("rx", 5).attr("fill", (d) => (d.expense > 0 ? color(Math.min(d.expense, maxExp)) : "#1e293b"));
+    .attr("rx", 5).attr("fill", (d) => (d.expense > 0 ? color(Math.min(d.expense, maxExp)) : "#1e293b"))
+    .attr("stroke", (d) => (isSelected(d) ? "#38bdf8" : "none")).attr("stroke-width", 3);
 
   cells.append("text")
     .attr("x", (d) => x(d.month) + x.bandwidth() / 2)
@@ -1166,7 +1316,7 @@ function drawWeekdayChart(data) {
   if (!data || !data.length) { el.innerHTML = "<p class='card-hint'>No weekday data in current filter.</p>"; return; }
 
   const width = Math.max(el.clientWidth, 560);
-  const height = 285;
+  const height = chartH(285);
   const m = { top: 26, right: 64, bottom: 32, left: 64 };
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
 
@@ -1256,13 +1406,13 @@ async function renderForecast() {
       .join("");
 
   document.getElementById("hw-accuracy-badge").textContent =
-    `Backtest MAPE: ${m.expense_mape}% · RMSE: ${fmtCompact(m.expense_rmse)}`;
+    m.expense_typical_miss_pct == null ? "Too little history to test" : `Usual miss in tests: income ${m.income_typical_miss_pct}%, spending ${m.expense_typical_miss_pct}%`;
 
   document.getElementById("fc-kpis").innerHTML = `
     <div class="kpi"><div class="kpi-label">Projected Income (${state.fcHorizon}M)</div><div class="kpi-value pos">${fmtINR(m.projected_income)}</div></div>
     <div class="kpi"><div class="kpi-label">Projected Expense (${state.fcHorizon}M)</div><div class="kpi-value neg">${fmtINR(m.projected_expense)}</div></div>
     <div class="kpi"><div class="kpi-label">Median End Net Worth (P50)</div><div class="kpi-value info">${fmtINR(m.projected_nw_p50)}</div><div class="kpi-sub">P10 ${fmtCompact(m.projected_nw_p10)} → P90 ${fmtCompact(m.projected_nw_p90)}</div></div>
-    <div class="kpi"><div class="kpi-label">Prob. Positive Savings</div><div class="kpi-value ${(m.prob_positive_savings || 0) >= 60 ? "pos" : "warn"}">${m.prob_positive_savings}%</div><div class="kpi-sub">Across 500 Monte Carlo paths</div></div>
+    <div class="kpi"><div class="kpi-label">Prob. Positive Savings</div><div class="kpi-value ${(m.prob_positive_savings || 0) >= 60 ? "pos" : "warn"}">${m.prob_positive_savings}%</div><div class="kpi-sub">Share of simulated futures that end ahead</div></div>
   `;
 
   drawForecastChart(fc.history || [], fc.forecast || []);
@@ -1325,7 +1475,7 @@ function drawForecastChart(history, forecast) {
   if (!all.length) return;
 
   const width = Math.max(el.clientWidth, 520);
-  const height = 350;
+  const height = chartH(350);
   const m = { top: 24, right: 20, bottom: 40, left: 64 };
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
 
@@ -1350,10 +1500,8 @@ function drawForecastChart(history, forecast) {
 
   const lineExp = d3.line().x((d) => x(d.ym)).y((d) => y(d.expense)).curve(d3.curveMonotoneX);
   const lineInc = d3.line().x((d) => x(d.ym)).y((d) => y(d.income)).curve(d3.curveMonotoneX);
-  const lineFit = d3.line().x((d) => x(d.ym)).y((d) => y(d.fitted_expense)).curve(d3.curveMonotoneX);
 
   svg.append("path").datum(history).attr("fill", "none").attr("stroke", "#f43f5e").attr("stroke-width", 2).attr("d", lineExp);
-  svg.append("path").datum(history).attr("fill", "none").attr("stroke", "#f59e0b").attr("stroke-width", 1.5).attr("stroke-dasharray", "3,3").attr("d", lineFit);
   svg.append("path").datum(history).attr("fill", "none").attr("stroke", "#10b981").attr("stroke-width", 1.8).attr("d", lineInc);
 
   const bridge = history.length ? [history[history.length - 1], ...forecast] : forecast;
@@ -1364,10 +1512,11 @@ function drawForecastChart(history, forecast) {
     .attr("cx", (d) => x(d.ym)).attr("cy", (d) => y(d.expense)).attr("r", 3.2)
     .attr("fill", (d) => (d.isFc ? "#a78bfa" : "#f43f5e")).style("cursor", "pointer")
     .on("mousemove", (evt, d) => showTip(evt,
-      `<strong>${d.ym} ${d.isFc ? "(Holt-Winters Forecast)" : "(Actual)"}</strong><br/>Income: <span class="pos">${fmtINR(d.income)}</span><br/>Expense: <span class="neg">${fmtINR(d.expense)}</span>` +
-      (d.isFc ? `<br/>Monte Carlo P10–P90: ${fmtCompact(d.expense_p10)} – ${fmtCompact(d.expense_p90)}` : `<br/>Model Fit: ${fmtINR(d.fitted_expense)}`)
+      `<strong>${d.ym} ${d.isFc ? "(Forecast)" : "(Actual)"}</strong><br/>Income: <span class="pos">${fmtINR(d.income)}</span><br/>Expense: <span class="neg">${fmtINR(d.expense)}</span>` +
+      (d.isFc ? `<br/>Likely spending: ${fmtCompact(d.expense_p10)} – ${fmtCompact(d.expense_p90)}` : "")
     ))
     .on("mouseleave", hideTip);
+  wrapLegend(svg, [{ name: "Income", color: "#10b981" }, { name: "Spending", color: "#f43f5e" }, { name: "Forecast month", color: "#a78bfa" }], m.left, 14, width - m.left);
 }
 
 function drawMonteCarloNWChart(history, forecast) {
@@ -1380,7 +1529,7 @@ function drawMonteCarloNWChart(history, forecast) {
   if (!all.length) return;
 
   const width = Math.max(el.clientWidth, 520);
-  const height = 350;
+  const height = chartH(350);
   const m = { top: 24, right: 20, bottom: 40, left: 68 };
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
 
@@ -1457,7 +1606,7 @@ function renderCreditHealth(ch) {
     )
     .join("");
   tbody.querySelectorAll("tr.clickable").forEach((tr) =>
-    tr.addEventListener("click", () => openDrawer({ account: tr.dataset.acc, exclude_transfers: "false" }, `Credit Card — ${tr.dataset.acc}`))
+    tr.addEventListener("click", () => openDrawer({ ...ALL_TIME, account: tr.dataset.acc, exclude_transfers: "false", exclude_loans: "false" }, `Credit Card — ${tr.dataset.acc}`))
   );
 
   const el = document.getElementById("chart-cc-cats");
@@ -1465,7 +1614,7 @@ function renderCreditHealth(ch) {
   const cats = ch.top_categories || [];
   if (!cats.length) { el.innerHTML = "<p class='card-hint'>No recent CC spend categories.</p>"; return; }
   const width = Math.max(el.clientWidth, 400);
-  const height = 290;
+  const height = chartH(290);
   const m = { top: 8, right: 78, bottom: 20, left: 145 };
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
   const y = d3.scaleBand().domain(cats.map((d) => d.category)).range([m.top, height - m.bottom]).padding(0.24);
@@ -1495,8 +1644,8 @@ function drawMonthClustersChart(clusters) {
   if (!pts.length) return;
 
   const width = Math.max(el.clientWidth, 500);
-  const height = 350;
-  const m = { top: 28, right: 20, bottom: 42, left: 64 };
+  const height = chartH(350);
+  const m = { top: 46, right: 20, bottom: 42, left: 64 };
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
 
   const xCap = d3.quantile(pts.map((p) => p.income).sort(d3.ascending), 0.96) || 1;
@@ -1523,12 +1672,7 @@ function drawMonthClustersChart(clusters) {
     .on("mouseleave", hideTip)
     .on("click", (_, d) => openDrawer({ ym: d.ym }, `Transactions — ${d.ym}`));
 
-  const lg = svg.append("g").attr("transform", `translate(${m.left}, 12)`);
-  (clusters.month_summary || []).forEach((c, i) => {
-    const g = lg.append("g").attr("transform", `translate(${i * 124}, 0)`);
-    g.append("circle").attr("r", 4).attr("cy", -3).attr("fill", c.color);
-    g.append("text").attr("x", 8).attr("fill", "#cbd5e1").style("font-size", "10px").text(`${c.name.split(" ")[0]} (${c.months})`);
-  });
+  wrapLegend(svg, (clusters.month_summary || []).map((c) => ({ name: `${c.name} (${c.months})`, color: c.color })), m.left - 30, 14, width - m.left);
 }
 
 function drawCategoryClustersChart(cats) {
@@ -1538,7 +1682,7 @@ function drawCategoryClustersChart(cats) {
   if (!cats.length) return;
 
   const width = Math.max(el.clientWidth, 500);
-  const height = 350;
+  const height = chartH(350);
   const m = { top: 28, right: 20, bottom: 42, left: 64 };
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
 
@@ -1546,7 +1690,7 @@ function drawCategoryClustersChart(cats) {
   const y = d3.scaleLinear().domain([0, (d3.max(cats, (d) => d.cv) || 100) * 1.1]).nice().range([height - m.bottom, m.top]);
   const r = d3.scaleSqrt().domain([0, d3.max(cats, (d) => d.total) || 1]).range([5, 22]);
 
-  svg.append("g").attr("transform", `translate(0,${height - m.bottom})`).call(d3.axisBottom(x).ticks(5, "~s").tickFormat(fmtCompact)).selectAll("text").attr("fill", "#94a3b8");
+  svg.append("g").attr("transform", `translate(0,${height - m.bottom})`).call(d3.axisBottom(x).tickValues(logTicks(x)).tickFormat(fmtCompact)).selectAll("text").attr("fill", "#94a3b8");
   svg.append("g").attr("transform", `translate(${m.left},0)`).call(d3.axisLeft(y).ticks(5).tickFormat((v) => `${v}%`)).selectAll("text").attr("fill", "#94a3b8");
 
   svg.selectAll("circle").data(cats).join("circle")
@@ -1572,8 +1716,8 @@ function drawCorrelationMatrix(labels, matrix) {
   if (!labels.length) return;
 
   const width = Math.max(el.clientWidth, 460);
-  const height = 380;
-  const m = { top: 82, right: 16, bottom: 16, left: 130 };
+  const height = chartH(380);
+  const m = { top: 82, right: 56, bottom: 16, left: 130 };
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
 
   const x = d3.scaleBand().domain(labels).range([m.left, width - m.right]).padding(0.06);
@@ -1685,11 +1829,33 @@ async function renderInsights() {
     )
     .join("");
   accBody.querySelectorAll("tr.clickable").forEach((tr) =>
-    tr.addEventListener("click", () => openDrawer({ account: tr.dataset.acc, exclude_transfers: "false" }, `Account — ${tr.dataset.acc}`))
+    tr.addEventListener("click", () => openDrawer({ ...ALL_TIME, account: tr.dataset.acc, exclude_transfers: "false", exclude_loans: "false" }, `Account — ${tr.dataset.acc}`))
   );
 }
 
-function drawPieOrDonut(containerId, focusNode, { isDonut = true, height = 420, onSelect }) {
+const DONUT_LEGEND_W = 176;
+
+/** The largest radius that leaves room for the legend. On very narrow panels the donut goes first. */
+function donutRadius(width, height, pad) {
+  const full = Math.min(width, height) / 2 - pad, beside = (width - DONUT_LEGEND_W - 30) / 2;
+  return beside >= 80 ? Math.min(full, beside) : full;
+}
+
+/** Draw a legend beside a donut when there is room (see donutRadius). Returns the x position for the donut's centre. */
+function donutLegend(svg, width, height, radius, items) {
+  const legendW = DONUT_LEGEND_W;
+  if (width < radius * 2 + legendW + 30) return width / 2;
+  const cx = (width - legendW - 24) / 2, x = cx + radius + 24, total = d3.sum(items, (d) => d.value) || 1;
+  const step = Math.min(23, (height - 16) / items.length), y0 = height / 2 - (step * (items.length - 1)) / 2;
+  const rows = svg.append("g").attr("class", "donut-legend").selectAll("g").data(items).join("g").attr("transform", (_, i) => `translate(${x},${y0 + i * step})`);
+  rows.append("rect").attr("y", -8).attr("width", 10).attr("height", 10).attr("rx", 2).attr("fill", (d) => d.color);
+  rows.append("text").attr("x", 16).attr("y", 1).attr("fill", "#cbd5e1").style("font-size", "11px").text((d) => (d.name.length > 19 ? `${d.name.slice(0, 18)}…` : d.name));
+  rows.append("text").attr("x", legendW - 4).attr("y", 1).attr("text-anchor", "end").attr("fill", "#e2e8f0").style("font-size", "11px").style("font-weight", "700").text((d) => `${((d.value / total) * 100).toFixed(1)}%`);
+  return cx;
+}
+
+function drawPieOrDonut(containerId, focusNode, { isDonut = true, height: fullHeight = 420, onSelect }) {
+  const height = chartH(fullHeight);
   const el = document.getElementById(containerId);
   el.innerHTML = "";
   const kids = focusNode.children || [];
@@ -1698,19 +1864,22 @@ function drawPieOrDonut(containerId, focusNode, { isDonut = true, height = 420, 
   const top = kids.slice(0, 10);
   const rest = kids.slice(10);
   const slices = top.map((n, i) => ({ name: n.data.name, value: n.value, node: n, color: PALETTE[i % PALETTE.length] }));
-  if (rest.length) {
+  if (rest.length === 1) {
+    slices.push({ name: rest[0].data.name, value: rest[0].value, node: rest[0], color: "#64748b" });
+  } else if (rest.length) {
     const otherLabel = `Other (${rest.length})`;
     const otherNode = makeOtherGroupNode(focusNode, rest, otherLabel);
     slices.push({ name: otherLabel, value: otherNode.value, node: otherNode, color: "#64748b" });
   }
 
   const width = Math.max(el.clientWidth, 360);
-  const radius = Math.min(width, height) / 2 - 22;
+  const radius = donutRadius(width, height, 22);
   const innerR = isDonut ? radius * 0.56 : 0;
   const total = focusNode.value || 1;
 
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
-  const g = svg.append("g").attr("transform", `translate(${width / 2},${height / 2})`);
+  const cx = donutLegend(svg, width, height, radius, slices);
+  const g = svg.append("g").attr("transform", `translate(${cx},${height / 2})`);
 
   const pie = d3.pie().value((d) => d.value).sort(null).padAngle(isDonut ? 0.015 : 0.008);
   const arc = d3.arc().innerRadius(innerR).outerRadius(radius).cornerRadius(isDonut ? 5 : 2);
@@ -1719,9 +1888,9 @@ function drawPieOrDonut(containerId, focusNode, { isDonut = true, height = 420, 
 
   let centerTitle = null, centerVal = null, centerSub = null;
   if (isDonut) {
-    centerTitle = g.append("text").attr("text-anchor", "middle").attr("dy", "-1.1em").attr("fill", "#8fa1c2").style("font-size", "11px").text(focusNode.data.name.slice(0, 22));
+    centerTitle = g.append("text").attr("text-anchor", "middle").attr("dy", "-1.5em").attr("fill", "#8fa1c2").style("font-size", "11px").text(focusNode.data.name.slice(0, 22));
     centerVal = g.append("text").attr("text-anchor", "middle").attr("dy", "0.25em").attr("fill", "#e6edf7").style("font-size", "20px").style("font-weight", "700").text(fmtCompact(total));
-    centerSub = g.append("text").attr("text-anchor", "middle").attr("dy", "1.7em").attr("fill", "#38bdf8").style("font-size", "11px").text(`${kids.length} items · click to drill`);
+    centerSub = g.append("text").attr("text-anchor", "middle").attr("dy", "1.7em").attr("fill", "#38bdf8").style("font-size", "11px").text(`${kids.length} items${state.isPrintMode ? "" : " · click to drill"}`);
   }
 
   const paths = g.selectAll("path").data(pie(slices)).join("path")
@@ -1746,7 +1915,7 @@ function drawPieOrDonut(containerId, focusNode, { isDonut = true, height = 420, 
       if (isDonut) {
         centerTitle.text(focusNode.data.name.slice(0, 22));
         centerVal.text(fmtCompact(total));
-        centerSub.text(`${kids.length} items · click to drill`);
+        centerSub.text(`${kids.length} items${state.isPrintMode ? "" : " · click to drill"}`);
       }
     })
     .on("click", (_, d) => { if (d.data.node && onSelect) onSelect(d.data.node); });
@@ -1767,7 +1936,8 @@ function drawPieOrDonut(containerId, focusNode, { isDonut = true, height = 420, 
     .text((d) => ((d.data.value / total) * 100 >= 5.5 ? `${((d.data.value / total) * 100).toFixed(0)}%` : ""));
 }
 
-function drawDrillBarChart(containerId, focusNode, { height = 420, maxBars = 12, includeOther = false, onSelect }) {
+function drawDrillBarChart(containerId, focusNode, { height: fullHeight = 420, maxBars = 12, includeOther = false, onSelect }) {
+  const height = chartH(fullHeight);
   const el = document.getElementById(containerId);
   el.innerHTML = "";
   const allKids = focusNode.children || [];
@@ -1860,7 +2030,7 @@ function drawAccountsBarChart(accounts) {
         <td class="num ${netWorth >= 0 ? "info" : "neg"}" colspan="2">${fmtINR(netWorth)}</td>
       </tr>`;
     tbody.querySelectorAll("tr.clickable").forEach((tr) =>
-      tr.addEventListener("click", () => openDrawer({ account: tr.dataset.acc, exclude_transfers: "false" }, `Account — ${tr.dataset.acc}`))
+      tr.addEventListener("click", () => openDrawer({ ...ALL_TIME, account: tr.dataset.acc, exclude_transfers: "false", exclude_loans: "false" }, `Account — ${tr.dataset.acc}`))
     );
   }
 
@@ -1882,7 +2052,7 @@ function drawAccountsBarChart(accounts) {
   steps.push({ label: "Net Worth", delta: netWorth, y0: 0, y1: netWorth, kind: "total", acc: null });
 
   const width = Math.max(el.clientWidth, 560);
-  const height = 325;
+  const height = chartH(325);
   const m = { top: 26, right: 18, bottom: 68, left: 62 };
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
 
@@ -1917,7 +2087,7 @@ function drawAccountsBarChart(accounts) {
       (d.acc ? `<br/>Running Total: ${fmtINR(d.y1)}<br/><em style="color:#8fa1c2">Click to view transactions</em>` : "")
     ))
     .on("mouseleave", hideTip)
-    .on("click", (_, d) => { if (d.acc) openDrawer({ account: d.acc.name, exclude_transfers: "false" }, `Account — ${d.acc.name}`); });
+    .on("click", (_, d) => { if (d.acc) openDrawer({ ...ALL_TIME, account: d.acc.name, exclude_transfers: "false", exclude_loans: "false" }, `Account — ${d.acc.name}`); });
 
   bars.append("rect")
     .attr("x", (d) => x(d.label))
@@ -1941,7 +2111,7 @@ function drawYearlyComboChart(yearly) {
   if (!yearly.length) { el.innerHTML = "<p class='card-hint'>No yearly data.</p>"; return; }
 
   const width = Math.max(el.clientWidth, 480);
-  const height = 320;
+  const height = chartH(320);
   const m = { top: 24, right: 48, bottom: 36, left: 62 };
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
 
@@ -1983,7 +2153,7 @@ function drawSurplusDivergingChart(cf) {
   if (!data.length) { el.innerHTML = "<p class='card-hint'>No monthly data.</p>"; return; }
 
   const width = Math.max(el.clientWidth, 480);
-  const height = 320;
+  const height = chartH(320);
   const m = { top: 18, right: 18, bottom: 38, left: 64 };
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
 
@@ -2001,7 +2171,7 @@ function drawSurplusDivergingChart(cf) {
   svg.append("g").selectAll("rect").data(data).join("rect")
     .attr("x", (d) => x(d.ym)).attr("y", (d) => (d.net >= 0 ? y(d.net) : y(0)))
     .attr("width", x.bandwidth()).attr("height", (d) => Math.max(2, Math.abs(y(d.net) - y(0))))
-    .attr("fill", (d) => (d.net >= 0 ? "#10b981" : "#f43f5e")).attr("rx", 3).style("cursor", "pointer")
+    .attr("fill", (d) => (d.net >= 0 ? "#10b981" : "#f43f5e")).attr("opacity", fadeOf).attr("rx", 3).style("cursor", "pointer")
     .on("mousemove", (evt, d) => showTip(evt, `<strong>${d.ym}</strong><br/>Net ${d.net >= 0 ? "Surplus" : "Deficit"}: <span class="${d.net >= 0 ? "pos" : "neg"}">${fmtINR(d.net)}</span><br/>Income: ${fmtINR(d.income)} · Expense: ${fmtINR(d.expense)}`))
     .on("mouseleave", hideTip)
     .on("click", (_, d) => openDrawer({ ym: d.ym }, `Transactions — ${d.ym}`));
@@ -2014,7 +2184,7 @@ function drawParetoChart(pareto) {
   if (!pareto.length) { el.innerHTML = "<p class='card-hint'>No expense data for Pareto curve.</p>"; return; }
 
   const width = Math.max(el.clientWidth, 680);
-  const height = 330;
+  const height = chartH(330);
   const m = { top: 20, right: 54, bottom: 72, left: 66 };
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
 
@@ -2063,8 +2233,8 @@ function drawCategoryTrendsChart(trends, years) {
   el.appendChild(legendBar);
 
   const width = Math.max(el.clientWidth || 720, 680);
-  const height = 310;
-  const m = { top: 14, right: 24, bottom: 34, left: 68 };
+  const height = chartH(310);
+  const m = { top: 14, right: 130, bottom: 34, left: 68 };
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
 
   const x = d3.scalePoint().domain(years.map(String)).range([m.left, width - m.right]).padding(0.2);
@@ -2084,6 +2254,9 @@ function drawCategoryTrendsChart(trends, years) {
 
   const line = d3.line().x((d) => x(String(d.year))).y((d) => y(d.value)).curve(d3.curveMonotoneX);
   const seriesGroups = [];
+  const endY = spreadLabels(trends.map((tr) => y(tr.series[tr.series.length - 1].value)), 13, height - m.bottom);
+  svg.append("g").selectAll("text").data(trends).join("text").attr("x", width - m.right + 4).attr("y", (_, i) => endY[i] + 4)
+    .attr("fill", (_, i) => PALETTE[i % PALETTE.length]).style("font-size", "11px").style("font-weight", "600").text((tr) => (tr.category.length > 19 ? `${tr.category.slice(0, 18)}…` : tr.category));
 
   trends.forEach((tr, i) => {
     const col = PALETTE[i % PALETTE.length];
@@ -2115,7 +2288,7 @@ function drawTxBucketsChart(buckets) {
   if (!buckets.length) return;
 
   const width = Math.max(el.clientWidth, 480);
-  const height = 320;
+  const height = chartH(320);
   const m = { top: 24, right: 62, bottom: 42, left: 56 };
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
 
@@ -2148,7 +2321,7 @@ function drawAssetsDebtChart(series) {
   if (!series.length) return;
 
   const width = Math.max(el.clientWidth, 680);
-  const height = 290;
+  const height = chartH(290);
   const m = { top: 22, right: 20, bottom: 36, left: 66 };
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
 
@@ -2181,7 +2354,7 @@ function drawCirclePack(focusNode, containerId = "chart-drilldown", flow = "expe
   if (!kids.length) { el.innerHTML = "<p class='card-hint'>No items at this level.</p>"; return; }
 
   const width = Math.max(el.clientWidth, 620);
-  const height = 470;
+  const height = chartH(470);
   const sub = d3.hierarchy({ name: focusNode.data.name, children: kids.map((c) => c.data) })
     .sum((d) => d.value || 0).sort((a, b) => b.value - a.value);
   d3.pack().size([width, height]).padding(4)(sub);
@@ -2228,6 +2401,9 @@ async function renderGallery() {
   drawCalendarGrid(g.calendar_year, g.calendar_days || []);
   drawChordDiagram(g.chord || {});
   drawDumbbellChart(g.dumbbell || []);
+  document.getElementById("chart-calendar-grid").closest(".card").dataset.scopeNote = `Whole year ${g.calendar_year}`;
+  document.getElementById("chart-dumbbell").closest(".card").dataset.scopeNote = state.month === "ALL" ? "" : `Last ${g.dumbbell_months} months`;
+  if (window.updateScopeBadges) window.updateScopeBadges();
   drawNormalizedShareChart(g.streamgraph || [], g.stream_keys || []);
   drawYearlyBoxplots(g.boxplots || []);
 }
@@ -2239,7 +2415,7 @@ function drawStreamgraph(rows, keys) {
   if (!rows.length || !keys.length) return;
 
   const width = Math.max(el.clientWidth, 720);
-  const height = 350;
+  const height = chartH(350);
   const m = { top: 32, right: 20, bottom: 32, left: 20 };
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
 
@@ -2281,7 +2457,7 @@ function drawRadialSeasonality(radial) {
   if (!radial.length) return;
 
   const width = Math.max(el.clientWidth, 420);
-  const height = 380;
+  const height = chartH(380);
   const maxR = Math.min(width, height) / 2 - 42;
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
   const g = svg.append("g").attr("transform", `translate(${width / 2},${height / 2})`);
@@ -2325,7 +2501,7 @@ function drawSlopegraph(items) {
   if (!items.length) return;
 
   const width = Math.max(el.clientWidth, 440);
-  const height = 380;
+  const height = chartH(380);
   const m = { top: 34, right: 145, bottom: 20, left: 145 };
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
 
@@ -2348,10 +2524,11 @@ function drawSlopegraph(items) {
   rows.append("circle").attr("cx", xL).attr("cy", (d) => y(d.prior)).attr("r", 3.8).attr("fill", (d) => (d.delta > 0 ? "#f43f5e" : "#10b981"));
   rows.append("circle").attr("cx", xR).attr("cy", (d) => y(d.recent)).attr("r", 3.8).attr("fill", (d) => (d.delta > 0 ? "#f43f5e" : "#10b981"));
 
-  rows.append("text").attr("x", xL - 8).attr("y", (d) => y(d.prior) + 3).attr("text-anchor", "end")
+  const leftY = spreadLabels(items.map((d) => y(d.prior)), 11, height - 6), rightY = spreadLabels(items.map((d) => y(d.recent)), 11, height - 6);
+  rows.append("text").attr("x", xL - 8).attr("y", (_, i) => leftY[i] + 3).attr("text-anchor", "end")
     .attr("fill", "#cbd5e1").style("font-size", "10px").text((d) => `${d.category.slice(0, 14)} ${fmtCompact(d.prior)}`);
-  rows.append("text").attr("x", xR + 8).attr("y", (d) => y(d.recent) + 3).attr("text-anchor", "start")
-    .attr("fill", (d) => (d.delta > 0 ? "#fda4af" : "#6ee7b7")).style("font-size", "10px").style("font-weight", "600")
+  rows.append("text").attr("x", xR + 8).attr("y", (_, i) => rightY[i] + 3).attr("text-anchor", "start")
+    .attr("fill", (d) => (d.delta > 0 ? "#f43f5e" : "#10b981")).style("font-size", "10px").style("font-weight", "600")
     .text((d) => `${fmtCompact(d.recent)} ${d.category.slice(0, 13)}`);
 }
 
@@ -2362,7 +2539,7 @@ function drawYearlyBoxplots(boxes) {
   if (!boxes.length) return;
 
   const width = Math.max(el.clientWidth, 720);
-  const height = 340;
+  const height = chartH(340);
   const m = { top: 20, right: 20, bottom: 34, left: 66 };
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
 
@@ -2400,7 +2577,7 @@ function drawIcicle(focusNode, containerId = "chart-drilldown", flow = "expense"
   if (!kids.length) { el.innerHTML = "<p class='card-hint'>No items at this level.</p>"; return; }
 
   const width = Math.max(el.clientWidth, 620);
-  const height = 470;
+  const height = chartH(470);
   const sub = d3.hierarchy({ name: focusNode.data.name, children: kids.map((c) => c.data) })
     .sum((d) => d.value || 0).sort((a, b) => b.value - a.value);
   d3.partition().size([height, width]).padding(2)(sub);
@@ -2447,7 +2624,7 @@ function drawCalendarGrid(calYear, days) {
 
   const width = Math.max(el.clientWidth, 820);
   const left = 36, top = 24;
-  const cell = Math.max(10, Math.min(16, Math.floor((width - left - 16) / 54)));
+  const cell = Math.max(10, Math.min(26, Math.floor((width - left - 16) / 54)));
   const height = top + cell * 7 + 14;
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
 
@@ -2486,7 +2663,7 @@ function drawChordDiagram(chordData) {
   if (!accounts.length || !matrix.length) { el.innerHTML = "<p class='card-hint'>No transfer flows found.</p>"; return; }
 
   const width = Math.max(el.clientWidth, 440);
-  const height = 390;
+  const height = chartH(390);
   const outerR = Math.min(width, height) / 2 - 58;
   const innerR = outerR - 16;
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
@@ -2502,7 +2679,7 @@ function drawChordDiagram(chordData) {
     .on("mouseleave", hideTip);
 
   const grp = g.append("g").selectAll("g").data(chord.groups).join("g").style("cursor", "pointer")
-    .on("click", (_, d) => openDrawer({ account: accounts[d.index], exclude_transfers: "false" }, `Account — ${accounts[d.index]}`));
+    .on("click", (_, d) => openDrawer({ ...ALL_TIME, account: accounts[d.index], exclude_transfers: "false", exclude_loans: "false" }, `Account — ${accounts[d.index]}`));
 
   grp.append("path").attr("d", arc).attr("fill", (d) => PALETTE[d.index % PALETTE.length])
     .on("mousemove", (evt, d) => showTip(evt, `<strong>${escapeHtml(accounts[d.index])}</strong><br/>Outgoing Transfers: ${fmtINR(d.value)}<br/><em style="color:#8fa1c2">Click to inspect account</em>`))
@@ -2522,7 +2699,7 @@ function drawDumbbellChart(items) {
   if (!items.length) return;
 
   const width = Math.max(el.clientWidth, 440);
-  const height = 390;
+  const height = chartH(390);
   const m = { top: 18, right: 24, bottom: 32, left: 145 };
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
 
@@ -2530,7 +2707,7 @@ function drawDumbbellChart(items) {
   const maxX = d3.max(items, (d) => d.peak_month) || 1;
   const x = d3.scaleLog().domain([Math.max(100, d3.min(items, (d) => d.avg_month) || 100), maxX * 1.15]).range([m.left, width - m.right]);
 
-  svg.append("g").attr("transform", `translate(0,${height - m.bottom})`).call(d3.axisBottom(x).ticks(4, "~s").tickFormat(fmtCompact)).selectAll("text").attr("fill", "#94a3b8").style("font-size", "10px");
+  svg.append("g").attr("transform", `translate(0,${height - m.bottom})`).call(d3.axisBottom(x).tickValues(logTicks(x)).tickFormat(fmtCompact)).selectAll("text").attr("fill", "#94a3b8").style("font-size", "10px");
   svg.append("g").attr("transform", `translate(${m.left - 4},0)`).call(d3.axisLeft(y).tickSize(0)).call((g) => g.select(".domain").remove())
     .selectAll("text").attr("fill", "#cbd5e1").style("font-size", "10px").text((t) => (t.length > 18 ? t.slice(0, 17) + "…" : t));
 
@@ -2554,9 +2731,10 @@ function drawNormalizedShareChart(rows, keys) {
   if (!rows.length || !keys.length) return;
 
   const width = Math.max(el.clientWidth, 720);
-  const height = 320;
-  const m = { top: 20, right: 20, bottom: 32, left: 52 };
+  const height = chartH(320);
+  const m = { top: 30, right: 20, bottom: 32, left: 52 };
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+  wrapLegend(svg, keys.map((k, i) => ({ name: k, color: PALETTE[i % PALETTE.length] })), m.left, 13, width - m.left);
 
   const stack = d3.stack().keys(keys).offset(d3.stackOffsetExpand);
   const series = stack(rows);
@@ -2610,7 +2788,7 @@ function renderBehavioralInsights(behav) {
     const bks = lux.buckets_r12 || [];
     if (bks.length) {
       const width = Math.max(splitEl.clientWidth, 400);
-      const height = 270;
+      const height = chartH(270);
       const m = { top: 10, right: 98, bottom: 20, left: 165 };
       const svg = d3.select(splitEl).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
       const y = d3.scaleBand().domain(bks.map((d) => d.bucket)).range([m.top, height - m.bottom]).padding(0.28);
@@ -2620,6 +2798,7 @@ function renderBehavioralInsights(behav) {
         "Wealth & Assets": "#10b981",
         "Debt & Major Obligations": "#f59e0b",
         "Luxury & Discretionary": "#a78bfa",
+        "Giving & Spiritual": "#22d3ee",
         "Pure Money Leaks": "#f43f5e",
       };
       svg.append("g").attr("transform", `translate(${m.left - 4},0)`).call(d3.axisLeft(y).tickSize(0))
@@ -2640,7 +2819,7 @@ function renderBehavioralInsights(behav) {
       .map((b) => `<tr class="clickable" data-p="${escapeHtml(b.person)}"><td><strong>${escapeHtml(b.person)}</strong></td><td class="num">${fmtINR(b.lent)}</td><td class="num pos">${fmtINR(b.returned)}</td><td class="num pos">${b.return_rate}%</td></tr>`)
       .join("");
     lBody.querySelectorAll("tr.clickable").forEach((tr) =>
-      tr.addEventListener("click", () => openDrawer({ payee: tr.dataset.p, kind: "loan", exclude_loans: "false", exclude_transfers: "true" }, `Loan Ledger — ${tr.dataset.p}`))
+      tr.addEventListener("click", () => openDrawer({ ...ALL_TIME, counterparty: tr.dataset.p, kind: "loan", exclude_loans: "false", exclude_transfers: "true" }, `Loan Ledger — ${tr.dataset.p}`))
     );
   }
 
@@ -2650,7 +2829,7 @@ function renderBehavioralInsights(behav) {
       .map((b) => `<tr class="clickable" data-p="${escapeHtml(b.person)}"><td><strong>${escapeHtml(b.person)}</strong></td><td class="num">${fmtINR(b.lent)}</td><td class="num neg"><strong>${fmtINR(b.net_pending)}</strong></td><td class="num warn">${b.return_rate}%</td><td>${escapeHtml(b.status)}</td></tr>`)
       .join("");
     pBody.querySelectorAll("tr.clickable").forEach((tr) =>
-      tr.addEventListener("click", () => openDrawer({ payee: tr.dataset.p, kind: "loan", exclude_loans: "false", exclude_transfers: "true" }, `Loan Ledger — ${tr.dataset.p}`))
+      tr.addEventListener("click", () => openDrawer({ ...ALL_TIME, counterparty: tr.dataset.p, kind: "loan", exclude_loans: "false", exclude_transfers: "true" }, `Loan Ledger — ${tr.dataset.p}`))
     );
   }
 }
@@ -2715,16 +2894,17 @@ function drawBucketDonut(summary, total) {
   if (!data.length) return;
 
   const width = Math.max(el.clientWidth, 400);
-  const height = 330;
-  const r = Math.min(width, height) / 2 - 22;
+  const height = chartH(330);
+  const r = donutRadius(width, height, 22);
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
-  const g = svg.append("g").attr("transform", `translate(${width / 2},${height / 2})`);
+  const cx = donutLegend(svg, width, height, r, data.map((d) => ({ name: d.bucket, value: d.amount, color: BUCKET_COLORS[d.bucket] })));
+  const g = svg.append("g").attr("transform", `translate(${cx},${height / 2})`);
 
   const pie = d3.pie().value((d) => d.amount).sort(null).padAngle(0.02);
   const arc = d3.arc().innerRadius(r * 0.56).outerRadius(r).cornerRadius(6);
   const arcH = d3.arc().innerRadius(r * 0.56).outerRadius(r + 8).cornerRadius(6);
 
-  g.append("text").attr("text-anchor", "middle").attr("dy", "-0.4em").attr("fill", "#8fa1c2").style("font-size", "11px").text("TOTAL OUTFLOW");
+  g.append("text").attr("text-anchor", "middle").attr("dy", "-0.9em").attr("fill", "#8fa1c2").style("font-size", "11px").text("TOTAL OUTFLOW");
   g.append("text").attr("text-anchor", "middle").attr("dy", "0.9em").attr("fill", "#e6edf7").style("font-size", "19px").style("font-weight", "700").text(fmtCompact(total));
 
   g.selectAll("path").data(pie(data)).join("path")
@@ -2746,7 +2926,7 @@ function drawBenchmarkBars(bench) {
   if (!bench.length) return;
 
   const width = Math.max(el.clientWidth, 420);
-  const height = 330;
+  const height = chartH(330);
   const m = { top: 24, right: 20, bottom: 34, left: 48 };
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
 
@@ -2776,7 +2956,7 @@ function drawBucketYearlyStacked(yearly) {
 
   const keys = ["Needs", "Wants", "Luxury", "Savings"];
   const width = Math.max(el.clientWidth, 700);
-  const height = 330;
+  const height = chartH(330);
   const m = { top: 26, right: 20, bottom: 34, left: 66 };
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
 
@@ -2802,45 +2982,47 @@ function drawBucketYearlyStacked(yearly) {
   });
 }
 
+/** Everything the report needs to repeat the current filters and settings. */
+function reportQuery(extra = {}) {
+  return new URLSearchParams({
+    year: state.year,
+    month: state.month,
+    account: state.account,
+    exclude_transfers: String(state.excludeTransfers),
+    exclude_loans: String(state.excludeLoans),
+    drill_viz: state.drillViz,
+    drill_inc_viz: state.drillIncViz,
+    drill_flow: state.drillFlow,
+    horizon: String(state.fcHorizon),
+    expense_delta_pct: String(state.fcExpDelta),
+    income_delta_pct: String(state.fcIncDelta),
+    robust_outliers: String(state.fcRobust),
+    theme: state.theme,
+    table_sorts: window.getActiveTableSortsParam ? window.getActiveTableSortsParam() : "",
+    ...extra,
+  }).toString();
+}
+
 async function exportFullPdf() {
+  const qs = reportQuery();
+  if (!state.canExportPdf) {
+    // No Chrome-family browser on this computer (common on a Mac): open the same pages for the browser's own print window.
+    window.open(`/?print_mode=1&browser_print=1&${qs}`, "_blank");
+    return;
+  }
   const btn = document.getElementById("btn-pdf");
   const lbl = btn.querySelector("span");
   btn.disabled = true;
-  if (lbl) lbl.textContent = "Generating PDF..."; else btn.textContent = "Generating PDF...";
+  if (lbl) lbl.textContent = "Generating PDF...";
   try {
-    const qs = new URLSearchParams({
-      year: state.year,
-      month: state.month,
-      account: state.account,
-      exclude_transfers: String(state.excludeTransfers),
-      exclude_loans: String(state.excludeLoans),
-      drill_viz: state.drillViz,
-      drill_inc_viz: state.drillIncViz,
-      drill_flow: state.drillFlow,
-      horizon: String(state.fcHorizon),
-      expense_delta_pct: String(state.fcExpDelta),
-      income_delta_pct: String(state.fcIncDelta),
-      robust_outliers: String(state.fcRobust),
-      theme: state.theme,
-      table_sorts: window.getActiveTableSortsParam ? window.getActiveTableSortsParam() : "",
-    }).toString();
     const res = await fetch(`/api/export-pdf?${qs}`);
-    if (!res.ok) throw new Error(await res.text());
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    const today = new Date().toISOString().slice(0, 10);
-    a.href = url;
-    a.download = `budgetpulse_report_${today}.pdf`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    if (!res.ok) throw new Error(await readError(res));
+    window.downloadBlob(await res.blob(), `budgetpulse_report_${new Date().toISOString().slice(0, 10)}.pdf`);
   } catch (err) {
     alert(`PDF export failed: ${err.message}`);
   } finally {
     btn.disabled = false;
-    if (lbl) lbl.textContent = "Export Full PDF"; else btn.textContent = "Export Full PDF";
+    if (lbl) lbl.textContent = "Export Full PDF";
   }
 }
 
@@ -2850,6 +3032,7 @@ function syncTopbarHeight() {
 }
 
 window.addEventListener("resize", () => {
+  if (state.isPrintMode) return;
   syncTopbarHeight();
   clearTimeout(window.__bpResize);
   window.__bpResize = setTimeout(() => refreshActiveTab(), 180);

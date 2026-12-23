@@ -1,10 +1,13 @@
 """Export all BudgetPulse transactions across all accounts into a single CSV.
 
-BudgetPulse's `/tools/export_submit` endpoint returns HTTP 500 Internal Server
-Error when exporting "All Accounts" at once for large histories. This script
-logs in, discovers every individual account from `/tools`, exports each account
-separately (falling back to separate `expense` + `income` exports if any single
-account ever returns HTTP 500), and merges everything into one full CSV file.
+BudgetPulse's `/tools/export_submit` endpoint returns HTTP 500 when exporting
+"All Accounts" at once for large histories. This script logs in, reads every
+account from `/accounts`, downloads each account that needs refreshing as two
+requests (`expense` + `income`), and merges everything into one full CSV file.
+
+Safety rules: downloads are staged and validated before they replace the cache,
+an account is replaced only when both files are good, and the balances snapshot
+(which marks accounts as up to date) is written last.
 """
 
 from __future__ import annotations
@@ -12,7 +15,6 @@ from __future__ import annotations
 import argparse
 import csv
 import html
-import json
 import os
 import re
 import subprocess
@@ -20,7 +22,7 @@ import sys
 import tempfile
 import time
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from shutil import which
 
@@ -28,17 +30,23 @@ import requests
 from bs4 import BeautifulSoup
 from dotenv import load_dotenv
 
-BASE_URL = "https://www.budgetpulse.com"
+from app.config import settings
+
+BASE_URL = os.getenv("BUDGETPULSE_BASE_URL", "https://www.budgetpulse.com").rstrip("/")
 LOGIN_URL = f"{BASE_URL}/users/login"
 ACCOUNTS_URL = f"{BASE_URL}/accounts"
-TOOLS_URL = f"{BASE_URL}/tools"
 EXPORT_URL = f"{BASE_URL}/tools/export_submit"
 
 PROJECT_DIR = Path(__file__).resolve().parent
-DATA_DIR = PROJECT_DIR / "data"
-ACCOUNTS_DIR = DATA_DIR / "accounts"
-FULL_EXPORT_PATH = DATA_DIR / "budgetpulse_full_export.csv"
-INITIAL_BALANCES_PATH = DATA_DIR / "account_initial_balances.csv"
+ACCOUNTS_DIR = settings.data_dir / "accounts"
+FULL_EXPORT_PATH = settings.budgetpulse_export_path
+INITIAL_BALANCES_PATH = settings.budgetpulse_balances_path
+
+TXN_TYPES = ("expense", "income")
+# Edits that keep the balance unchanged (e.g. a new category) are invisible in /accounts, so accounts with
+# recent activity are always refreshed and every other cache entry expires.
+RECENT_ACTIVITY_DAYS = 35
+CACHE_MAX_AGE_DAYS = 7
 
 
 def _parse_amount(text: str) -> float:
@@ -74,8 +82,9 @@ def parse_initial_balances_from_accounts_html(accounts_html: str) -> list[dict]:
 
         # BudgetPulse displays Credit Card balances as positive debt owed
         is_credit = "credit" in acc_type.lower()
-        signed_start = -abs(raw_start) if is_credit and raw_start != 0 else raw_start
-        signed_cur = -abs(raw_cur) if is_credit and raw_cur != 0 else raw_cur
+        # (a negative value is an overpaid card, i.e. money owed to you).
+        signed_start = -raw_start if is_credit and raw_start != 0 else raw_start
+        signed_cur = -raw_cur if is_credit and raw_cur != 0 else raw_cur
 
         records.append(
             {
@@ -104,31 +113,17 @@ def save_initial_balances_csv(records: list[dict], output_path: Path) -> Path:
         "BudgetPulse Current Balance",
         "Signed Current Balance",
     ]
-    with output_path.open("w", encoding="utf-8", newline="") as fh:
+    tmp_path = output_path.with_name(output_path.name + ".tmp")
+    with tmp_path.open("w", encoding="utf-8", newline="") as fh:
         writer = csv.DictWriter(fh, fieldnames=fieldnames)
         writer.writeheader()
         writer.writerows(records)
+    os.replace(tmp_path, output_path)
     return output_path
 
 
 def _sanitize_filename(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("_")
-
-
-def _parse_accounts_from_tools_html(tools_html: str) -> list[tuple[str, str]]:
-    soup = BeautifulSoup(tools_html, "html.parser")
-    select = soup.find("select", {"name": "data[Tools][account]"})
-    if select is None:
-        raise RuntimeError(
-            "Could not find account selector on /tools. Login may have failed."
-        )
-    accounts: list[tuple[str, str]] = []
-    for option in select.find_all("option"):
-        acc_id = (option.get("value") or "").strip()
-        acc_name = html.unescape(option.get_text(strip=True))
-        if acc_id and acc_id.lower() != "all":
-            accounts.append((acc_id, acc_name))
-    return accounts
 
 
 def _load_previous_balances(balances_path: Path) -> dict[str, str]:
@@ -148,165 +143,180 @@ def _load_previous_balances(balances_path: Path) -> dict[str, str]:
 
 
 def _cached_account_csvs(accounts_dir: Path, acc_id: str) -> list[Path]:
-    return sorted(accounts_dir.glob(f"{acc_id}_*.csv"))
+    """Return the cached [expense, income] pair, or [] when either file is missing or invalid."""
+    pair: list[Path] = []
+    for txn_type in TXN_TYPES:
+        found = sorted(accounts_dir.glob(f"{acc_id}_*_{txn_type}.csv"))
+        if len(found) != 1 or _csv_problem(found[0].read_bytes()):
+            return []
+        pair.append(found[0])
+    return pair
 
 
-def _download_via_requests(
-    email: str,
-    password: str,
-    accounts_dir: Path,
-    prev_balances: dict[str, str],
-    force_full: bool = False,
-) -> tuple[list[tuple[str, str, list[Path], bool]], str]:
-    session = requests.Session()
-    session.headers.update({"User-Agent": "Mozilla/5.0"})
-
-    session.get(LOGIN_URL, timeout=30).raise_for_status()
-    session.post(
-        LOGIN_URL,
-        data={
-            "_method": "POST",
-            "data[User][email]": email,
-            "data[User][password]": password,
-        },
-        timeout=30,
-    ).raise_for_status()
-
-    r_accounts = session.get(ACCOUNTS_URL, timeout=30)
-    r_accounts.raise_for_status()
-    balance_records = parse_initial_balances_from_accounts_html(r_accounts.text)
-
-    results: list[tuple[str, str, list[Path], bool]] = []
-    for rec in balance_records:
-        acc_id = rec["Account ID"]
-        acc_name = rec["Account Name"]
-        sig = f"{rec['Initial Balance']}|{rec['BudgetPulse Current Balance']}"
-        cached = _cached_account_csvs(accounts_dir, acc_id)
-
-        if not force_full and prev_balances.get(acc_id) == sig and cached:
-            print(f"  [CACHED] {acc_name} ({acc_id}) — balance unchanged")
-            results.append((acc_id, acc_name, cached, False))
-            continue
-
-        for old in cached:
-            old.unlink()
-        safe_name = _sanitize_filename(acc_name)
-        csv_paths: list[Path] = []
-        for txn_type in ("expense", "income"):
-            sub_resp = session.post(
-                EXPORT_URL,
-                data={
-                    "_method": "POST",
-                    "data[Tools][account]": acc_id,
-                    "data[Tools][transaction]": txn_type,
-                },
-                timeout=120,
-            )
-            sub_resp.raise_for_status()
-            out_path = accounts_dir / f"{acc_id}_{safe_name}_{txn_type}.csv"
-            out_path.write_bytes(sub_resp.content)
-            csv_paths.append(out_path)
-            print(
-                f"  [UPDATED] {acc_name} ({acc_id}, {txn_type}) -> {len(sub_resp.content):,} bytes"
-            )
-
-        results.append((acc_id, acc_name, csv_paths, True))
-    return results, r_accounts.text
+def _csv_problem(content: bytes) -> str | None:
+    """Explain why an export response is not a transaction CSV (e.g. a login page sent with HTTP 200)."""
+    text = content.decode("utf-8", errors="replace").lstrip("\ufeff").lstrip()
+    if not text:
+        return "empty response"
+    if text.startswith("<"):
+        return "received a web page instead of a CSV (the session may have expired)"
+    header = [c.strip() for c in next(csv.reader(text.splitlines()[:1]), [])]
+    missing = [c for c in ("Date", "Account Name", "Category", "Amount") if c not in header]
+    return f"missing column(s): {', '.join(missing)}" if missing else None
 
 
-def _download_via_powershell_sspi(
-    email: str,
-    password: str,
-    accounts_dir: Path,
-    proxy_url: str,
-    prev_balances: dict[str, str],
-    force_full: bool = False,
-) -> tuple[list[tuple[str, str, list[Path], bool]], str]:
-    """Fallback downloader for Windows corporate proxies requiring NTLM/Kerberos SSPI."""
-    ps_script = r"""
+def _needs_refresh(cached: list[Path], balance_changed: bool, now: datetime) -> str | None:
+    """Return the reason an account must be downloaded again, or None when its cache can be trusted."""
+    if not cached:
+        return "no complete cache"
+    if balance_changed:
+        return "balance changed"
+    if now - datetime.fromtimestamp(min(p.stat().st_mtime for p in cached)) > timedelta(days=CACHE_MAX_AGE_DAYS):
+        return f"cache older than {CACHE_MAX_AGE_DAYS} days"
+    cutoff = now - timedelta(days=RECENT_ACTIVITY_DAYS)
+    for path in cached:
+        with path.open("r", encoding="utf-8", errors="replace", newline="") as fh:
+            rows = csv.reader(fh)
+            next(rows, None)
+            if any(r and _parse_date_key(r[0]) >= cutoff for r in rows):
+                return "recent activity"
+    return None
+
+
+class RequestsTransport:
+    """Default transport (macOS, Linux, and Windows without an authenticating proxy)."""
+
+    def __init__(self, email: str, password: str) -> None:
+        self.session = requests.Session()
+        self.session.headers.update({"User-Agent": "Mozilla/5.0"})
+        self.session.get(LOGIN_URL, timeout=30).raise_for_status()
+        self.session.post(
+            LOGIN_URL,
+            data={"_method": "POST", "data[User][email]": email, "data[User][password]": password},
+            timeout=30,
+        ).raise_for_status()
+
+    def accounts_html(self) -> str:
+        resp = self.session.get(ACCOUNTS_URL, timeout=30)
+        resp.raise_for_status()
+        return resp.text
+
+    def download(self, acc_ids: list[str], staging_dir: Path) -> None:
+        for acc_id in acc_ids:
+            for txn_type in TXN_TYPES:
+                resp = self.session.post(
+                    EXPORT_URL,
+                    data={"_method": "POST", "data[Tools][account]": acc_id, "data[Tools][transaction]": txn_type},
+                    timeout=120,
+                )
+                resp.raise_for_status()
+                (staging_dir / f"{acc_id}_{txn_type}.csv").write_bytes(resp.content)
+
+
+class PowerShellTransport:
+    """Windows corporate proxies that require NTLM/Kerberos SSPI. Only transfers bytes; all decisions stay in Python."""
+
+    _SCRIPT = r"""
 $ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'
-$proxy = $env:BP_PROXY; $email = $env:BP_EMAIL; $password = $env:BP_PASSWORD
-$outDir = $env:BP_OUT_DIR; $forceFull = ($env:BP_FORCE_FULL -eq '1')
-$prevMap = @{}
-if ($env:BP_PREV_BALANCES_JSON) {
-    foreach ($p in ($env:BP_PREV_BALANCES_JSON | ConvertFrom-Json).PSObject.Properties) { $prevMap[$p.Name] = [string]$p.Value }
-}
+$base = $env:BP_BASE_URL; $outDir = $env:BP_OUT_DIR
 $proxyArgs = @{}
-if ($proxy) { $proxyArgs['Proxy'] = $proxy; $proxyArgs['ProxyUseDefaultCredentials'] = $true }
-
-$null = Invoke-WebRequest -Uri 'https://www.budgetpulse.com/users/login' -UseBasicParsing @proxyArgs -SessionVariable sess
-$null = Invoke-WebRequest -Uri 'https://www.budgetpulse.com/users/login' -Method Post -Body @{ '_method'='POST'; 'data[User][email]'=$email; 'data[User][password]'=$password } -UseBasicParsing @proxyArgs -WebSession $sess
-
-$accountsResp = Invoke-WebRequest -Uri 'https://www.budgetpulse.com/accounts' -UseBasicParsing @proxyArgs -WebSession $sess
-$accountsResp.Content | Out-File -FilePath (Join-Path $outDir '_accounts_page.html') -Encoding utf8
-
-$divMatch = [regex]::Match($accountsResp.Content, '<div[^>]*id="manage_accounts"[^>]*>(.*?)</table>', [System.Text.RegularExpressions.RegexOptions]::Singleline)
-if (-not $divMatch.Success) { throw "Could not find #manage_accounts on /accounts." }
-
-$trMatches = [regex]::Matches($divMatch.Groups[1].Value, '<tr[^>]*>(.*?)</tr>', [System.Text.RegularExpressions.RegexOptions]::Singleline)
-$inv = [System.Globalization.CultureInfo]::InvariantCulture
-$manifest = @()
-
-foreach ($tr in $trMatches) {
-    $rowHtml = $tr.Groups[1].Value
-    $nm = [regex]::Match($rowHtml, '<span[^>]*id="Account-name-(\d+)"[^>]*>([^<]+)</span>')
-    if (-not $nm.Success) { continue }
-    $accId = $nm.Groups[1].Value.Trim()
-    $accName = [System.Net.WebUtility]::HtmlDecode($nm.Groups[2].Value).Trim()
-
-    $sm = [regex]::Match($rowHtml, '<span[^>]*id="Account-starting_balance-' + $accId + '"[^>]*>([^<]+)</span>')
-    $rs = if ($sm.Success) { [regex]::Replace([System.Net.WebUtility]::HtmlDecode($sm.Groups[1].Value), '[^0-9.\-]', '') } else { '0' }
-    if (-not $rs) { $rs = '0' }
-    $startVal = [string]::Format($inv, '{0:F2}', [double]$rs)
-
-    $tds = [regex]::Matches($rowHtml, '<td[^>]*>(.*?)</td>', [System.Text.RegularExpressions.RegexOptions]::Singleline)
-    $rc = if ($tds.Count -gt 5) { [regex]::Replace([System.Net.WebUtility]::HtmlDecode([regex]::Replace($tds[5].Groups[1].Value, '<[^>]+>', '')), '[^0-9.\-]', '') } else { '0' }
-    if (-not $rc) { $rc = '0' }
-    $curVal = [string]::Format($inv, '{0:F2}', [double]$rc)
-    $sig = "$startVal|$curVal"
-
-    $cached = @(Get-ChildItem -LiteralPath $outDir -Filter "${accId}_*.csv" -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object { $_.FullName })
-    if ((-not $forceFull) -and ($prevMap[$accId] -eq $sig) -and ($cached.Count -gt 0)) {
-        [Console]::Error.WriteLine("  [CACHED] $accName ($accId)")
-        $manifest += [PSCustomObject]@{ id = $accId; name = $accName; files = $cached; updated = $false }
-        continue
-    }
-
-    foreach ($cf in $cached) { Remove-Item -LiteralPath $cf -Force -ErrorAction SilentlyContinue }
-    $safeName = ($accName -replace '[^A-Za-z0-9._-]+', '_').Trim('_')
-    $files = @()
-    foreach ($txnType in @('expense', 'income')) {
-        $outFile = Join-Path $outDir "${accId}_${safeName}_${txnType}.csv"
-        $null = Invoke-WebRequest -Uri 'https://www.budgetpulse.com/tools/export_submit' -Method Post -Body @{ '_method'='POST'; 'data[Tools][account]'=$accId; 'data[Tools][transaction]'=$txnType } -UseBasicParsing @proxyArgs -WebSession $sess -TimeoutSec 120 -OutFile $outFile
-        [Console]::Error.WriteLine("  [UPDATED] $accName ($accId, $txnType) -> $((Get-Item $outFile).Length) bytes")
-        $files += $outFile
-    }
-    $manifest += [PSCustomObject]@{ id = $accId; name = $accName; files = $files; updated = $true }
+if ($env:BP_PROXY) { $proxyArgs['Proxy'] = $env:BP_PROXY; $proxyArgs['ProxyUseDefaultCredentials'] = $true }
+$null = Invoke-WebRequest -Uri "$base/users/login" -UseBasicParsing @proxyArgs -SessionVariable sess
+$null = Invoke-WebRequest -Uri "$base/users/login" -Method Post -Body @{ '_method'='POST'; 'data[User][email]'=$env:BP_EMAIL; 'data[User][password]'=$env:BP_PASSWORD } -UseBasicParsing @proxyArgs -WebSession $sess
+if (-not $env:BP_ACCOUNT_IDS) {
+    $null = Invoke-WebRequest -Uri "$base/accounts" -UseBasicParsing @proxyArgs -WebSession $sess -OutFile (Join-Path $outDir '_accounts_page.html')
+    exit 0
 }
-$manifest | ConvertTo-Json -Depth 4
+foreach ($accId in $env:BP_ACCOUNT_IDS.Split(',')) {
+    foreach ($txnType in @('expense', 'income')) {
+        $null = Invoke-WebRequest -Uri "$base/tools/export_submit" -Method Post -Body @{ '_method'='POST'; 'data[Tools][account]'=$accId; 'data[Tools][transaction]'=$txnType } -UseBasicParsing @proxyArgs -WebSession $sess -TimeoutSec 120 -OutFile (Join-Path $outDir "${accId}_${txnType}.csv")
+    }
+}
 """
-    env = os.environ.copy()
-    env.update({
-        "BP_PROXY": proxy_url, "BP_EMAIL": email, "BP_PASSWORD": password,
-        "BP_OUT_DIR": str(accounts_dir), "BP_FORCE_FULL": "1" if force_full else "0",
-        "BP_PREV_BALANCES_JSON": json.dumps(prev_balances),
-    })
-    shell = "pwsh" if which("pwsh") else "powershell"
-    proc = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-Command", ps_script], env=env, capture_output=True, text=True, check=False)
-    if proc.stderr:
-        print(proc.stderr, end="")
-    if proc.returncode != 0:
-        raise RuntimeError(f"PowerShell export failed (exit {proc.returncode}): {proc.stderr}")
 
-    raw = json.loads(proc.stdout)
-    if isinstance(raw, dict):
-        raw = [raw]
-    accounts_html_path = accounts_dir / "_accounts_page.html"
-    accounts_html = accounts_html_path.read_text(encoding="utf-8")
-    accounts_html_path.unlink(missing_ok=True)
-    return ([(item["id"], item["name"], [Path(p) for p in item["files"]], bool(item.get("updated", True))) for item in raw], accounts_html)
+    def __init__(self, email: str, password: str, proxy_url: str) -> None:
+        self.env = {"BP_BASE_URL": BASE_URL, "BP_EMAIL": email, "BP_PASSWORD": password, "BP_PROXY": proxy_url}
+
+    def _run(self, out_dir: Path, acc_ids: list[str]) -> None:
+        env = {**os.environ, **self.env, "BP_OUT_DIR": str(out_dir), "BP_ACCOUNT_IDS": ",".join(acc_ids)}
+        shell = "pwsh" if which("pwsh") else "powershell"
+        proc = subprocess.run(
+            [shell, "-NoProfile", "-NonInteractive", "-Command", self._SCRIPT],
+            env=env, capture_output=True, text=True, check=False,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"PowerShell export failed (exit {proc.returncode}): {proc.stderr.strip()}")
+
+    def accounts_html(self) -> str:
+        with tempfile.TemporaryDirectory(prefix="bp_accounts_") as tmp:
+            self._run(Path(tmp), [])
+            return (Path(tmp) / "_accounts_page.html").read_text(encoding="utf-8", errors="replace")
+
+    def download(self, acc_ids: list[str], staging_dir: Path) -> None:
+        self._run(staging_dir, acc_ids)
 
 
+def _connect(email: str, password: str) -> tuple[RequestsTransport | PowerShellTransport, str]:
+    """Log in and return (transport, /accounts HTML), falling back to Windows SSPI on proxy HTTP 407."""
+    try:
+        transport = RequestsTransport(email, password)
+        return transport, transport.accounts_html()
+    except requests.exceptions.ProxyError as exc:
+        if sys.platform != "win32" or "407" not in str(exc):
+            raise
+        print("Corporate proxy requires Windows SSPI auth (HTTP 407)...")
+        proxy_url = next((v for k in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy") if (v := os.getenv(k))), "")
+        fallback = PowerShellTransport(email, password, proxy_url)
+        return fallback, fallback.accounts_html()
+
+
+def _sync_account_files(
+    transport: RequestsTransport | PowerShellTransport,
+    records: list[dict],
+    accounts_dir: Path,
+    prev_balances: dict[str, str],
+    force_full: bool,
+) -> list[tuple[str, str, list[Path], bool]]:
+    """Refresh the per-account cache. The existing cache is untouched unless a whole account downloads cleanly."""
+    now = datetime.now()
+    stale: set[str] = set()
+    for rec in records:
+        acc_id = rec["Account ID"]
+        cached = _cached_account_csvs(accounts_dir, acc_id)
+        changed = prev_balances.get(acc_id) != f"{rec['Initial Balance']}|{rec['BudgetPulse Current Balance']}"
+        reason = "full sync" if force_full else _needs_refresh(cached, changed, now)
+        if reason:
+            stale.add(acc_id)
+        print(f"  [{'REFRESH' if reason else 'CACHED'}] {rec['Account Name']} ({acc_id}) — {reason or 'unchanged'}")
+
+    # Staging lives beside the cache so the final os.replace() stays on one filesystem.
+    with tempfile.TemporaryDirectory(prefix=".staging_", dir=accounts_dir) as tmp:
+        staging = Path(tmp)
+        if stale:
+            transport.download([r["Account ID"] for r in records if r["Account ID"] in stale], staging)
+        for rec in records:
+            if rec["Account ID"] not in stale:
+                continue
+            for txn_type in TXN_TYPES:
+                path = staging / f"{rec['Account ID']}_{txn_type}.csv"
+                problem = _csv_problem(path.read_bytes()) if path.exists() else "no file was downloaded"
+                if problem:
+                    raise RuntimeError(f"{rec['Account Name']} ({txn_type}): {problem}. Existing data was kept.")
+
+        results: list[tuple[str, str, list[Path], bool]] = []
+        for rec in records:
+            acc_id, name = rec["Account ID"], rec["Account Name"]
+            if acc_id not in stale:
+                results.append((acc_id, name, _cached_account_csvs(accounts_dir, acc_id), False))
+                continue
+            targets = [accounts_dir / f"{acc_id}_{_sanitize_filename(name)}_{t}.csv" for t in TXN_TYPES]
+            for txn_type, target in zip(TXN_TYPES, targets):
+                os.replace(staging / f"{acc_id}_{txn_type}.csv", target)
+            for old in accounts_dir.glob(f"{acc_id}_*.csv"):
+                if old not in targets:
+                    old.unlink()
+            results.append((acc_id, name, targets, True))
+    return results
 
 
 def _parse_date_key(date_str: str) -> datetime:
@@ -349,10 +359,12 @@ def merge_account_csvs(
     )
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    with output_path.open("w", encoding="utf-8", newline="") as fh:
+    tmp_path = output_path.with_name(output_path.name + ".tmp")
+    with tmp_path.open("w", encoding="utf-8", newline="") as fh:
         writer = csv.writer(fh)
         writer.writerow(clean_header)
         writer.writerows(all_rows)
+    os.replace(tmp_path, output_path)
 
     valid_dates = [
         d
@@ -375,7 +387,7 @@ def run_smart_sync(
     balances_path: Path = INITIAL_BALANCES_PATH,
     force_full: bool = False,
 ) -> dict:
-    """Fetch /accounts first and only re-download accounts whose balance changed."""
+    """Refresh changed, recently active, or expired accounts, then rebuild the merged ledger."""
     t0 = time.perf_counter()
     load_dotenv(PROJECT_DIR / ".env")
     email = os.getenv("BUDGETPULSE_EMAIL", "").strip()
@@ -386,51 +398,21 @@ def run_smart_sync(
         )
 
     ACCOUNTS_DIR.mkdir(parents=True, exist_ok=True)
-    prev_balances = {} if force_full else _load_previous_balances(balances_path)
+    prev_balances = _load_previous_balances(balances_path)
     mode = "full" if force_full else "smart"
     print(f"Running {mode.upper()} sync from BudgetPulse...")
 
-    try:
-        raw_exports, accounts_html = _download_via_requests(
-            email, password, ACCOUNTS_DIR, prev_balances, force_full=force_full
-        )
-    except requests.exceptions.ProxyError as exc:
-        if sys.platform == "win32" and "407" in str(exc):
-            proxy_url = (
-                os.getenv("HTTPS_PROXY")
-                or os.getenv("https_proxy")
-                or os.getenv("HTTP_PROXY")
-                or os.getenv("http_proxy")
-                or ""
-            )
-            print("Corporate proxy requires Windows SSPI auth (HTTP 407)...")
-            raw_exports, accounts_html = _download_via_powershell_sspi(
-                email, password, ACCOUNTS_DIR, proxy_url, prev_balances, force_full=force_full
-            )
-        else:
-            raise
-
+    transport, accounts_html = _connect(email, password)
     balance_records = parse_initial_balances_from_accounts_html(accounts_html)
-    save_initial_balances_csv(balance_records, balances_path)
+    if not balance_records:
+        raise RuntimeError("BudgetPulse returned no accounts. Existing data was kept.")
+    raw_exports = _sync_account_files(transport, balance_records, ACCOUNTS_DIR, prev_balances, force_full)
 
     updated_count = sum(1 for _, _, _, upd in raw_exports if upd)
     skipped_count = len(raw_exports) - updated_count
-    merge_inputs = [(aid, aname, paths) for aid, aname, paths, _ in raw_exports]
-
-    if updated_count > 0 or not output_path.exists():
-        summary = merge_account_csvs(merge_inputs, output_path)
-    else:
-        with output_path.open("r", encoding="utf-8", errors="replace", newline="") as fh:
-            rows = list(csv.reader(fh))
-        data_rows = rows[1:] if len(rows) > 1 else []
-        summary = {
-            "total_rows": len(data_rows),
-            "accounts": len(raw_exports),
-            "unique_categories": len({r[2].strip() for r in data_rows if len(r) > 2}),
-            "min_date": None,
-            "max_date": data_rows[0][0] if data_rows else None,
-            "output_path": output_path,
-        }
+    summary = merge_account_csvs([(aid, name, paths) for aid, name, paths, _ in raw_exports], output_path)
+    # Written last: a matching balance is what marks an account as up to date on the next run.
+    save_initial_balances_csv(balance_records, balances_path)
 
     summary.update(
         {
@@ -445,16 +427,6 @@ def run_smart_sync(
     return summary
 
 
-def run_full_sync(
-    output_path: Path = FULL_EXPORT_PATH,
-    balances_path: Path = INITIAL_BALANCES_PATH,
-    keep_accounts: bool = True,
-) -> dict:
-    return run_smart_sync(
-        output_path=output_path, balances_path=balances_path, force_full=True
-    )
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Smart/Full BudgetPulse exporter for transactions and initial balances."
@@ -464,7 +436,7 @@ def main() -> int:
     parser.add_argument(
         "--full",
         action="store_true",
-        help="Force re-downloading all accounts instead of incremental smart sync.",
+        help="Re-download every account instead of only changed, recently active, or expired ones.",
     )
     args = parser.parse_args()
 
@@ -474,7 +446,7 @@ def main() -> int:
             balances_path=args.balances_output,
             force_full=args.full,
         )
-    except RuntimeError as exc:
+    except (RuntimeError, requests.RequestException) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 

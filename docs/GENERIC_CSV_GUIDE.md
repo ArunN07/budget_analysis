@@ -10,7 +10,7 @@ Ready-to-upload example files are available in [`examples/`](../examples/):
 
 ## 1. Required vs. Optional Columns
 
-You can use **any** header names and map them in the Import modal dropdowns, or use any of the **auto-detected aliases** below so columns pre-fill automatically (case-insensitive; exact match first, then substring match):
+You can use **any** header names and map them in the Import modal dropdowns, or use any of the **auto-detected aliases** below so columns pre-fill automatically (case-insensitive; exact match first, then whole words; `Value Date` is never taken as an amount):
 
 | Field | Required? | Auto-Detected Column Name Hints | Fallback if Omitted / Blank |
 |---|---|---|---|
@@ -31,16 +31,20 @@ You can use **any** header names and map them in the Import modal dropdowns, or 
 ISO or space-separated timestamps (e.g. `2025-03-14T10:30:00Z` or `14/03/2025 09:15:00`) are stripped automatically to the date portion.
 
 - **ISO / YMD (Recommended):** `YYYY-MM-DD`, `YYYY/MM/DD`
-- **DMY (India / Europe):** `DD/MM/YYYY`, `DD-MM-YYYY`, `DD/MM/YY`, `DD-MMM-YYYY` (`15-Jan-2025`), `DD MMM YYYY`
-- **MDY (US):** `MM/DD/YYYY`, `MM-DD-YYYY`, `MM/DD/YY`, `MMM DD, YYYY` (`Jan 15, 2025`)
+- **DMY (India / Europe):** `DD/MM/YYYY`, `DD-MM-YYYY`, `DD.MM.YYYY`, and 2-digit years
+- **MDY (US):** `MM/DD/YYYY`, `MM-DD-YYYY`, and 2-digit years
+- **Named months (any case):** `15-OCT-2025`, `15-Jan-25`, `15 January 2025`, `Jan 15, 2025`, with an optional weekday
 
-> **Tip:** For `DD/MM/YYYY` bank statements (e.g. `05/01/2026` = Jan 5), select **Date Format → `DD/MM/YYYY`** in the Import modal so ambiguous dates are parsed unambiguously.
+> **Auto-Detect** looks at the whole column. One date such as `25/01/2026` settles the order for every row. If every date is ambiguous, it uses MM/DD for USD and DD/MM otherwise, and shows a warning. A file that mixes both orders is rejected.
 
 ---
 
 ## 3. Supported Amount Formats
 
-- **Currency symbols & commas** are stripped automatically (`$1,250.50`, `₹24,000.00`, `€85.00`, `£12.99`).
+- **Currency symbols & commas** are stripped automatically (`$1,250.50`, `₹24,000.00`, `Rs. 500`, `€85.00`).
+- **European numbers** (`1.250,50`) are detected from the column, and `;`, tab, and `|` separated files are supported.
+- **`Dr` / `Cr` suffixes and trailing minus signs** set the sign (`1,200.00 Dr` → `-1200.00`).
+- **Unreadable amounts or dates** are skipped and counted in the import message; the rest of the file still imports.
 - **Accounting parentheses** parse as negative: `(145.50)` → `-145.50`.
 - **Single Amount mode:** Positive = **Income**, Negative = **Expense**. Check **Invert Amount Sign** if your bank exports expenses as positive numbers.
 - **Split Debit / Credit mode:** Net amount is computed as `Credit − Debit` (positive numbers in `Withdrawal`/`Debit` become negative expenses).
@@ -51,6 +55,8 @@ ISO or space-separated timestamps (e.g. `2025-03-14T10:30:00Z` or `14/03/2025 09
 
 - **Transfers** *(excluded when "Exclude Transfers" is enabled)*: `Transfer`, `Internal Transfer`, `Credit Card Payment`, `CC Payment`, `Self Transfer`
 - **Personal Loans** *(populates Loan Analytics & Borrower Loyalty)*: `Loan To` (money lent, negative) and `Loan From` (money returned, positive)
+- **Bank loans** (`Loan`, `Home Loan`, ...): money received is not income; repayments count as spending
+- **Savings withdrawals and refunds:** inflows in Savings categories are not income, and inflows in spending categories reduce that spending
 - **4-Pillar Auto-Classification (`Needs · Wants · Luxury · Savings`)**:
   - **Savings:** `investment`, `saving`, `mutual`, `stock`, `etf`, `sip`, `401k`, `ira`, `fd`, `ppf`, `nps`, `lic`, `chit`
   - **Luxury:** `trip`, `vacation`, `travel`, `shopping`, `gadget`, `dining`, `hotel`, `entertainment`, `movie`, `party`, `luxury`, `jewel`

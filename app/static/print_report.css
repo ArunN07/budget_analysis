@@ -1,0 +1,71 @@
+/* Full report and exports (print_mode=1). Applies on screen and on paper, so what is measured is what is printed.
+   Cards are laid out on a 1400px sheet by print_layout.js, then scaled once to A4 landscape. */
+/* The sheet carries its own 7mm margin so that dark pages are dark to the paper edge. */
+@page report { size: A4 landscape; margin: 0; }
+body.printing-all-pages { page: report; }
+
+.print-offer {
+  position: sticky; top: 0; z-index: 50; display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 12px 18px; background: var(--card); border-bottom: 1px solid var(--border); font-size: 14px;
+}
+@media print { .print-offer { display: none; } }
+
+.printing-all-pages * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.printing-all-pages .topbar, .printing-all-pages .sidebar, .printing-all-pages .slider-bar, .printing-all-pages .viz-pills,
+.printing-all-pages .controls, .printing-all-pages .panel-exp-wrap, .printing-all-pages .sub-exp-bar, .printing-all-pages .sort-ico,
+.printing-all-pages .purpose-picker, .printing-all-pages .breadcrumbs .btn, .printing-all-pages .d3-tooltip, .printing-all-pages .drawer, .printing-all-pages .load-error,
+.printing-all-pages .modal-box { display: none !important; }
+
+body.printing-all-pages .container { width: var(--sheet-w, 1400px); max-width: none; margin: 0; padding: 0; }
+/* Once composed, nothing may be wider than the paper or the browser shrinks every page. */
+body.printing-all-pages.composed .container { width: auto; }
+.printing-all-pages .print-page { width: 1122px; height: 792px; background: var(--bg); overflow: hidden; position: relative; break-after: page; break-inside: avoid; }
+.printing-all-pages .print-page:last-child { break-after: auto; }
+.printing-all-pages .print-sheet { position: absolute; top: calc(27px / var(--sheet-zoom, 0.7628)); left: calc(27px / var(--sheet-zoom, 0.7628)); width: var(--sheet-w, 1400px); height: var(--sheet-h, 967px); }
+/* Scaled only after packing, because a scaled block reports a scaled height.
+   zoom, not transform: a transformed sheet keeps its full height in the print layout and is cut at the page edge. */
+.composed .print-sheet { zoom: var(--sheet-zoom, 0.7628); }
+.printing-all-pages .print-head {
+  display: flex; justify-content: space-between; height: 30px; padding: 4px 2px 0; font-size: 12.5px; color: var(--muted);
+}
+.printing-all-pages .print-body > * { margin: 0 0 12px; }
+@media screen { .printing-all-pages .print-page { margin: 14px auto; outline: 1px solid var(--border); } }
+
+.printing-all-pages .print-banner { padding: 14px 18px; }
+.print-toc { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px 22px; margin-top: 10px; font-size: 12.5px; }
+.print-toc span { display: flex; justify-content: space-between; border-bottom: 1px dotted var(--border); }
+.printing-all-pages .print-section-title { font-size: 18px; padding: 0 0 5px; }
+
+/* Fixed columns: narrow-screen rules must not apply on paper. */
+.printing-all-pages .grid-2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.printing-all-pages .drill-split { grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 14px; }
+.printing-all-pages .diag-layout { grid-template-columns: 280px minmax(0, 1fr); gap: 14px; }
+.printing-all-pages .plan-grid { grid-template-columns: repeat(3, 1fr); }
+.printing-all-pages .purpose-cols { grid-template-columns: repeat(3, 1fr); }
+.printing-all-pages .grid-2 > .card { margin: 0; }
+.printing-all-pages .card { padding: 11px 14px; box-shadow: none; }
+.printing-all-pages .card .grid-2 { margin: 0; }
+.printing-all-pages .card-header { margin-bottom: 6px; }
+.printing-all-pages .kpi-grid { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.printing-all-pages .kpi { padding: 9px 13px; }
+.printing-all-pages .insight-grid { gap: 10px; }
+.printing-all-pages .insight-card { padding: 9px 12px; }
+.printing-all-pages .chart-box, .printing-all-pages .chart-box.tall { min-height: 0 !important; max-height: none !important; overflow: visible !important; }
+.printing-all-pages .table-wrap, .printing-all-pages .drill-list { max-height: none !important; overflow: visible; }
+.printing-all-pages .drill-row { padding: 5px 12px; }
+.printing-all-pages th { position: static; }
+.printing-all-pages th, .printing-all-pages td { padding: 4.5px 8px; font-size: 12px; }
+.printing-all-pages .issue-card { padding: 8px 12px; margin-bottom: 7px; }
+.printing-all-pages .advisor-note { margin-top: 8px; padding: 6px 10px; font-size: 12px; line-height: 1.4; }
+.printing-all-pages .panel-summary { margin-top: 6px; padding: 6px 10px; font-size: 11.5px; line-height: 1.38; }
+.not-exported { display: none !important; }
+.printing-all-pages .purpose-quote { font-size: 16px; }
+
+/* One-image export: the same cards in one continuous sheet. */
+body.report-image { background: var(--bg); }
+body.report-image .container { padding: 28px; }
+.report-image .card, .report-image .grid-2, .report-image .kpi-grid, .report-image .insight-grid { margin-bottom: 14px; }
+.report-image .print-toc { display: none; }
+/* 1400 x 990 is A4 landscape. The same shape is kept for a single panel. */
+body.panel-image .container { padding: 25px; }
+.panel-image .tab-panel > .card { margin: 0; min-height: calc(var(--sheet-w) / 1.4142 - 50px); }

@@ -34,7 +34,7 @@
     if (!el) return;
     el.innerHTML = "";
     if (!rows || !rows.length) { el.innerHTML = "<p class='card-hint'>No data in current filter.</p>"; return; }
-    const w = Math.max(el.clientWidth || 460, 320), h = Math.max(240, rows.length * 28 + 30);
+    const w = Math.max(el.clientWidth || 460, 320), h = chartH(Math.max(240, rows.length * 28 + 30));
     const m = { top: 10, right: 82, bottom: 16, left: 172 };
     const maxCh = Math.max(14, Math.floor((m.left - 18) / 6.6));
     const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${w} ${h}`).style("width", "100%");
@@ -119,9 +119,10 @@
     const el = document.getElementById("chart-fam-donut");
     el.innerHTML = "";
     if (!items.length) { el.innerHTML = "<p class='card-hint'>No family care records in current filter.</p>"; return; }
-    const w = Math.max(el.clientWidth || 440, 320), h = 320, r = Math.min(w, h) / 2 - 28;
+    const w = Math.max(el.clientWidth || 440, 320), h = chartH(320), r = donutRadius(w, h, 28);
     const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${w} ${h}`).style("width", "100%");
-    const g = svg.append("g").attr("transform", `translate(${w / 2},${h / 2})`);
+    const cx = donutLegend(svg, w, h, r, items.map((d) => ({ name: d.member, value: d.amount, color: MEM_COLORS[d.member] || "#38bdf8" })));
+    const g = svg.append("g").attr("transform", `translate(${cx},${h / 2})`);
     const pie = d3.pie().value((d) => d.amount).sort(null).padAngle(0.02);
     const arc = d3.arc().innerRadius(r * 0.56).outerRadius(r).cornerRadius(5);
     g.append("text").attr("text-anchor", "middle").attr("dy", "-0.3em").attr("fill", "#8fa1c2").style("font-size", "11px").text("FAMILY CARE");
@@ -141,7 +142,7 @@
     const el = document.getElementById("chart-fam-shwetha-tl");
     el.innerHTML = "";
     if (!rows.length) { el.innerHTML = "<p class='card-hint'>No timeline records found.</p>"; return; }
-    const w = Math.max(el.clientWidth || 500, 340), h = 320, m = { top: 20, right: 64, bottom: 38, left: 60 };
+    const w = Math.max(el.clientWidth || 500, 340), h = chartH(320), m = { top: 20, right: 64, bottom: 38, left: 60 };
     const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${w} ${h}`).style("width", "100%");
     const x = d3.scaleBand().domain(rows.map((d) => d.ym)).range([m.left, w - m.right]).padding(0.22);
     const yBar = d3.scaleLinear().domain([0, (d3.max(rows, (d) => d.monthly) || 1) * 1.15]).nice().range([h - m.bottom, m.top]);
@@ -166,7 +167,7 @@
     const w = Math.max(el.clientWidth || 500, 340);
     const estLegendW = keys.reduce((s, k) => s + Math.max(76, String(k).length * 6.4 + 28), 0);
     const legendRows = estLegendW > (w - 72) ? 2 : 1;
-    const h = 320 + (legendRows - 1) * 16;
+    const h = chartH(320) + (legendRows - 1) * 16;
     const m = { top: 24 + (legendRows - 1) * 16, right: 16, bottom: 42, left: 56 };
     const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${w} ${h}`).style("width", "100%");
     const stack = d3.stack().keys(keys)(rows);
@@ -190,7 +191,7 @@
     if (!el) return;
     el.innerHTML = "";
     if (!rows || !rows.length) { el.innerHTML = "<p class='card-hint'>No Loan To / Loan From transactions recorded.</p>"; return; }
-    const w = Math.max(el.clientWidth || 640, 340), h = 310, m = { top: 30, right: 64, bottom: 40, left: 60 };
+    const w = Math.max(el.clientWidth || 640, 340), h = chartH(310), m = { top: 30, right: 64, bottom: 40, left: 60 };
     const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${w} ${h}`).style("width", "100%");
     const x0 = d3.scaleBand().domain(rows.map((d) => d.ym)).range([m.left, w - m.right]).padding(0.22);
     const x1 = d3.scaleBand().domain(["loan_to", "loan_from"]).range([0, x0.bandwidth()]).padding(0.1);
@@ -245,14 +246,7 @@
   }
 
   window.renderFamilyCareTab = async function renderFamilyCareTab() {
-    let data;
-    try {
-      data = await apiGet(`/api/family-care?${queryParams()}`);
-    } catch (err) {
-      const box = document.getElementById("family-summary-notes");
-      if (box) box.innerHTML = `<div class="issue-card critical"><strong>Failed to load Family Care data:</strong> ${escapeHtml(err.message || String(err))}</div>`;
-      return;
-    }
+    const data = await apiGet(`/api/family-care?${queryParams()}`);
     const k = data.kpis || {};
     const members = data.members || [];
     _primaryMember = data.primary_member || "Primary";
@@ -289,6 +283,9 @@
       <div class="issue-card" style="border-left-color:var(--accent);margin-bottom:0;">
         <strong>${escapeHtml(_primaryMember)} Loan Ledger (Selected Scope):</strong> Lent (Loan To) <strong>${fmtINR(k.primary_loan_to)}</strong> · Returned (Loan From) <span class="pos">${fmtINR(k.primary_loan_from)}</span> · Net Balance <strong>${fmtINR(k.primary_net_loan)}</strong>.
       </div>
+      ${k.bank_loan_borrowed || k.bank_loan_repaid ? `<div class="issue-card" style="border-left-color:var(--amber);margin:6px 0 0;">
+        <strong>Bank Loans for Family Events (Selected Scope):</strong> Borrowed ${fmtINR(k.bank_loan_borrowed)} · Repaid <strong>${fmtINR(k.bank_loan_repaid)}</strong>. Shown separately and not counted as care, because the spending they funded is already counted.
+      </div>` : ""}
     `;
 
     const memberNames = members.map((m) => m.name);
@@ -325,6 +322,7 @@
       });
     }
     renderEvidenceTable();
+    await window.renderFamilyOutlook();
     const srch = document.getElementById("fam-evidence-search");
     if (srch) srch.oninput = () => renderEvidenceTable();
   };
@@ -339,7 +337,7 @@
     if (!el) return;
     el.innerHTML = "";
     if (!rows.length) { el.innerHTML = "<p class='card-hint'>No data available.</p>"; return; }
-    const w = Math.max(el.clientWidth || 480, 320), h = 310, m = { top: 28, right: 16, bottom: 48, left: 58 };
+    const w = Math.max(el.clientWidth || 480, 320), h = chartH(310), m = { top: 28, right: 16, bottom: 48, left: 58 };
     const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${w} ${h}`).style("width", "100%");
     const x0 = d3.scaleBand().domain(rows.map((d) => d.bucket)).range([m.left, w - m.right]).padding(0.26);
     const x1 = d3.scaleBand().domain(["actual", "target"]).range([0, x0.bandwidth()]).padding(0.14);
@@ -370,7 +368,7 @@
     el.innerHTML = "";
     const rows = sh.stepup_24m || [];
     if (!rows.length) { el.innerHTML = "<p class='card-hint'>No data available.</p>"; return; }
-    const w = Math.max(el.clientWidth || 720, 360), h = 310, m = { top: 28, right: 20, bottom: 36, left: 64 };
+    const w = Math.max(el.clientWidth || 720, 360), h = chartH(310), m = { top: 28, right: 20, bottom: 36, left: 64 };
     const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${w} ${h}`).style("width", "100%");
     const x = d3.scalePoint().domain(rows.map((d) => d.month)).range([m.left, w - m.right]);
     const maxV = d3.max(rows, (d) => Math.max(d.stepup_habit, d.current_habit, d.shield_12m)) || 1;
