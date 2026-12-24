@@ -17,6 +17,7 @@ from typing import Any
 from app import analytics
 from app.people import plan_of
 from app.analytics import BudgetEngine, Transaction
+from app.loans import loan_status
 from app.forecasting import cap_spikes, monthly_components, quantile, solve
 
 
@@ -547,7 +548,7 @@ def build_emi_outlook(engine: BudgetEngine) -> dict[str, Any]:
 
 
 def _emi_outlook(engine: BudgetEngine) -> dict[str, Any]:
-    """Active and recently finished EMIs. End dates are estimates and only given when the loan amount is on record."""
+    """Active and recently finished EMIs. The terms the user entered decide; without them an end is estimated if the loan amount is on record."""
     groups: dict[str, list[Transaction]] = defaultdict(list)
     for t in engine.transactions:
         if engine.profile.is_financing(t.category):
@@ -569,7 +570,7 @@ def _emi_outlook(engine: BudgetEngine) -> dict[str, Any]:
             continue
         borrowed = [t for t in rows if t.amount > 0]
         ends: list[date] = []
-        basis = "The amount borrowed is not in your ledger, so check the end date with your lender."
+        basis = "The amount borrowed is not in your records. Enter the tenure to see the end."
         if borrowed:
             principal = sum(t.amount for t in borrowed)
             since = borrowed[0].date
@@ -592,14 +593,18 @@ def _emi_outlook(engine: BudgetEngine) -> dict[str, Any]:
                 if all(terms):
                     ends = [_add_months(as_of, max(0, round(x - made))) for x in terms if x]
                     basis = "Estimated from the amount borrowed, assuming 9–15% interest."
-        active.append({**base, "earliest_end": min(ends).strftime("%Y-%m") if ends else None, "latest_end": max(ends).strftime("%Y-%m") if ends else None, "basis": basis})
+        paid = sorted({t.ym for t in pays if -t.amount >= 0.25 * emi})  # Fees and part payments are not EMIs.
+        whole = sum(t.amount for t in borrowed) if borrowed and "principal part" not in basis else None
+        guess = (min(ends).strftime("%Y-%m"), max(ends).strftime("%Y-%m")) if ends else None
+        status = loan_status(emi, paid, engine.profile.loan_terms.get(name, {}), guess, whole)
+        active.append({**base, **status, "basis": status["basis"] or basis})
     active.sort(key=lambda r: -r["emi"])
     finished.sort(key=lambda r: r["last"], reverse=True)
     months = engine.complete_months()[-3:]
     income = sum(t.earned for t in _operating(engine) if t.ym in months) / max(1, len(months))
     total = sum(r["emi"] for r in active)
     return {"available": True, "active": active, "finished": finished, "emi_per_month": round(total, 2),
-            "share_of_income_pct": round(total / income * 100, 1) if income else None, "freed_per_month": round(sum(r["emi"] for r in finished), 2)}
+            "as_of": as_of.strftime("%Y-%m"), "share_of_income_pct": round(total / income * 100, 1) if income else None, "freed_per_month": round(sum(r["emi"] for r in finished), 2)}
 
 
 def _add_months(d: date, n: int) -> date:

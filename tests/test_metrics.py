@@ -5,6 +5,8 @@ from datetime import date
 from pathlib import Path
 from unittest import mock
 
+import tests  # noqa: F401  Before any app module: keeps data/ safe.
+
 from app import analytics
 from app.analytics import BudgetEngine
 from app.deep_insights import build_cfp_advisory
@@ -70,6 +72,24 @@ class MoneyFlowTests(unittest.TestCase):
         self.assertAlmostEqual(e.get_budget_buckets()["total_outflow"], k["total_expense"])
         drawer = e.get_transactions(category="Household", flow="expense")
         self.assertEqual((drawer["total"], drawer["sum"]), (3, -360))
+
+    def test_a_reimbursement_lowers_the_payment_it_belongs_to(self):
+        e = make_engine(self, [
+            ("2026-04-10", "Bank", "Trip", "Holiday", -900, "Hotel"),
+            ("2026-05-20", "Card", "Trip", "Office trip", -700, "Taxi"),
+            ("2026-05-21", "Card", "Trip", "Office trip", -200, "Food"),
+            ("2026-06-12", "Bank", "Trip", "Office trip", 800, "Employer"),
+            ("2026-06-30", "Bank", "Household", "Food", -10, "Shop"),
+        ])
+        months = {c["ym"]: c["expense"] for c in e.get_overview_and_cashflow()["cashflow"]}
+        self.assertEqual(months, {"2026-04": 900, "2026-05": 100, "2026-06": 10})  # Not -790 in June, and the holiday is untouched.
+        self.assertEqual(leaf_total(e.get_category_drilldown(year=2026, month=6)), 10)
+        drawer = e.get_transactions(category="Trip", flow="expense")
+        self.assertEqual((drawer["total"], drawer["cost"], drawer["returned"]), (4, 1000, 800))
+
+    def test_an_advance_is_matched_with_the_later_payment(self):
+        e = make_engine(self, [("2026-04-01", "Bank", "Trip", "Office trip", 500, "Employer"), ("2026-05-01", "Bank", "Trip", "Office trip", -800, "Hotel"), ("2026-06-28", "Bank", "Household", "Food", -10, "Shop")])
+        self.assertEqual([c["expense"] for c in e.get_overview_and_cashflow()["cashflow"]], [0, 300, 10])
 
     def test_salary_in_a_catch_all_category_is_not_a_refund(self):
         e = make_engine(self, [

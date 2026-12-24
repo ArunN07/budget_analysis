@@ -12,9 +12,9 @@
       document.documentElement.dataset.theme = t === "light" ? "light" : "dark";
     })();
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=20270107" />
-  <link id="css-print-screen" rel="stylesheet" media="print" href="/static/print_screen.css?v=20270107" />
-  <link rel="stylesheet" href="/static/print_report.css?v=20270107" />
+  <link rel="stylesheet" href="/static/styles.css?v=20270120" />
+  <link id="css-print-screen" rel="stylesheet" media="print" href="/static/print_screen.css?v=20270120" />
+  <link rel="stylesheet" href="/static/print_report.css?v=20270120" />
   <script>if (new URLSearchParams(location.search).get("print_mode") === "1") document.getElementById("css-print-screen").remove();</script>
   <script src="/static/vendor/d3.v7.min.js"></script>
   <script src="/static/vendor/d3-sankey.min.js"></script>
@@ -82,20 +82,16 @@
           </button>
           <button id="btn-full-sync" class="menu-item">
             <span>Full Sync</span>
-            <span class="menu-sub">Re-download all 20 accounts</span>
+            <span class="menu-sub">Re-download every account</span>
           </button>
           <button id="btn-rebuild-meta" class="menu-item">
             <span>Rebuild Metadata &amp; Profile</span>
             <span class="menu-sub">Reload config/profile.json &amp; recompute all analytics</span>
           </button>
           <div class="menu-divider"></div>
-          <button id="btn-import-csv" class="menu-item">
-            <span>Import Generic CSV</span>
-            <span class="menu-sub">Load any bank or finance CSV (isolated)</span>
-          </button>
-          <button id="btn-data-source" class="menu-item">
-            <span>Data Source &amp; Currency</span>
-            <span class="menu-sub">Switch BudgetPulse ↔ CSV · INR/USD/EUR/GBP</span>
+          <button id="btn-open-setup" class="menu-item">
+            <span>Data &amp; Setup</span>
+            <span class="menu-sub">Switch the source, upload a file, categories, people</span>
           </button>
         </div>
       </div>
@@ -116,9 +112,11 @@
       <button class="tab" data-tab="heatmap">Heatmap &amp; High-Expense Dates</button>
       <button class="tab" data-tab="insights">Insights &amp; Accounts</button>
       <div class="sidebar-group">Advisory &amp; ML</div>
+      <button class="tab" data-tab="goal">Goal Planner</button>
       <button class="tab" data-tab="cfp">CFP Wealth Advisory</button>
       <button class="tab" data-tab="predict">Predictions &amp; Early Warnings</button>
       <button class="tab" data-tab="forecast">ML, Forecast &amp; Diagnostics</button>
+      <button class="tab" data-tab="economics">Economist's View</button>
       <button class="tab" data-tab="loans">Loan Analytics (ML)</button>
       <button class="tab" data-tab="proscons">Category Pros &amp; Cons</button>
       <button class="tab" data-tab="coach">Self-Improvement</button>
@@ -126,8 +124,10 @@
       <button class="tab" data-tab="family">Family Care &amp; Support</button>
       <button class="tab" data-tab="eq">EQ, Values &amp; Purpose</button>
       <button class="tab" data-tab="investing">Investment Review</button>
-        <button class="tab" data-tab="separation">Life Since the Separation</button>
-        <button class="tab" data-tab="gallery">D3 Gallery</button>
+      <button class="tab" data-tab="separation">Life Since the Separation</button>
+      <button class="tab" data-tab="gallery">D3 Gallery</button>
+      <div class="sidebar-group">Setup</div>
+      <button class="tab" data-tab="setup">Data &amp; Setup</button>
     </nav>
   </aside>
 
@@ -787,7 +787,7 @@
                 <th class="num">Initial Balance</th>
                 <th class="num">Txns Net</th>
                 <th class="num">Computed Balance</th>
-                <th class="num">BudgetPulse</th>
+                <th class="num">Reported</th>
                 <th class="num">Diff</th>
                 <th class="num">Txns</th>
               </tr>
@@ -836,13 +836,14 @@
           <div id="chart-loan-clusters" class="chart-box" style="min-height:320px;"></div>
         </div>
       </div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Loan Tracker: EMIs Paid and Still to Go</h2><span class="card-hint">Enter the tenure from your loan letter once; every page uses it · click a loan to see its payments</span></div><div id="chart-loan-tracker" class="chart-box"></div><div id="loan-terms-form" class="purpose-picker goal-form"></div></div>
       <div class="grid-2">
         <div class="card">
           <div class="card-header">
             <h2 class="card-title">EMI Countdown: What Ends and When</h2>
-            <span class="card-hint">Estimated from the amounts and dates in your records</span>
+            <span class="card-hint">From the terms you entered, or estimated from your records</span>
           </div>
-          <div class="table-wrap" style="max-height:360px;"><table id="table-emi"><thead><tr><th>Loan</th><th>Status</th><th class="num">EMI</th><th class="num">Paid so far</th><th class="num">Total paid</th><th>Likely end</th></tr></thead><tbody></tbody></table></div>
+          <div class="table-wrap" style="max-height:360px;"><table id="table-emi"><thead><tr><th>Loan</th><th>Status</th><th class="num">EMI</th><th class="num">EMIs paid</th><th class="num">Total paid</th><th class="num">Still owed</th><th>End</th></tr></thead><tbody></tbody></table></div>
         </div>
         <div class="card">
           <div class="card-header">
@@ -942,7 +943,7 @@
             <h2 id="fam-focus-cats-title" class="card-title">Primary Member — Category Breakdown (Direct Care &amp; Support)</h2>
             <span class="card-hint">Ranked direct expenses — click any bar to inspect transactions</span>
           </div>
-          <div id="chart-fam-shwetha-cats" class="chart-box" style="min-height:330px;"></div>
+          <div id="chart-fam-focus-cats" class="chart-box" style="min-height:330px;"></div>
         </div>
       </div>
       <div class="grid-2">
@@ -951,7 +952,7 @@
             <h2 id="fam-focus-tl-title" class="card-title">Primary Member — Monthly &amp; Cumulative Care Trajectory (All-Time)</h2>
             <span class="card-hint">Bars = monthly spend · Emerald line = cumulative direct support over time</span>
           </div>
-          <div id="chart-fam-shwetha-tl" class="chart-box" style="min-height:330px;"></div>
+          <div id="chart-fam-focus-tl" class="chart-box" style="min-height:330px;"></div>
         </div>
         <div class="card">
           <div class="card-header">
@@ -967,7 +968,7 @@
             <h2 id="fam-focus-descs-title" class="card-title">Primary Member — Top Descriptions Breakdown</h2>
             <span class="card-hint">Exact recurring descriptions matched via Category, Description &amp; Payee</span>
           </div>
-          <div id="chart-fam-shwetha-descs" class="chart-box" style="min-height:320px;"></div>
+          <div id="chart-fam-focus-descs" class="chart-box" style="min-height:320px;"></div>
         </div>
         <div class="card">
           <div class="card-header">
@@ -1169,14 +1170,14 @@
       <div class="grid-2">
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title">IT Job Uncertainty Shield: Layoff Survival Runway (3M · 6M · 12M)</h2>
-            <span class="card-hint">Liquid cash vs. Essential-Only survival burn (Needs only) for IT job transitions</span>
+            <h2 class="card-title">Job Uncertainty Shield: Layoff Survival Runway (3M · 6M · 12M)</h2>
+            <span class="card-hint">Liquid cash vs. Essential-Only survival burn (Needs only) if the salary stops</span>
           </div>
           <div id="chart-it-runway" class="chart-box" style="min-height:310px;"></div>
         </div>
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title">Pay-Yourself-First Monthly Salary Blueprint (Actual vs. IT-Safe Rule)</h2>
+            <h2 class="card-title">Pay-Yourself-First Monthly Salary Blueprint (Actual vs. Job-Safe Rule)</h2>
             <span class="card-hint">30% Day-1 Emergency+SIP · 50% Needs · 12% Wants · 8% Luxury vs. your 12M actuals</span>
           </div>
           <div id="chart-it-blueprint" class="chart-box" style="min-height:310px;"></div>
@@ -1191,6 +1192,22 @@
       </div>
     </section>
 
+    <section id="tab-goal" class="tab-panel">
+      <h2 class="print-section-title">Goal Planner</h2>
+      <div class="card"><div class="card-header"><h2 class="card-title">Your Goal: Can You Reach It?</h2><span class="card-hint">Change any value; every page follows</span></div><div id="goal-form" class="purpose-picker goal-form"></div><div id="goal-answer"></div></div>
+      <div class="card kpi-card"><div class="card-header"><h2 class="card-title">Key Figures: Goal Planner</h2></div><div id="goal-kpis" class="kpi-grid"></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Road to the Target</h2><span class="card-hint">Your money at the end of each quarter</span></div><div id="chart-goal-path" class="chart-box"></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">What to Cut and What to Keep</h2><span class="card-hint">Average month of the last year · click a category to see who gets the money</span></div><div id="goal-cuts-path" class="eco-path"></div><div id="chart-goal-cuts" class="chart-box"></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Your New Monthly Limits</h2><span class="card-hint">Enter your own limit in percent: 0 protects a category, 100 ends it</span></div><div class="table-wrap"><table id="table-goal-cuts"><thead><tr><th>Category</th><th class="num">Now</th><th class="num">New Limit</th><th class="num">Cut</th><th class="num">At Most %</th><th>Why This Limit</th><th>How</th></tr></thead><tbody></tbody></table></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Where the Monthly Saving Comes From</h2><span class="card-hint">In today's money · click a category to see its payments</span></div><div id="chart-goal-bridge" class="chart-box"></div></div>
+      <div class="grid-2">
+        <div class="card"><div class="card-header"><h2 class="card-title">Your Loans on the Way</h2><span class="card-hint">Enter what your lender tells you; the plan follows</span></div><div id="chart-goal-loans" class="chart-box"></div><div id="goal-loan-form" class="purpose-picker goal-form"></div></div>
+        <div class="card"><div class="card-header"><h2 class="card-title">How Much Is Worth Giving Up</h2><span class="card-hint">Every step to the right costs more comfort</span></div><div id="chart-goal-frontier" class="chart-box"></div></div>
+      </div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Years and Return: What Is Enough</h2><span class="card-hint">How much of the target you reach with this plan · click a square to use its years and return</span></div><div id="chart-goal-heat" class="chart-box"></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Other Ways to Reach It</h2><span class="card-hint">The same goal with fewer cuts</span></div><div id="goal-ways"></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Your Solution, Step by Step</h2><span class="card-hint">In this order</span></div><div id="goal-steps"></div></div>
+    </section>
     <section id="tab-cfp" class="tab-panel">
       <div class="print-section-title">CFP Private Wealth Advisory Report</div>
       <div class="card kpi-card">
@@ -1236,6 +1253,29 @@
       </div>
     </section>
 
+    <section id="tab-economics" class="tab-panel">
+      <h2 class="print-section-title">Economist's View</h2>
+      <div class="card kpi-card"><div class="card-header"><h2 class="card-title">Key Figures: Economist's View</h2></div><div id="eco-kpis" class="kpi-grid"></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">The Economist's Reading: Five Questions</h2><span class="card-hint">Each answer says how sure it is</span></div><div id="eco-reading"></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Signal, Season, and Surprise: Your Cost of Living</h2><span class="card-hint">Without money put into savings · click a month to see its payments</span></div><div id="chart-eco-signal" class="chart-box"></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Vital Signs: Six Ratios Over Time</h2><span class="card-hint">The green zone is the healthy range · click a point to see that month</span></div><div id="chart-eco-vitals" class="chart-box"></div></div>
+      <div class="grid-2">
+        <div class="card"><div class="card-header"><h2 class="card-title">Money Cycle Clock: Income Growth and Spending Growth</h2><span class="card-hint">One point per quarter · click a point to see its last month</span></div><div id="chart-eco-clock" class="chart-box"></div></div>
+        <div class="card"><div class="card-header"><h2 class="card-title">Where Extra Income Goes</h2><span class="card-hint">Out of every extra 100, added up month by month</span></div><div id="chart-eco-response" class="chart-box"></div></div>
+      </div>
+      <div class="card"><div class="card-header"><h2 class="card-title">What Moved Your Spending: More Often or More Each Time</h2><span class="card-hint">Last 12 months against the 12 before · click a category to see its payees</span></div><div id="eco-movers-path" class="eco-path"></div><div id="chart-eco-movers" class="chart-box"></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Your Own Prices: What the Same Payees Charge</h2><span class="card-hint">Only payees with steady amounts · click a payee to see its payments</span></div><div id="chart-eco-prices" class="chart-box"></div></div>
+      <div class="grid-2">
+        <div class="card"><div class="card-header"><h2 class="card-title">Your Raise After Your Own Prices</h2><span class="card-hint">Income of each year, also in today's money · click a year to see the income</span></div><div id="chart-eco-income" class="chart-box"></div></div>
+        <div class="card"><div class="card-header"><h2 class="card-title">Stress Test: Can Your Cash Take It?</h2><span class="card-hint">The solid part is covered by the money in your accounts</span></div><div id="chart-eco-stress" class="chart-box"></div></div>
+      </div>
+      <div class="grid-2">
+        <div class="card"><div class="card-header"><h2 class="card-title">Need or Luxury: How Categories React to Income</h2><span class="card-hint">1 means that a category grows as fast as income · click to see its payments</span></div><div id="chart-eco-elasticity" class="chart-box"></div></div>
+        <div class="card"><div class="card-header"><h2 class="card-title">Memory of Your Spending</h2><span class="card-hint">Is a costly month followed by another one?</span></div><div id="chart-eco-memory" class="chart-box"></div></div>
+      </div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Ridgeline: How Your Payment Sizes Changed</h2><span class="card-hint">Each hill is a year · small payments on the left, large ones on the right · click a year to see its payments</span></div><div id="chart-eco-ridges" class="chart-box"></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Statistics for Every Category</h2><span class="card-hint">Last five years · click any row to see its payments</span></div><div class="table-wrap"><table id="table-eco-stats"><thead><tr><th>Category</th><th class="num">Monthly</th><th class="num">Trend per Year</th><th>Steady?</th><th class="num">Swing</th><th class="num">Active Months</th><th>Peak Month</th><th class="num">Reaction to Income</th></tr></thead><tbody></tbody></table></div></div>
+    </section>
     <section id="tab-investing" class="tab-panel">
       <div class="print-section-title">Investment Review</div>
       <div class="card kpi-card"><div class="card-header"><h2 class="card-title">Key Figures: Investment Review</h2></div><div id="inv-kpis" class="kpi-grid"></div></div>
@@ -1344,6 +1384,68 @@
         <div id="chart-boxplot" class="chart-box" style="min-height: 340px;"></div>
       </div>
     </section>
+    <section id="tab-setup" class="tab-panel">
+      <div class="setup-card">
+        <h2>Where your data comes from</h2>
+        <p class="card-hint">Every source is kept apart, with its own categories and people. Opening another one changes nothing in the rest.</p>
+        <div id="setup-sources" class="source-grid"></div>
+        <div id="setup-source-msg" class="setup-msg" role="status"></div>
+      </div>
+      <div class="setup-card">
+        <h2>Add a file from any bank or app</h2>
+        <ol id="setup-steps" class="setup-steps"><li>Choose the file</li><li>Match the columns</li><li>Check the result</li><li>Loaded</li></ol>
+        <label id="setup-drop" class="setup-drop"><input id="setup-file" type="file" accept=".csv,.tsv,.txt,.xlsx,.json" /><span id="setup-drop-text"></span><small>CSV, TSV, Excel (.xlsx), or JSON. The file stays on this computer.</small></label>
+        <div id="setup-file-msg" class="setup-msg" role="status"></div>
+        <div id="setup-map" hidden>
+          <div class="setup-fields">
+            <label class="m-field"><span>How the file shows amounts</span><select id="setup-layout"></select></label>
+            <label class="m-field"><span>Date format</span><select id="setup-date-format"><option value="AUTO">Find out for me</option><option value="DMY">Day first (31/12/2026)</option><option value="MDY">Month first (12/31/2026)</option></select></label>
+            <label class="m-field"><span>Account name, if the file has none</span><input id="setup-default-account" type="text" maxlength="60" placeholder="Primary Account" /></label>
+            <label class="m-field"><span>Currency</span><select id="setup-currency"></select></label>
+          </div>
+          <label class="toggle-chip"><input type="checkbox" id="setup-invert" /> Payments are positive numbers in this file, so turn the sign around</label>
+          <p class="card-hint">Choose a column in each list on the right. You can also click a column on the left and then its place on the right.</p>
+          <div class="map-board"><div id="map-from"></div><svg id="map-links" aria-hidden="true"></svg><div id="map-to"></div></div>
+          <div id="setup-preview"></div>
+          <div class="setup-fields">
+            <label class="m-field"><span>Load into</span><select id="setup-target"></select></label>
+            <label class="m-field" id="setup-new-name-wrap"><span>Name of the data set</span><input id="setup-new-name" type="text" maxlength="60" /></label>
+            <button type="button" id="setup-load" class="btn" disabled>Load this file</button>
+          </div>
+        </div>
+        <div id="setup-load-msg" class="setup-msg" role="status"></div>
+      </div>
+      <div class="setup-card">
+        <h2>What your categories mean</h2>
+        <p class="card-hint">Automatic is right for most of them. Correct what is wrong: transfers and personal loans are not spending, and the group decides between Needs, Wants, Luxury, and Savings.</p>
+        <div class="setup-fields"><input id="setup-cat-search" type="text" placeholder="Search a category" aria-label="Search a category" /><button type="button" id="setup-cats-save" class="btn" disabled>Save changes</button></div>
+        <div id="setup-cats-msg" class="setup-msg" role="status"></div>
+        <div class="table-wrap setup-table"><table><thead><tr><th>Category</th><th class="num">Paid</th><th class="num">Received</th><th class="num">Rows</th><th>Meaning</th><th>Group</th></tr></thead><tbody id="setup-cats"></tbody></table></div>
+      </div>
+      <div class="setup-card" id="setup-accounts-card" hidden>
+        <h2>Your accounts today</h2>
+        <p class="card-hint">Enter what each account holds now. Use a negative number for what you owe on a card.</p>
+        <div class="table-wrap setup-table"><table><thead><tr><th>Account</th><th>Type</th><th class="num">Balance today</th></tr></thead><tbody id="setup-accounts"></tbody></table></div>
+        <div class="setup-fields"><button type="button" id="setup-accounts-save" class="btn">Save accounts</button></div>
+        <div id="setup-accounts-msg" class="setup-msg" role="status"></div>
+      </div>
+      <div class="setup-card">
+        <h2>Your loans</h2>
+        <p class="card-hint">Total tenure, first EMI, and interest are in your loan letter. With them, every page knows when a loan ends and what is still owed. Leave a field empty to keep the estimate.</p>
+        <div id="setup-loans" class="goal-form"></div>
+      </div>
+      <div class="setup-card">
+        <h2>People, currency, and pages</h2>
+        <p class="card-hint">People are found by these words in the category, description, or payee.</p>
+        <div id="setup-people"></div>
+        <button type="button" id="setup-person-add" class="btn btn-ghost">Add a person</button>
+        <div class="setup-fields"><label class="m-field"><span>Currency and number style</span><select id="setup-main-currency"></select></label></div>
+        <p class="card-hint">Pages in the menu and in the full report:</p>
+        <div id="setup-pages" class="setup-pages"></div>
+        <div class="setup-fields"><button type="button" id="setup-people-save" class="btn">Save settings</button></div>
+        <div id="setup-people-msg" class="setup-msg" role="status"></div>
+      </div>
+    </section>
   </main>
 
   <div id="drawer-backdrop" class="drawer-backdrop"></div>
@@ -1378,73 +1480,26 @@
     </div>
   </aside>
 
-  <div id="generic-modal-backdrop" class="modal-backdrop"></div>
-  <div id="generic-modal" class="modal-box" role="dialog" aria-modal="true" aria-labelledby="generic-modal-title">
-    <div class="modal-head">
-      <div>
-        <strong id="generic-modal-title">Generic CSV &amp; Data Source</strong>
-        <div class="card-hint">BudgetPulse data &amp; sync remain untouched — Generic CSV runs in an isolated ledger.</div>
-      </div>
-      <button id="generic-modal-close" class="icon-btn" title="Close">&times;</button>
-    </div>
-    <div class="modal-tabs">
-      <button class="viz-pill active" data-mtab="import">Import Any CSV</button>
-      <button class="viz-pill" data-mtab="source">Data Source &amp; Currency</button>
-    </div>
-    <div id="mtab-import" class="modal-body">
-      <div class="map-grid">
-        <label class="m-field"><span>Select CSV File</span><input id="csv-file-input" type="file" accept=".csv,text/csv" /></label>
-        <label class="m-field"><span>Currency Preset</span><select id="csv-currency"><option value="INR">INR ₹ (Indian k/L/Cr)</option><option value="USD">USD $ (k/M/B)</option><option value="EUR">EUR € (k/M/B)</option><option value="GBP">GBP £ (k/M/B)</option></select></label>
-      </div>
-      <div id="csv-mapper-area" style="display:none;margin-top:12px;">
-        <div class="map-grid">
-          <label class="m-field"><span>Amount Mode</span><select id="map-amt-mode"><option value="single">Single Signed Amount</option><option value="split">Separate Debit / Credit Columns</option></select></label>
-          <label class="m-field"><span>Date Format</span><select id="map-date-fmt"><option value="AUTO">Auto-Detect</option><option value="YMD">YYYY-MM-DD</option><option value="DMY">DD/MM/YYYY</option><option value="MDY">MM/DD/YYYY</option></select></label>
-          <label class="m-field"><span>Date Column *</span><select id="map-date"></select></label>
-          <label class="m-field" id="wrap-map-amount"><span>Amount Column *</span><select id="map-amount"></select></label>
-          <label class="m-field" id="wrap-map-debit" style="display:none;"><span>Debit / Outflow Column</span><select id="map-debit"></select></label>
-          <label class="m-field" id="wrap-map-credit" style="display:none;"><span>Credit / Inflow Column</span><select id="map-credit"></select></label>
-          <label class="m-field"><span>Category Column</span><select id="map-category"></select></label>
-          <label class="m-field"><span>Description Column</span><select id="map-description"></select></label>
-          <label class="m-field"><span>Account Column</span><select id="map-account"></select></label>
-          <label class="m-field"><span>Default Account Name</span><input id="map-default-account" type="text" value="Primary Account" /></label>
-          <label class="m-field"><span>Payee / Merchant Column</span><select id="map-payee"></select></label>
-          <label class="m-field"><span>Note Column</span><select id="map-note"></select></label>
-        </div>
-        <label class="toggle-chip" style="margin-top:10px;"><input type="checkbox" id="map-invert" /> Invert Amount Sign (check if expenses are positive numbers)</label>
-        <div id="csv-preview-wrap" class="table-wrap" style="max-height:160px;margin-top:10px;"></div>
-        <div class="modal-actions">
-          <button id="btn-commit-csv" class="btn">Import &amp; Load Generic CSV</button>
-        </div>
-      </div>
-      <div id="csv-status-msg" class="modal-msg"></div>
-    </div>
-    <div id="mtab-source" class="modal-body" style="display:none;">
-      <div class="map-grid">
-        <label class="m-field"><span>Active Data Source</span><select id="src-select"><option value="budgetpulse">BudgetPulse (Live Sync)</option><option value="imported_csv">Imported Generic CSV</option></select></label>
-        <label class="m-field"><span>Currency &amp; Numbering</span><select id="src-currency"><option value="INR">INR ₹ (Indian k/L/Cr)</option><option value="USD">USD $ (k/M/B)</option><option value="EUR">EUR € (k/M/B)</option><option value="GBP">GBP £ (k/M/B)</option></select></label>
-      </div>
-      <div class="modal-actions">
-        <button id="btn-save-source" class="btn">Save &amp; Switch</button>
-      </div>
-      <div id="src-status-msg" class="modal-msg"></div>
-    </div>
-  </div>
+  <div id="sync-toast" class="sync-toast" role="status" hidden><i aria-hidden="true"></i><span></span><button type="button" class="icon-btn" aria-label="Close">&times;</button></div>
 
   <div id="tooltip" class="d3-tooltip"></div>
-  <script src="/static/app.js?v=20270107"></script>
-  <script src="/static/deep_tabs.js?v=20270107"></script>
-  <script src="/static/family_savings_tabs.js?v=20270107"></script>
-  <script src="/static/predict_tab.js?v=20270107"></script>
-  <script src="/static/purpose_tabs.js?v=20270107"></script>
-<script src="/static/separation_tab.js?v=20270107"></script>
-<script src="/static/investing_tab.js?v=20270107"></script>
-  <script src="/static/advisor_notes.js?v=20270107"></script>
-  <script src="/static/panel_guide.js?v=20270107"></script>
-  <script src="/static/print_layout.js?v=20270107"></script>
-  <script src="/static/generic_import.js?v=20270107"></script>
-  <script src="/static/panel_export.js?v=20270107"></script>
-  <script src="/static/page_export.js?v=20270107"></script>
+  <script src="/static/app.js?v=20270120"></script>
+  <script src="/static/deep_tabs.js?v=20270120"></script>
+  <script src="/static/family_savings_tabs.js?v=20270120"></script>
+  <script src="/static/predict_tab.js?v=20270120"></script>
+  <script src="/static/purpose_tabs.js?v=20270120"></script>
+<script src="/static/separation_tab.js?v=20270120"></script>
+<script src="/static/investing_tab.js?v=20270120"></script>
+  <script src="/static/economics_tab.js?v=20270120"></script>
+  <script src="/static/loan_terms.js?v=20270120"></script>
+  <script src="/static/goal_tab.js?v=20270120"></script>
+  <script src="/static/advisor_notes.js?v=20270120"></script>
+  <script src="/static/panel_guide.js?v=20270120"></script>
+  <script src="/static/print_layout.js?v=20270120"></script>
+  <script src="/static/setup_tab.js?v=20270120"></script>
+  <script src="/static/data_refresh.js?v=20270120"></script>
+  <script src="/static/panel_export.js?v=20270120"></script>
+  <script src="/static/page_export.js?v=20270120"></script>
 </body>
 </html>
 

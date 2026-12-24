@@ -1,6 +1,6 @@
 # Financial Domain Rules & Edge Cases
 
-These domain rules were established directly from Arun's 13+ year BudgetPulse dataset (2013–2026, ~29,800 transactions across 20 accounts) and **must be preserved** in future updates.
+These rules come from a real 13-year ledger and **must be preserved**. They hold for every data source. Categories named here are examples; what a category means is decided by the profile of the open source.
 
 ## 1. Account Balances & Credit Card Sign Convention
 - BudgetPulse displays Credit Card opening and current balances as **positive debt owed** (e.g., `₨30,649.00`).
@@ -20,7 +20,7 @@ flowchart TD
     Q3 -->|Yes| Q4{Borrowed, or withdrawn<br/>from savings?}
     Q4 -->|Yes| CAP[kind: capital<br/>Shown separately · Never income]
     Q4 -->|No| Q5{Category is<br/>mostly spending?}
-    Q5 -->|Yes| REF[kind: refund<br/>Reduces that spending]
+    Q5 -->|Yes| REF[kind: refund<br/>Taken off the payment it belongs to]
     Q5 -->|No| INC[kind: income<br/>Income Drilldown & Cashflow]
 
     EXP --> B1[Savings & Investments<br/>Investments · Chits · LIC Premium · Father's Business]
@@ -35,14 +35,14 @@ flowchart TD
 | `loan` | `Loan To`, `Loan From` | Excluded (`exclude_loans=true`) |
 | `income` | Other inflows (`Salary`, `Interest`, `Gift`, ...) | Included as income |
 | `expense` | Non-transfer/loan with `amount < 0` | Included as spending |
-| `refund` | Inflows in a category whose all-time total is net spending | Subtracted from that category's spending |
+| `refund` | Inflows in a category whose all-time total is net spending | Taken off the payment they belong to (`Transaction.returned`) |
 | `capital` | Inflows in `financing_categories` (`Loan`) or Savings-pillar categories (`Investments`, `Chits`, `LIC Premium`) | Excluded from income; shown on the Total Income card |
 
 ### Totals
 - **Income** is earned money only. Override the automatic choice with `income_categories` or `financing_categories` in `data/profile.json`.
-- **Expense** is net of refunds and includes EMIs and money moved to savings.
+- **Expense** is what payments really cost after refunds, and includes EMIs and money moved to savings.
 - **Net Savings** = Income − (Expense − money moved to savings). **Savings Rate** = Net Savings ÷ Income.
-- **Drilldown leaves** are net of refunds. A refund is applied to the closest match first (same description, payee, and note), then falls back within its category. A category whose refunds exceed its spending in the period is hidden from the chart but still counted in the total.
+- **Refunds and reimbursements** lower the payment they belong to, in the month of that payment, so no month, payee, or category can cost less than zero. `_match_refunds()` looks for the same text and amount, then the same description and payee, the same description, the same payee, and at last the latest payment of the category. An advance is matched with later payments. Totals over the whole ledger do not change. A list of payments shows both rows and says what came back.
 - **Current month:** "Last 12 months", forecasts, and the default view use complete months only. Projections start from net worth at the end of the last complete month.
 
 - **Strict Loan Isolation:** `Gift` is **never** included in Loans. Clicking any borrower in Debt Loyalty passes `kind=loan` to `/api/transactions` so only `Loan To` and `Loan From` appear.
@@ -80,8 +80,8 @@ flowchart LR
 - **Return Rate Cap:** Borrower return rate is capped at `100.0%`.
 
 ## 7. Panel Scope Highlighting
-- **Sky-Blue (`Filtered: <Year · Month · Account>`):** Panels dynamically filtered by the top-bar dropdowns (including Family Care Share Donut, Shwetha Category Breakdown, Mother & Father Breakdown, Verifiable Evidence Ledger, and Week-of-Month Utilization).
-- **Indigo (`Overall Data`):** Panels constructed on multi-year history or live account snapshots (Forecasts, Predictions, Values & Purpose, Year × Month Heatmap, Multi-Year Trends, K-Means, Credit Health, CFP Advisory, Account Balances, Multi-Year Family Care Timeline, Shwetha All-Time Cumulative Trajectory, 24-Month Income Utilization Split, IT Layoff Survival Runway, Pay-Yourself-First Salary Blueprint, and 24-Month Savings Step-Up Curve).
+- **Sky-Blue (`Filtered: <Year · Month · Account>`):** Panels dynamically filtered by the top-bar dropdowns (including Family Care Share Donut, main person's Category Breakdown, Mother & Father Breakdown, Verifiable Evidence Ledger, and Week-of-Month Utilization).
+- **Indigo (`Overall Data`):** Panels constructed on multi-year history or live account snapshots (Forecasts, Predictions, Values & Purpose, Year × Month Heatmap, Multi-Year Trends, K-Means, Credit Health, CFP Advisory, Account Balances, Multi-Year Family Care Timeline, main person's All-Time Cumulative Trajectory, 24-Month Income Utilization Split, IT Layoff Survival Runway, Pay-Yourself-First Salary Blueprint, and 24-Month Savings Step-Up Curve).
 
 ## 8. Family Care & Support Transparency Rules
 - **Zero Double-Counting:** Internal `Transfer` rows are always excluded from Family Care totals (e.g., credit card bill settlements between accounts).
@@ -115,12 +115,40 @@ flowchart LR
 - **Passed on:** the same note goes out and comes back at least three times in similar totals. It is neither lending nor an investment.
 - Balances are "by your records". Gifts and missing entries can change them.
 
+## Loans With a Bank
+- **Terms come first.** Tenure, first EMI, rate, amount, and balance are in `loan_terms` in the profile. `loan_status()` works out the rest: tenure gives the end and the balance, amount and tenure give the rate, a balance gives the end.
+- `build_emi_outlook()` is the only source for running loans. Every page reads end, balance, and rate from there; never estimate them again.
+- An entered balance belongs to its month and goes down with every EMI after it. Fees and part payments (below a quarter of the EMI) are not EMIs.
+- Without terms, an end is estimated only if the amount is on record. Otherwise it stays unknown. Mark every estimate, and say when figures do not fit each other.
+- A month without an EMI between the first and the last one is shown as a gap. It can be a missed payment or a missing entry, so do not call it a default.
+
+## Goal Planner
+- Every number is an input: target, years, return and its range, raises, price rise, savings so far, and limits per category. Loan terms are shared with all pages. Defaults are only a starting point. Never hard-code a target.
+- **Never cut:** loans, health, insurance, obligations, and contracts (the same payee about once a month with hardly any change). The user's own limit wins over every rule except for policies.
+- **How much can be cut:** the lowest full year of the last four, brought to today's prices, inside the range of the group (`CUT_RULES`). Cuts start with luxuries, then wants, faith and giving, needs, and family support last. The plan takes the smallest cut that is enough.
+- **No plan on debt:** every month must pay for itself. If the smallest cut for the goal would leave a month short, the cut is larger. If even every cut does, the answer is no. Missing money costs loan interest in the comparison without a change.
+- A loan without a known balance is paid for the whole time. Say so, and ask for the balance. Estimates are marked.
+- Premiums and EMIs do not rise with prices; everything else does. Money lent to people counts only when an instalment plan runs.
+- Always show what happens with a lower return and with smaller raises. Say no when the answer is no, and show what else could give way.
+- **Solutions on other pages** (`_pages()`) come from the same plan. Add a sentence only with a condition, never name quiet topics, and show nothing while no goal is saved.
+
+## Economist's View
+- Complete months only, without transfers and personal loans, and without the top-bar filters. Each block says what is missing when the history is too short.
+- **Say how sure it is.** Results are Clear, Likely, or Not clear. A result inside its own range of error is reported as no change. Never turn an unclear result into advice.
+- **Cost of living** = trend + yearly pattern + rest, and the three add up to the real month. Extreme months may not bend the first two. A surprise is a rest beyond three robust deviations.
+- **Own prices:** only payees paid at least three times in both years with steady amounts. Money for people, trips, and worship is left out, because a larger allowance is a decision, not a price. A ledger has no quantities, so the text must say that a bigger basket looks like a higher price.
+- **What moved spending** splits exactly into number and size of payments. Money put into savings is not spending here.
+- **Reaction to income** uses overlapping years, so it counts only when it is strong and points the same way in both halves of the history.
+- **Memory:** removing a trend creates correlation by itself. The limits come from the same months in random order, treated the same way.
+- **Balances over time** are monthly averages counted back from today's balance. The end of a month is often the day after payday and looks too good.
+- The healthy ranges of the vital signs are common rules of thumb. Notes never name quiet topics; charts and the table still list them.
+
 ## Life Since the Separation
 - The date and the person come from `life_event` in `data/profile.json`. They must never appear in code, tests, or documents.
 - **Before** is the 24 complete months before the month of the date. **After** is every complete month since. The month itself is left out.
 - Living cost leaves out loan EMIs, savings, and the case. EMIs are shown apart, because a loan is a decision of its own.
 - "Clearly higher" needs a rank test (p < 0.05) and a rise beyond 5% inflation a year. If one payment makes up more than 40% of the amount after, it is "Mostly one payment".
-- **City rides:** autos, cabs, and app rides count as cab rides. BMTC, BMRCL, metro, and city or office buses are public transport. KSRTC, trains, and parking are left out. A pass or a card recharge is one payment, so ride counts for public transport are a lower limit.
+- **City rides** are recognised by `ride_words` in the profile. By default, autos, cabs, and app rides count as cab rides. BMTC, BMRCL, metro, and city or office buses are public transport. KSRTC, trains, and parking are left out. A pass or a card recharge is one payment, so ride counts for public transport are a lower limit.
 - Activities are counted in days, not payments. More detailed records must not look like more trips.
 - The page compares periods. It must not claim a cause, blame a person, or guess feelings. The user's own medical items are not named.
 - The page is part of the full report, by the user's choice. Do not hide it or add warnings about sharing.

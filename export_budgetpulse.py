@@ -22,6 +22,7 @@ import sys
 import tempfile
 import time
 from collections import Counter
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 from shutil import which
@@ -31,6 +32,7 @@ from bs4 import BeautifulSoup
 from dotenv import load_dotenv
 
 from app.config import settings
+from app.files import replace_file
 
 BASE_URL = os.getenv("BUDGETPULSE_BASE_URL", "https://www.budgetpulse.com").rstrip("/")
 LOGIN_URL = f"{BASE_URL}/users/login"
@@ -118,7 +120,7 @@ def save_initial_balances_csv(records: list[dict], output_path: Path) -> Path:
         writer = csv.DictWriter(fh, fieldnames=fieldnames)
         writer.writeheader()
         writer.writerows(records)
-    os.replace(tmp_path, output_path)
+    replace_file(tmp_path, output_path)
     return output_path
 
 
@@ -289,7 +291,7 @@ def _sync_account_files(
             stale.add(acc_id)
         print(f"  [{'REFRESH' if reason else 'CACHED'}] {rec['Account Name']} ({acc_id}) — {reason or 'unchanged'}")
 
-    # Staging lives beside the cache so the final os.replace() stays on one filesystem.
+    # Staging lives beside the cache so the final replace_file() stays on one filesystem.
     with tempfile.TemporaryDirectory(prefix=".staging_", dir=accounts_dir) as tmp:
         staging = Path(tmp)
         if stale:
@@ -311,7 +313,7 @@ def _sync_account_files(
                 continue
             targets = [accounts_dir / f"{acc_id}_{_sanitize_filename(name)}_{t}.csv" for t in TXN_TYPES]
             for txn_type, target in zip(TXN_TYPES, targets):
-                os.replace(staging / f"{acc_id}_{txn_type}.csv", target)
+                replace_file(staging / f"{acc_id}_{txn_type}.csv", target)
             for old in accounts_dir.glob(f"{acc_id}_*.csv"):
                 if old not in targets:
                     old.unlink()
@@ -364,7 +366,7 @@ def merge_account_csvs(
         writer = csv.writer(fh)
         writer.writerow(clean_header)
         writer.writerows(all_rows)
-    os.replace(tmp_path, output_path)
+    replace_file(tmp_path, output_path)
 
     valid_dates = [
         d
@@ -386,6 +388,7 @@ def run_smart_sync(
     output_path: Path = FULL_EXPORT_PATH,
     balances_path: Path = INITIAL_BALANCES_PATH,
     force_full: bool = False,
+    progress: Callable[[str], None] = lambda text: None,
 ) -> dict:
     """Refresh changed, recently active, or expired accounts, then rebuild the merged ledger."""
     t0 = time.perf_counter()
@@ -402,14 +405,17 @@ def run_smart_sync(
     mode = "full" if force_full else "smart"
     print(f"Running {mode.upper()} sync from BudgetPulse...")
 
+    progress("Signing in to BudgetPulse…")
     transport, accounts_html = _connect(email, password)
     balance_records = parse_initial_balances_from_accounts_html(accounts_html)
     if not balance_records:
         raise RuntimeError("BudgetPulse returned no accounts. Existing data was kept.")
+    progress(f"Checking {len(balance_records)} accounts and downloading what changed…")
     raw_exports = _sync_account_files(transport, balance_records, ACCOUNTS_DIR, prev_balances, force_full)
 
     updated_count = sum(1 for _, _, _, upd in raw_exports if upd)
     skipped_count = len(raw_exports) - updated_count
+    progress("Joining all accounts…")
     summary = merge_account_csvs([(aid, name, paths) for aid, name, paths, _ in raw_exports], output_path)
     # Written last: a matching balance is what marks an account as up to date on the next run.
     save_initial_balances_csv(balance_records, balances_path)

@@ -12,10 +12,9 @@ from pathlib import Path
 from typing import Any
 
 from app.config import settings
+from app.files import replace_file
 
-DATA_DIR = settings.data_dir
 PROFILE_PATH = settings.profile_path
-IMPORTED_LEDGER_PATH = settings.imported_ledger_path
 
 CURRENCY_PRESETS: dict[str, dict[str, str]] = {
     "INR": {"name": "Indian Rupee (INR ₹ · k/L/Cr)", "currency_code": "INR", "currency_symbol": "₹", "locale": "en-IN", "compact_style": "indian"},
@@ -39,8 +38,8 @@ DEFAULT_CATEGORY_TAGS: dict[str, list[str]] = {
     "obligation": ["loan", "divorce", "marriage", "tax", "emi", "debt"],
     "religious": ["homa", "pooja", "temple", "pilgrimage", "religious", "seva"],
     "social": ["dharma", "charity", "donation", "gift", "help", "social"],
-    "family": ["family", "parents", "father's business", "pavithra", "amogha", "shwetha", "geetha", "marriage", "home needs", "household", "health insurance", "term insurance"],
-    "fixed": ["household", "family", "loan", "emi", "lic", "insurance", "medical", "internet", "home needs", "education", "utilities", "parents", "pavithra", "amogha", "shwetha"],
+    "family": ["family", "parents", "marriage", "home needs", "household", "health insurance", "term insurance"],
+    "fixed": ["household", "family", "loan", "emi", "lic", "insurance", "medical", "internet", "home needs", "education", "utilities", "parents"],
 }
 # What spending says about values, checked in this order. Anything else in the Savings pillar is "Security & Future".
 DEFAULT_VALUE_KEYWORDS: dict[str, list[str]] = {
@@ -49,7 +48,7 @@ DEFAULT_VALUE_KEYWORDS: dict[str, list[str]] = {
     "Faith & Devotion": ["homa", "pooja", "temple", "pilgrimage", "religious", "seva", "church", "mosque", "gurudwara"],
     "Generosity & Dharma": ["dharma", "charity", "donation", "gift", "treat", "help", "social"],
     "Health": ["medical", "health", "gym", "fitness", "doctor", "pharmacy", "hospital"],
-    "Family & People": ["family", "parents", "father", "mother", "marriage", "wedding", "child", "kids", "pavithra", "amogha", "shwetha", "geetha", "adithya", "govardhan", "yogi"],
+    "Family & People": ["family", "parents", "father", "mother", "marriage", "wedding", "child", "kids"],
     "Learning & Growth": ["book", "course", "education", "learning", "training", "school", "tuition"],
     "Joy & Experiences": ["trip", "travel", "vacation", "movie", "entertainment", "party", "dining", "hotel", "shopping", "gadget", "ornament", "jewel", "outside food", "restaurant", "hobby", "music"],
     "Home & Living": ["household", "home", "house", "rent", "grocer", "utilities", "electricity", "internet", "mobile", "transport", "fuel", "vehicle", "repair", "maintenance", "office"],
@@ -58,18 +57,26 @@ DEFAULT_VALUE_KEYWORDS: dict[str, list[str]] = {
 DEFAULT_QUIET_TOPICS = ["divorce", "legal", "funeral", "bribe"]
 INR_PER_FOREIGN_UNIT = 50.0  # Advice thresholds are tuned in INR; other presets divide by this (₹500 ≈ $10).
 DEFAULT_PILLAR_KEYWORDS: dict[str, list[str]] = {
-    "Savings": ["investment", "chit", "father's business", "saving", "mutual", "stock", "fd", "ppf", "nps", "lic", "401k", "ira", "etf", "sip"],
+    "Savings": ["investment", "chit", "saving", "mutual", "stock", "fd", "ppf", "nps", "lic", "401k", "ira", "etf", "sip"],
     "Luxury": ["trip", "shopping", "gadget", "ornament", "entertainment", "movie", "party", "dining", "vacation", "hotel", "jewel", "luxury", "travel"],
     "Wants": ["outside food", "gift", "personal expense", "dharma", "pooja", "homa", "temple", "pilgrimage", "internet payment loses", "transaction fee", "snacks", "hobby", "subscription", "coffee", "restaurant", "charity"],
 }
 
 DEFAULT_FAMILY_MEMBERS: list[dict[str, Any]] = [
-    {"name": "Shwetha", "color": "#f43f5e", "is_primary": True, "keywords": ["shwetha", "shweta", "swetha", "sweta", "wife", "gynec"]},
+    {"name": "Partner", "color": "#f43f5e", "is_primary": True, "keywords": ["partner", "spouse", "wife", "husband"]},
     {"name": "Mother", "color": "#38bdf8", "is_primary": False, "keywords": ["mother", "amma", "mom"]},
     {"name": "Father", "color": "#10b981", "is_primary": False, "keywords": ["father", "appa", "dad"]},
     {"name": "Parents (Mother & Father)", "color": "#f59e0b", "is_primary": False, "keywords": ["parent", "parents"]},
+    {"name": "Children", "color": "#22d3ee", "is_primary": False, "keywords": ["child", "children", "kids", "son", "daughter"]},
     {"name": "Shared Family", "color": "#a78bfa", "is_primary": False, "keywords": ["marriage", "wedding", "family"]},
 ]
+
+# How a city ride is recognised, from the payee or the description. Edit these in the profile for another country.
+DEFAULT_RIDE_WORDS: dict[str, list[str]] = {
+    "cab": ["auto", "cab", "taxi", "uber", "ola", "rapido", "namma yatri", "namma yathri", "lyft", "bolt", "grab", "tempo"],
+    "public": ["bmtc", "bmrcl", "bus", "metro", "local train", "tram", "subway", "monthly pass", "day pass"],
+    "long_distance": ["ksrtc", "irctc", "red bus", "redbus", "msrtc", "railway", "airlines", "airport"],
+}
 
 DEFAULT_SAVINGS_TARGETS: dict[str, Any] = {
     "save_pct": 30.0,
@@ -119,6 +126,46 @@ DEVOTION_WORDS = (
 )
 
 
+# The goal planner starts from here; every value can be changed on its page. The target is in rupees and scaled for other currencies.
+GOAL_DEFAULTS: dict[str, Any] = {
+    "target": 8_000_000, "years": 10, "return_pct": 8.0, "return_range": 3.0, "income_growth_pct": 5.0, "price_rise_pct": 5.0, "start": 0.0, "keep_value": False, "count_people": True,
+}
+_GOAL_RANGES = {"target": (1, 1e13), "years": (1, 40), "return_pct": (0, 25), "return_range": (0, 10), "income_growth_pct": (0, 25), "price_rise_pct": (0, 20), "start": (0, 1e13)}
+
+
+def _number(value: Any, low: float, high: float) -> float | None:
+    ok = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and low <= value <= high
+    return value if ok else None
+
+
+def clean_goal(raw: Any) -> dict[str, Any]:
+    """Keep only valid values. An empty result means that no goal is set."""
+    if not isinstance(raw, dict) or _number(raw.get("target"), *_GOAL_RANGES["target"]) is None:
+        return {}
+    out: dict[str, Any] = {k: v for k, span in _GOAL_RANGES.items() if (v := _number(raw.get(k), *span)) is not None}
+    if "years" in out:
+        out["years"] = int(out["years"])
+    out.update({k: bool(raw[k]) for k in ("keep_value", "count_people") if k in raw})
+    limits = raw.get("limits")
+    out["limits"] = {str(k): v for k, x in limits.items() if (v := _number(x, 0, 100)) is not None} if isinstance(limits, dict) else {}
+    return out
+
+
+def clean_loan_terms(raw: Any) -> dict[str, dict[str, Any]]:
+    """{loan: {tenure in months, first_emi "YYYY-MM", rate in %, amount, left, left_on "YYYY-MM"}}; every part is optional."""
+    out: dict[str, dict[str, Any]] = {}
+    for name, x in (raw.items() if isinstance(raw, dict) else ()):
+        if not isinstance(x, dict):
+            continue
+        terms: dict[str, Any] = {k: v for k, low, top in (("tenure", 1, 480), ("rate", 0, 60), ("amount", 1, 1e12), ("left", 1, 1e12)) if (v := _number(x.get(k), low, top)) is not None}
+        if "tenure" in terms:
+            terms["tenure"] = int(terms["tenure"])
+        terms.update({k: x[k] for k in ("first_emi", "left_on") if re.fullmatch(r"(19[89]\d|20\d\d)-(0[1-9]|1[0-2])", str(x.get(k) or ""))})
+        if set(terms) - {"left_on"}:
+            out[str(name)] = terms
+    return out
+
+
 def clean_meanings(raw: Any, values: dict[str, Any]) -> list[dict[str, Any]]:
     """Rules such as {"contains": ["temple town"], "categories": ["Trip"], "except": [], "near": "", "value": "Faith & Devotion", "care": false}.
 
@@ -139,10 +186,14 @@ def clean_meanings(raw: Any, values: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
+# What a category can be, and the profile list that stores it.
+CATEGORY_ROLES = {"transfer": "transfer_categories", "loan": "loan_categories", "borrowed": "financing_categories", "income": "income_categories"}
+
+
 @dataclass
 class FinanceProfile:
-    profile_name: str = "BudgetPulse Default (INR)"
-    active_source: str = "budgetpulse"  # "budgetpulse" | "imported_csv"
+    profile_name: str = "My finances"
+    active_source: str = "budgetpulse"  # Only read once, from profiles of older versions (see LedgerSession).
     currency_code: str = "INR"
     currency_symbol: str = "₹"
     locale: str = "en-IN"
@@ -158,6 +209,10 @@ class FinanceProfile:
     # What payments really are, when the category cannot say it. First match wins; see clean_meanings().
     meanings: list[dict[str, Any]] = field(default_factory=list)
     life_event: dict[str, str] = field(default_factory=dict)  # {"date": "YYYY-MM-DD", "person": name}; private, set on the page.
+    pages_off: list[str] = field(default_factory=list)  # Pages that are hidden from the menu and the report.
+    ride_words: dict[str, list[str]] = field(default_factory=lambda: {k: list(v) for k, v in DEFAULT_RIDE_WORDS.items()})
+    loan_terms: dict[str, dict[str, Any]] = field(default_factory=dict)  # Tenure, rate, and balance of loans; see clean_loan_terms().
+    goal: dict[str, Any] = field(default_factory=dict)  # Set on the Goal Planner page; see clean_goal().
     undelivered: list[str] = field(default_factory=list)  # Investments that were paid for but never handed over.
     investment_values: dict[str, float] = field(default_factory=dict)  # Investment name -> what it is worth today, entered by the user.
     pillar_keywords: dict[str, list[str]] = field(default_factory=lambda: {k: list(v) for k, v in DEFAULT_PILLAR_KEYWORDS.items()})
@@ -195,14 +250,32 @@ class FinanceProfile:
             return "refund"
         return "income"
 
+    @property
+    def people_words(self) -> list[str]:
+        return [k for m in self.family_members for k in m.get("keywords", [])]
+
     def has_tag(self, category: str, tag: str) -> bool:
-        return matches_any(category, self.category_tags.get(tag, []))
+        return matches_any(category, self.category_tags.get(tag, [])) or (tag == "family" and matches_any(category, self.people_words))
+
+    def role_of(self, category: str) -> str:
+        """What the user says about a category: "transfer", "loan", "borrowed", "income", or "auto"."""
+        c = category.strip().lower()
+        return next((role for role, attr in CATEGORY_ROLES.items() if c in {x.strip().lower() for x in getattr(self, attr)}), "auto")
+
+    def set_role(self, category: str, role: str) -> None:
+        c = category.strip().lower()
+        for attr in CATEGORY_ROLES.values():
+            setattr(self, attr, [x for x in getattr(self, attr) if x.strip().lower() != c])
+        if role in CATEGORY_ROLES:
+            getattr(self, CATEGORY_ROLES[role]).append(category.strip())
 
     def classify_value(self, category: str, pillar: str) -> str:
         """Map a category to the life value it expresses; unmatched spending is "Everyday Self"."""
         for value, keywords in self.value_keywords.items():
             if matches_any(category, keywords):
                 return value
+        if matches_any(category, self.people_words):
+            return "Family & People"
         return "Security & Future" if pillar == "Savings" else "Everyday Self"
 
     def scaled(self, inr_value: float) -> float:
@@ -250,7 +323,7 @@ class FinanceProfile:
         for k in ("profile_name", "active_source", "currency_code", "currency_symbol", "locale", "compact_style"):
             if raw.get(k):
                 setattr(base, k, str(raw[k]))
-        for list_k in ("transfer_categories", "loan_categories", "financing_categories", "income_categories", "life_values", "quiet_topics", "undelivered"):
+        for list_k in ("transfer_categories", "loan_categories", "financing_categories", "income_categories", "life_values", "quiet_topics", "undelivered", "pages_off"):
             if isinstance(raw.get(list_k), list):
                 setattr(base, list_k, [str(x).strip() for x in raw[list_k] if str(x).strip()])
         if isinstance(raw.get("category_tags"), dict):
@@ -261,6 +334,10 @@ class FinanceProfile:
             for value in DEFAULT_VALUE_KEYWORDS:
                 if isinstance(raw["value_keywords"].get(value), list):
                     base.value_keywords[value] = [str(x).strip() for x in raw["value_keywords"][value] if str(x).strip()]
+        if isinstance(raw.get("ride_words"), dict):
+            for group in DEFAULT_RIDE_WORDS:
+                if isinstance(raw["ride_words"].get(group), list):
+                    base.ride_words[group] = [str(x).strip() for x in raw["ride_words"][group] if str(x).strip()]
         if isinstance(raw.get("pillar_keywords"), dict):
             for p in ("Savings", "Luxury", "Wants"):
                 if isinstance(raw["pillar_keywords"].get(p), list):
@@ -280,6 +357,8 @@ class FinanceProfile:
             if cleaned_mem:
                 base.family_members = cleaned_mem
         base.meanings = clean_meanings(raw.get("meanings"), base.value_keywords)
+        base.goal = clean_goal(raw.get("goal"))
+        base.loan_terms = clean_loan_terms(raw.get("loan_terms"))
         if isinstance(raw.get("life_event"), dict):
             try:
                 day = date.fromisoformat(str(raw["life_event"].get("date") or ""))
@@ -317,5 +396,7 @@ def load_profile(path: Path = PROFILE_PATH) -> FinanceProfile:
 
 def save_profile(profile: FinanceProfile, path: Path = PROFILE_PATH) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(profile.to_dict(), indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(profile.to_dict(), indent=2, ensure_ascii=False), encoding="utf-8")
+    replace_file(tmp, path)
 

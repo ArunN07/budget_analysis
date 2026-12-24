@@ -13,6 +13,8 @@ from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 from xml.etree import ElementTree
 
+import tests  # noqa: F401  Before any app module: keeps data/ safe.
+
 from app import server
 from app.advisor import _PanelNotes, build_advisor_plan, build_gap_bridge, build_panel_notes
 from app.clustering import best_clusters, build_payee_segments
@@ -264,7 +266,7 @@ class ExportTests(unittest.TestCase):
         self.assertIn(b"default-src 'none'", body)
 
     def test_page_export_checks_the_page_and_passes_the_view_on(self):
-        self.assertEqual(len(server.TABS), 16)
+        self.assertEqual(len(server.TABS), 18)
         self.assertEqual(call("GET", "/api/export-page-png")[0], 400)
         for path in ("export-page-png", "export-pdf"):
             for query in ("tab=../../x", "tab=eq&panel=nope", "panel=chart-cashflow"):

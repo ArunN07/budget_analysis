@@ -17,6 +17,8 @@ from app.clustering import build_payee_segments
 from app.deep_insights import build_category_pros_cons, build_cfp_advisory, build_loan_analytics, build_self_improvement_plan
 from app.family_insights import build_family_care_report, build_utilization_and_savings_plan
 from app.forecasting import build_forecast
+from app.economics import EconomicsNotes
+from app.goal import GoalNotes
 from app.investing import InvestingNotes
 from app.ml_engine import build_behavioral_intelligence, build_credit_card_health, run_ml_analysis
 from app.panel_details import MONTHS, PanelDetails
@@ -42,6 +44,7 @@ from app.purpose import (
     value_of,
 )
 from app.separation import SeparationNotes
+from app.solutions import Solutions
 
 log = logging.getLogger(__name__)
 
@@ -154,8 +157,8 @@ def _advisor_plan(engine: BudgetEngine) -> dict[str, Any]:
                 "Decide now where that money goes, so it does not disappear into everyday spending.", soon["emi"], "Medium")
         unknown = next((a for a in emis["active"] if not a["latest_end"]), None)
         if unknown:
-            add("This month", f"Get the real numbers for {unknown['loan']}", f"It is your largest EMI ({fm(unknown['emi'])} a month), and the loan amount is not in your ledger.",
-                "Ask the lender for the outstanding balance, interest rate, and end date. If a cheaper rate is available, compare the total cost including fees before switching.", 0, "High")
+            add("This month", f"Get the real numbers for {unknown['loan']}", f"It is your largest EMI ({fm(unknown['emi'])} a month), and neither its amount nor its tenure is known here.",
+                "Take the tenure and the interest rate from the loan letter and enter them in the Loan Tracker on the Loans page. If a cheaper rate is available, compare the total cost including fees before switching.", 0, "High")
     if sinking["available"]:
         names = ", ".join([i["category"] for i in sinking["items"] if not matches_any(i["category"], engine.profile.quiet_topics)][:3])
         add("Next 3 months", "Turn surprises into a monthly amount", f"Occasional big costs such as {names} averaged {fm(sinking['per_month'])} a month over two years. They feel like surprises but happen every year.",
@@ -187,12 +190,13 @@ def _advisor_plan(engine: BudgetEngine) -> dict[str, Any]:
 Note = tuple[str, str]
 
 
-def build_panel_notes(engine: BudgetEngine, year: int | None, month: int | None, account: str | None, exclude_transfers: bool, exclude_loans: bool) -> dict[str, dict[str, str]]:
+def build_panel_notes(engine: BudgetEngine, year: int | None, month: int | None, account: str | None, exclude_transfers: bool, exclude_loans: bool, only: frozenset[str] | None = None) -> dict[str, dict[str, Any]]:
+    """Notes for every panel, or only for the panels with these ids: a page needs a tenth of the time of the whole report."""
     acc = None if account in (None, "ALL") else account
-    return engine.memo(("notes", year, month, acc, exclude_transfers, exclude_loans), lambda: _PanelNotes(engine, year, month, acc, exclude_transfers, exclude_loans).build())
+    return engine.memo(("notes", year, month, acc, exclude_transfers, exclude_loans, only, str(engine.profile.goal)), lambda: _PanelNotes(engine, year, month, acc, exclude_transfers, exclude_loans).build(only))
 
 
-class _PanelNotes(PanelDetails, SeparationNotes, InvestingNotes):
+class _PanelNotes(PanelDetails, SeparationNotes, InvestingNotes, EconomicsNotes, GoalNotes, Solutions):
     def __init__(self, engine: BudgetEngine, year: int | None, month: int | None, account: str | None, exclude_transfers: bool, exclude_loans: bool) -> None:
         self.e = engine
         self.fm = engine.profile.format_money
@@ -221,18 +225,27 @@ class _PanelNotes(PanelDetails, SeparationNotes, InvestingNotes):
                 self.usual[t.category] += t.spend / len(ref_set)
         self.cash = {c["ym"]: c for c in engine.get_overview_and_cashflow(account=account, **self.flags)["cashflow"]}
 
-    def build(self) -> dict[str, dict[str, str]]:
+    def build(self, only: frozenset[str] | None = None) -> dict[str, dict[str, Any]]:
         notes = {}
         for name in dir(self):
-            if name.startswith("n_"):
+            if name.startswith("n_") and (only is None or name[2:].replace("_", "-") in only):
                 try:
                     result: Note | None = getattr(self, name)()
                 except Exception:  # One note must never take the dashboard down.
                     log.exception("Advisor note %s failed", name)
                     result = None
                 if result and self._may_say(name[2:], result[0]):
-                    notes[name[2:].replace("_", "-")] = {"insight": result[0], "detail": self._detail(name[2:]), "action": result[1]}
+                    notes[name[2:].replace("_", "-")] = {"insight": result[0], "detail": self._detail(name[2:]), "action": result[1], "solution": self._solution(name[2:])}
         return notes
+
+    def _solution(self, name: str) -> dict[str, Any] | None:
+        """What is wrong, what to do, and what it brings. None without a year of data; the note's action is shown then."""
+        try:
+            s = getattr(self, f"s_{name}", lambda: None)() if self.d["available"] else None
+        except Exception:  # The note is still useful without its solution.
+            log.exception("Solution for %s failed", name)
+            s = None
+        return s if s and s["steps"] and self._may_say(name, " ".join([s["problem"], *s["steps"], s["result"]])) else None
 
     def _detail(self, name: str) -> str:
         try:
@@ -755,12 +768,24 @@ class _PanelNotes(PanelDetails, SeparationNotes, InvestingNotes):
         p = x["people"][0]
         return f"{p['person']} holds {self.pct(p['outstanding'], x['outstanding'])} of what is still out.", f"About {self.fm(p['plan']['monthly'])} a month comes back, so the plan works. Lend nothing on top of it." if p["plan"] else "One conversation matters more than all the others together. Have it kindly, and put the plan in writing."
 
+    def n_chart_loan_tracker(self) -> Note | None:
+        o = build_emi_outlook(self.e)
+        if not o.get("available") or not o["active"]:
+            return None
+        warned, open_ = next((x for x in o["active"] if x["warning"]), None), [x for x in o["active"] if x["source"] != "you"]
+        if warned:
+            return f"{warned['loan']}: {warned['warning']}", "Correct the figures below, because every plan in this app depends on them."
+        if open_:
+            return f"{len(open_)} of {len(o['active'])} loans have no terms from you yet. The largest is {open_[0]['loan']} with {self.fm(open_[0]['emi'])} a month.", "Take the total tenure, the first EMI, and the interest from the loan letter and enter them below. It takes five minutes and makes every plan more exact."
+        soon = min(o["active"], key=lambda x: x["latest_end"] or "9999")
+        return f"{soon['loan']} ends first, around {ym_label(soon['latest_end'])}, and frees {self.fm(soon['emi'])} a month." if soon["latest_end"] else "No loan has a known end.", "Decide today where that EMI goes afterwards."
+
     def n_table_emi(self) -> Note | None:
         o = build_emi_outlook(self.e)
         if not o.get("available"):
             return None
         done = o["finished"][0] if o["finished"] else None
-        return (f"{done['loan']} finished in {ym_label(done['last'][:7])}, which freed {self.fm(done['emi'])} a month." if done else "No EMI finished in the past year."), "Update this list with the lender's figures once a year. End dates here are estimates."
+        return (f"{done['loan']} finished in {ym_label(done['last'][:7])}, which freed {self.fm(done['emi'])} a month." if done else "No EMI finished in the past year."), "Compare the balance with your lender's statement once a year." if all(x["source"] == "you" for x in o["active"]) else "Enter the tenure of every loan in the Loan Tracker. Until then, some end dates are estimates."
 
     def n_chart_lending(self) -> Note | None:
         x = build_lending_outlook(self.e)
@@ -802,15 +827,15 @@ class _PanelNotes(PanelDetails, SeparationNotes, InvestingNotes):
     def _primary(self) -> str:
         return self.family()["primary_member"]
 
-    def n_chart_fam_shwetha_cats(self) -> Note | None:
+    def n_chart_fam_focus_cats(self) -> Note | None:
         c = self.family()["primary_categories"]
         return (f"{c[0]['category']} is the main form of support for {self._primary()} in {self.where}.", "Choose what to keep, not only what to cut.") if c else (f"No support is recorded for {self._primary()} in {self.where}.", "To focus these panels on someone else, change the primary member in your profile.")
 
-    def n_chart_fam_shwetha_descs(self) -> Note | None:
+    def n_chart_fam_focus_descs(self) -> Note | None:
         c = self.family()["primary_descriptions"]
         return (f"\"{c[0]['description']}\" is the largest item.", "Clear descriptions make this page useful years later. Keep writing them.") if c else None
 
-    def n_chart_fam_shwetha_tl(self) -> Note | None:
+    def n_chart_fam_focus_tl(self) -> Note | None:
         tl = self.family()["primary_timeline"]
         return (f"The latest entry for {self._primary()} is {ym_label(tl[-1]['ym'])}, and the total so far is {self.fm(tl[-1]['cumulative'])}.", "The line shows what you gave over time. It does not measure the relationship.") if tl else None
 

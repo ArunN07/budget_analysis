@@ -29,9 +29,6 @@ AREAS = {
 }
 # City travel. Buses and trains to other towns belong to a journey, not to daily life.
 CITY_TRAVEL = ("transport", "commut", "taxi")
-CAB_WORDS = ("auto", "cab", "taxi", "uber", "ola", "rapido", "namma yatri", "namma yathri", "lyft", "bolt", "grab", "tempo")
-PUBLIC_WORDS = ("bmtc", "bmrcl", "bus", "metro", "local train", "tram", "subway", "monthly pass", "day pass")
-LONG_DISTANCE = ("ksrtc", "irctc", "red bus", "redbus", "msrtc", "railway", "airlines", "airport")
 THEMES = {
     "Moving your body": ("yoga", "gym", "fitness", "swim", "badminton", "trek", "cycling", "sports"),
     "Other trips": ("trip", "travel", "holiday"),
@@ -181,7 +178,8 @@ def _separation(engine: BudgetEngine) -> dict[str, Any]:
             first_legal = first_legal or t.date_str
         if t.amount < 0 and matches_any(t.category, CITY_TRAVEL):
             ride = f"{t.payee} {t.description}"
-            mode = None if matches_any(ride, LONG_DISTANCE) else "cab" if matches_any(ride, CAB_WORDS) else "public" if matches_any(ride, PUBLIC_WORDS) else None
+            words = engine.profile.ride_words
+            mode = None if matches_any(ride, words["long_distance"]) else next((k for k in ("cab", "public") if matches_any(ride, words[k])), None)
             if mode:
                 rides[mode]["n"][t.ym] += 1
                 rides[mode]["spend"][t.ym] += t.spend

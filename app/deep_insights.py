@@ -12,6 +12,7 @@ import statistics
 from collections import Counter, defaultdict
 from typing import Any
 
+from app.profile import DEFAULT_CATEGORY_TAGS
 from app.analytics import BudgetEngine, Transaction
 from app.ml_engine import _kmeans_pp, build_behavioral_intelligence, build_credit_card_health
 from app.purpose import build_money_eq
@@ -78,10 +79,12 @@ def build_loan_analytics(
     ]
 
     util_cats: Counter[str] = Counter()
+    # Names of people that the user added to the family tag.
+    own_words = [k.lower() for k in engine.profile.category_tags["family"] if k not in DEFAULT_CATEGORY_TAGS["family"] and "business" not in k.lower()]
     major_purpose_kw = (
         ("Property / Investments", ("investment", "site", "property", "chit")),
-        ("Family & Marriage", ("marriage", "family", "home needs", "pavithra", "amogha", "shwetha")),
-        ("Father's Business", ("father's business",)),
+        ("Family & Marriage", ("marriage", "family", "home needs", *own_words)),
+        ("Family Business", ("business",)),
         ("Medical & Legal", ("medical", "divorce")),
         ("Household & Living", ("household", "transportation", "vehicle")),
     )
@@ -550,6 +553,10 @@ def build_timeseries_management(
 
 
 def build_cfp_advisory(engine: BudgetEngine) -> dict[str, Any]:
+    return engine.memo("cfp", lambda: _cfp_advisory(engine))
+
+
+def _cfp_advisory(engine: BudgetEngine) -> dict[str, Any]:
     """Certified Financial Planner (CFP) metrics: Emergency Runway, Fixed Ratio, FI Progress & 5Y Wealth Plan."""
     ov = engine.get_overview_and_cashflow(exclude_transfers=True, exclude_loans=True)
     cf = ov["cashflow"]

@@ -23,6 +23,7 @@ async function savePrivateProfile(patch, btn, msg) {
   try {
     const res = await fetch("/api/profile", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) });
     if (!res.ok) throw new Error(await readError(res));
+    applyMetaState((await res.json()).meta);
     await refreshActiveTab();
   } catch (err) {
     msg.textContent = `Couldn't save: ${err.message}`;

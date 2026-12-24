@@ -2,7 +2,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from app.adapters import inspect_csv, normalize_csv_to_canonical, parse_flexible_amount, parse_flexible_date
+import tests  # noqa: F401  Before any app module: keeps data/ safe.
+
+from app.ingest import inspect_table, normalize, read_table, write_ledger
+from app.ingest.values import parse_flexible_amount, parse_flexible_date
 
 HDFC = (
     "Date,Narration,Chq./Ref.No.,Value Dt,Withdrawal Amt.,Deposit Amt.,Closing Balance\n"
@@ -18,9 +21,11 @@ class AdapterTests(unittest.TestCase):
         self.out = Path(tmp.name) / "ledger.csv"
 
     def commit(self, text, currency=None, **overrides):
-        info = inspect_csv(text)
-        mapping = {**info["suggested_mapping"], "amount_mode": info["amount_mode"], **overrides}
-        result = normalize_csv_to_canonical(text, mapping, self.out, currency)
+        table = read_table(text.encode())
+        info = inspect_table(table)
+        ledger = normalize(table, {**info["suggested_mapping"], "amount_mode": info["amount_mode"], **overrides}, currency)
+        write_ledger(self.out, ledger.rows)
+        result = ledger.summary()
         rows = [line.split(",") for line in self.out.read_text(encoding="utf-8").splitlines()[1:]]
         return result, [(r[0], float(r[4])) for r in rows]
 
@@ -58,7 +63,7 @@ class AdapterTests(unittest.TestCase):
     def test_unreadable_rows_are_reported_not_fatal(self):
         result, rows = self.commit("Date,Amount\n2026-01-01,-5\n2026-01-02,12-34\nnot a date,-5\n")
         self.assertEqual(len(rows), 1)
-        self.assertEqual(result["rows_skipped"], 2)
+        self.assertEqual(result["skipped"], 2)
         self.assertEqual(len(result["warnings"]), 2)
 
     def test_failed_import_keeps_previous_ledger(self):

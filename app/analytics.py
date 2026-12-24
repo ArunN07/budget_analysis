@@ -13,7 +13,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-from app.profile import DEVOTION_WORDS, IMPORTED_LEDGER_PATH, TRIP_WORDS, FinanceProfile, matches_any
+from app.profile import DEVOTION_WORDS, TRIP_WORDS, FinanceProfile, matches_any
 
 
 @dataclass(slots=True)
@@ -48,6 +48,7 @@ class Transaction:
     pillar: str = "Needs"
     meaning: str = ""  # Life value from a profile rule; empty means that the category decides.
     care: bool = False  # Treatment, shown on its own on Life Since the Separation.
+    returned: float = 0.0  # Part of this payment that came back later (see _match_refunds).
 
     @property
     def earned(self) -> float:
@@ -56,8 +57,13 @@ class Transaction:
 
     @property
     def spend(self) -> float:
-        """Outflow as a positive number; refunds are negative so sums are net of refunds."""
-        return -self.amount if self.amount < 0 or self.kind == "refund" else 0.0
+        """What a payment really cost: the amount paid, minus what came back. Never negative; a refund row itself costs 0."""
+        return round(-self.amount - self.returned, 2) if self.amount < 0 else 0.0
+
+    @property
+    def is_spending(self) -> bool:
+        """Payments and refunds, for lists that must show both."""
+        return self.amount < 0 or self.kind == "refund"
 
     @property
     def counterparty(self) -> str:
@@ -77,31 +83,33 @@ def _today() -> date:
     return date.today()
 
 
-def _net_leaves(
-    outflows: dict[tuple[str, str, str], float], refunds: dict[tuple[str, str, str], float]
-) -> dict[tuple[str, str, str], float]:
-    """Subtract refunds from (description, payee, note) leaves, closest match first.
+def _match_refunds(txns: list[Transaction]) -> None:
+    """Take every refund off the payment it belongs to, so that no month, payee, or description can cost less than nothing.
 
-    Refund rows rarely repeat the original note or payee, so any remainder falls back to the same
-    description, then the same payee, then the largest leaves. Leaves never go below zero.
+    Refund rows rarely repeat the original text, so the closest payment of the same category is used: same text and amount,
+    then same description and payee, then same description, then same payee, then the latest one. Payments made before the
+    refund come first; an advance can only be matched with later ones. Totals over the whole ledger do not change.
     """
-    left = dict(outflows)
-    for (desc, payee, note), amt in refunds.items():
-        tiers = (
-            lambda k: k == (desc, payee, note),
-            lambda k: k[0] == desc and k[1] == payee,
-            lambda k: k[0] == desc,
-            lambda k: k[1] == payee,
-            lambda k: True,
-        )
-        for match in tiers:
-            for key in sorted((k for k in left if match(k)), key=lambda k: left[k], reverse=True):
-                if amt <= 0.005:
-                    break
-                cut = min(left[key], amt)
-                left[key] -= cut
-                amt -= cut
-    return {k: v for k, v in left.items() if v > 0.005}
+    paid: dict[str, list[Transaction]] = defaultdict(list)
+    for t in txns:
+        t.returned = 0.0
+        if t.kind == "expense" and t.amount < 0:
+            paid[t.category].append(t)
+    for refund in (t for t in txns if t.kind == "refund"):
+        left = refund.amount
+
+        def rank(t: Transaction) -> tuple[bool, int, int]:
+            same_text, same_payee = t.description == refund.description, t.payee == refund.payee and t.payee != "(No Payee)"
+            exact = abs(-t.amount - t.returned - refund.amount) < 0.01 and (same_text or same_payee)
+            tier = 0 if exact else 1 if same_text and same_payee else 2 if same_text else 3 if same_payee else 4
+            return t.date > refund.date, tier, abs((refund.date - t.date).days)
+
+        for t in sorted((t for t in paid[refund.category] if -t.amount - t.returned > 0.005), key=rank):
+            part = min(left, -t.amount - t.returned)
+            t.returned = round(t.returned + part, 2)
+            left = round(left - part, 2)
+            if left <= 0.005:
+                break
 
 
 class BudgetEngine:
@@ -120,6 +128,7 @@ class BudgetEngine:
         self.transactions: list[Transaction] = []
         self.years: list[int] = []
         self._memo: dict[Any, Any] = {}
+        self.version = 0  # Changes with every reload, so that an open page can see that it is out of date.
         self.reload()
 
     def switch_source(
@@ -211,6 +220,7 @@ class BudgetEngine:
         self.transactions = txns
         self.years = sorted({t.year for t in txns})
         self._memo = {}
+        self.version += 1
 
     def memo(self, key: Any, build: Callable[[], Any]) -> Any:
         """Cache an expensive model until the next reload or day. Callers must not mutate the result."""
@@ -230,6 +240,7 @@ class BudgetEngine:
             t.pillar = pillars[t.category]
             if t.kind == "income" and t.amount > 0:
                 t.kind = inflow_kind[t.category]
+        _match_refunds(txns)
         self._assign_meanings(txns)
 
     def _assign_meanings(self, txns: list[Transaction]) -> None:
@@ -346,9 +357,8 @@ class BudgetEngine:
             "currency_symbol": self.profile.currency_symbol,
             "locale": self.profile.locale,
             "compact_style": self.profile.compact_style,
-            "active_source": self.profile.active_source,
             "profile_name": self.profile.profile_name,
-            "has_imported_csv": IMPORTED_LEDGER_PATH.exists(),
+            "pages_off": self.profile.pages_off,
         }
 
     def get_account_balances(self) -> dict[str, Any]:
@@ -613,18 +623,12 @@ class BudgetEngine:
             lambda: defaultdict(lambda: defaultdict(lambda: defaultdict(float)))
         )
         cat_counts: Counter[str] = Counter()
-        gross: dict[str, dict[tuple[str, str, str], float]] = defaultdict(lambda: defaultdict(float))
-        refunds: dict[str, dict[tuple[str, str, str], float]] = defaultdict(lambda: defaultdict(float))
         for t in txns:
             val = t.spend if flow == "expense" else t.earned
             if val == 0:
                 continue
-            leaf = (t.description, t.payee, t.note if t.note else "(No Note)")
-            (gross if val > 0 else refunds)[t.category][leaf] += abs(val)
+            tree[t.category][t.description][t.payee][t.note or "(No Note)"] += val
             cat_counts[t.category] += 1
-        for cat, leaves in gross.items():
-            for (desc, payee, note), val in _net_leaves(leaves, refunds.get(cat, {})).items():
-                tree[cat][desc][payee][note] += val
 
         children = []
         for cat, descs in tree.items():
@@ -1619,7 +1623,7 @@ class BudgetEngine:
                     continue
             if kind and t.kind != kind:
                 continue
-            if flow == "expense" and t.spend == 0:
+            if flow == "expense" and not t.is_spending:
                 continue
             if flow == "income" and t.earned == 0:
                 continue
@@ -1638,6 +1642,8 @@ class BudgetEngine:
         return {
             "total": total,
             "sum": round(sum(t.amount for t in filtered), 2),
+            "cost": round(sum(t.spend for t in filtered), 2),
+            "returned": round(sum(t.returned for t in filtered), 2),
             "items": [
                 {
                     "date": t.date_str,
@@ -1646,6 +1652,7 @@ class BudgetEngine:
                     "payee": t.payee,
                     "description": t.description,
                     "amount": round(t.amount, 2),
+                    "returned": t.returned,
                     "note": t.note,
                     "kind": t.kind,
                 }

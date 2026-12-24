@@ -209,7 +209,7 @@
     const headers = [...table.querySelectorAll("thead th")].map((th) => th.textContent.replace(/[⇅▲▼]/g, "").trim());
     const rows = [...table.querySelectorAll("tbody tr")]
       .filter((tr) => !tr.querySelector("td[colspan]") || tr.querySelectorAll("td").length > 1)
-      .map((tr) => [...tr.querySelectorAll("td")].map((td) => td.innerText.replace(/\s+/g, " ").trim()));
+      .map((tr) => [...tr.querySelectorAll("td")].map((td) => (td.dataset.value ?? td.innerText).replace(/\s+/g, " ").trim())); // data-value: what an input in the cell stands for.
     return { headers, rows };
   }
 
@@ -419,8 +419,8 @@
             sortable.sort((a, b) => Number(a.dataset.origIdx) - Number(b.dataset.origIdx));
           } else {
             sortable.sort((a, b) => {
-              const av = parseSortVal(a.cells[colIdx]?.innerText);
-              const bv = parseSortVal(b.cells[colIdx]?.innerText);
+              const av = parseSortVal(a.cells[colIdx]?.dataset.value ?? a.cells[colIdx]?.innerText);
+              const bv = parseSortVal(b.cells[colIdx]?.dataset.value ?? b.cells[colIdx]?.innerText);
               if (av.empty && bv.empty) return 0;
               if (av.empty) return 1;
               if (bv.empty) return -1;

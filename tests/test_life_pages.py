@@ -3,6 +3,8 @@ import re
 import unittest
 from datetime import date
 
+import tests  # noqa: F401  Before any app module: keeps data/ safe.
+
 from app import server
 from app.advisor import build_panel_notes
 from app.investing import build_investing, xirr
@@ -217,7 +219,7 @@ class PageTests(unittest.TestCase):
 
     def test_every_page_is_part_of_the_full_report(self):
         renderers = (server.STATIC_DIR / "app.js").read_text(encoding="utf-8").split("const TAB_RENDERERS = {")[1].split("};")[0]
-        self.assertEqual(set(re.findall(r"^  (\w+):", renderers, re.M)), set(server.TABS))
+        self.assertEqual(set(re.findall(r"^  (\w+):", renderers, re.M)) - {"setup"}, set(server.TABS))
 
 
 if __name__ == "__main__":

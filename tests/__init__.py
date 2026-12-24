@@ -6,8 +6,12 @@ The BUDGET_* overrides must be set before any app module is imported, so real fi
 import atexit
 import os
 import shutil
+import sys
 import tempfile
 from pathlib import Path
+
+if "app.config" in sys.modules:
+    raise RuntimeError("Import tests before any app module; otherwise the tests would write to the real data folder.")
 
 TMP_DATA = Path(tempfile.mkdtemp(prefix="budget_tests_"))
 atexit.register(shutil.rmtree, TMP_DATA, ignore_errors=True)

@@ -14,7 +14,7 @@ body.printing-all-pages { page: report; }
 .printing-all-pages .topbar, .printing-all-pages .sidebar, .printing-all-pages .slider-bar, .printing-all-pages .viz-pills,
 .printing-all-pages .controls, .printing-all-pages .panel-exp-wrap, .printing-all-pages .sub-exp-bar, .printing-all-pages .sort-ico,
 .printing-all-pages .purpose-picker, .printing-all-pages .breadcrumbs .btn, .printing-all-pages .d3-tooltip, .printing-all-pages .drawer, .printing-all-pages .load-error,
-.printing-all-pages .modal-box { display: none !important; }
+.printing-all-pages .sync-toast { display: none !important; }
 
 body.printing-all-pages .container { width: var(--sheet-w, 1400px); max-width: none; margin: 0; padding: 0; }
 /* Once composed, nothing may be wider than the paper or the browser shrinks every page. */
@@ -57,6 +57,8 @@ body.printing-all-pages.composed .container { width: auto; }
 .printing-all-pages th, .printing-all-pages td { padding: 4.5px 8px; font-size: 12px; }
 .printing-all-pages .issue-card { padding: 8px 12px; margin-bottom: 7px; }
 .printing-all-pages .advisor-note { margin-top: 8px; padding: 6px 10px; font-size: 12px; line-height: 1.4; }
+.printing-all-pages .advisor-note > div + div { margin-top: 2px; }
+.printing-all-pages .advisor-note > .note-problem, .printing-all-pages .advisor-note > .note-fine { margin-top: 5px; padding-top: 5px; }
 .printing-all-pages .panel-summary { margin-top: 6px; padding: 6px 10px; font-size: 11.5px; line-height: 1.38; }
 .not-exported { display: none !important; }
 .printing-all-pages .purpose-quote { font-size: 16px; }
@@ -69,3 +71,10 @@ body.report-image .container { padding: 28px; }
 /* 1400 x 990 is A4 landscape. The same shape is kept for a single panel. */
 body.panel-image .container { padding: 25px; }
 .panel-image .tab-panel > .card { margin: 0; min-height: calc(var(--sheet-w) / 1.4142 - 50px); }
+/* The export buttons are hidden, so their row must not leave a gap. */
+.printing-all-pages .drill-split > .sub-exp-bar + * { grid-row: auto !important; }
+.printing-all-pages .eco-answers { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.printing-all-pages .eco-path { display: none; }
+.printing-all-pages .goal-limit, .printing-all-pages .goal-strip button { display: none; }
+.printing-all-pages .only-paper { display: inline; }
+.printing-all-pages .goal-strip { padding: 8px 12px; font-size: 12px; margin-bottom: 12px; }

@@ -482,6 +482,10 @@ def _build_diagnostics(
 
 
 def build_credit_card_health(engine: BudgetEngine) -> dict[str, Any]:
+    return engine.memo("card_health", lambda: _credit_card_health(engine))
+
+
+def _credit_card_health(engine: BudgetEngine) -> dict[str, Any]:
     """Dynamically compute Credit Card health score, per-card scorecard, and red flags."""
     fm = engine.profile.format_money
     scaled = engine.profile.scaled
@@ -748,7 +752,7 @@ def run_ml_analysis(
         account=account, exclude_transfers=exclude_transfers, exclude_loans=exclude_loans
     )
     cf = ov["cashflow"]
-    if len(cf) < 4:
+    if len(cf) < 4 or not build_forecast(engine, account, exclude_transfers, exclude_loans, robust_outliers).get("available"):
         return {"error": "Not enough monthly history for ML analysis on this account."}
 
     complete = set(engine.complete_months([c["ym"] for c in cf]))
