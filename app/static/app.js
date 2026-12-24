@@ -51,7 +51,7 @@ function applyTheme(theme, { persist = true, rerender = false } = {}) {
     btn.title = tip;
     btn.setAttribute("aria-label", tip);
   }
-  if (rerender) refreshActiveTab();
+  if (rerender) redrawCharts();
 }
 
 const fmtINR = (v) => {
@@ -92,11 +92,15 @@ function applyMetaState(meta) {
   };
   state.dataVersion = meta.data_version || null;
   state.pagesOff = meta.pages_off || [];
+  state.labels = meta.labels || {};
   document.querySelectorAll(".sidebar .tab[data-tab]").forEach((t) => { t.hidden = state.pagesOff.includes(t.dataset.tab); });
   ["btn-sync", "btn-full-sync"].forEach((id) => { document.getElementById(id).hidden = !meta.source?.can_sync; });
   document.getElementById("meta-badge").textContent =
     `${meta.source?.label ? `${meta.source.label} · ` : ""}${(meta.total_transactions || 0).toLocaleString()} txns · ${meta.min_date || "-"} → ${meta.max_date || "-"}`;
 }
+
+/** How a family member is shown: by relation, or by name if the user wants names. */
+const memberLabel = (name) => state.labels?.[name] || name;
 
 function selectDefaultPeriod(meta) {
   // Open on the latest complete month: an in-progress month usually has no salary yet.
@@ -360,25 +364,25 @@ async function init() {
   yearSel.addEventListener("change", () => {
     state.year = yearSel.value;
     syncMonthOptions();
-    refreshActiveTab();
+    redrawCharts();
   });
   const monthSel = document.getElementById("filter-month");
   monthSel.addEventListener("change", () => {
     state.month = monthSel.value;
-    refreshActiveTab();
+    redrawCharts();
   });
-  accSel.addEventListener("change", () => { state.account = accSel.value; refreshActiveTab(); });
+  accSel.addEventListener("change", () => { state.account = accSel.value; redrawCharts(); });
   document.getElementById("toggle-transfers").addEventListener("change", (e) => {
-    state.excludeTransfers = e.target.checked; refreshActiveTab();
+    state.excludeTransfers = e.target.checked; redrawCharts();
   });
   document.getElementById("toggle-loans").addEventListener("change", (e) => {
-    state.excludeLoans = e.target.checked; refreshActiveTab();
+    state.excludeLoans = e.target.checked; redrawCharts();
   });
 
   const toggleSidebar = (forceOpen) => {
     const willOpen = typeof forceOpen === "boolean" ? forceOpen : !document.body.classList.contains("sidebar-open");
     document.body.classList.toggle("sidebar-open", willOpen);
-    setTimeout(() => refreshActiveTab(), 220);
+    setTimeout(redrawCharts, 220);
   };
   document.getElementById("btn-menu")?.addEventListener("click", () => toggleSidebar());
   document.getElementById("btn-menu-close")?.addEventListener("click", () => toggleSidebar(false));
@@ -596,6 +600,9 @@ function openTab(name) {
   return refreshActiveTab();
 }
 
+/** After a change of filter, theme, or width. Settings has nothing that depends on them, and a redraw would empty a form that is being filled in. */
+const redrawCharts = () => (state.activeTab === "setup" ? undefined : refreshActiveTab());
+
 /** Resolves when the panels are drawn. The notes follow on their own: if they are slow or fail, the panels are still correct. */
 async function refreshActiveTab() {
   if (state.pagesOff.includes(state.activeTab)) return openTab("overview");
@@ -612,6 +619,7 @@ async function refreshActiveTab() {
     return;
   }
   section.classList.remove("is-loading");
+  if (state.activeTab === "setup") return; // Settings has nothing to advise on.
   window.renderAdvisorNotes().catch((err) => {
     if (err.name === "AbortError") return; // A newer page or filter is loading its own notes.
     window.clearAdvisorNotes();
@@ -3034,7 +3042,7 @@ window.addEventListener("resize", () => {
   if (state.isPrintMode) return;
   syncTopbarHeight();
   clearTimeout(window.__bpResize);
-  window.__bpResize = setTimeout(() => refreshActiveTab(), 180);
+  window.__bpResize = setTimeout(redrawCharts, 180);
 });
 
 window.addEventListener("DOMContentLoaded", () => {

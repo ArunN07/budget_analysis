@@ -1,6 +1,21 @@
-# Data & Setup: Files, Columns, and New Sources
+# Settings, Files, Columns, and New Sources
 
-Open **Data & Setup** in the menu (or `⚙ → Data & Setup`). Every source has its own ledger, categories, people, and balances, so opening or removing one never changes another. BudgetPulse is one of the sources and keeps its live sync.
+Everything you can change is on one page: **Settings** in the menu (or `⚙ → Settings`). Each change is saved at once, and the page stays where it is.
+
+| Part | What you decide there |
+|---|---|
+| **Data** | Load files, match columns, open or remove a source |
+| **Goal** | Target, years, return, raises, and prices |
+| **Loans** | Tenure, first EMI, and rate, and which investment the loan paid for |
+| **Investments** | Today's price, and what you paid for but have not received |
+| **One-Time and Regular** | Correct what the app takes for a one-time purchase or a yearly bill |
+| **Categories** | What each category means, how much a goal may cut it, and account balances |
+| **You and Your Family** | People and their relation to you, names on or off, a divorce or separation, your values, currency, and hidden pages |
+| **Rules and Words** | Every limit, percentage, and word list used in the calculations |
+
+## Data
+
+Every source has its own ledger, categories, people, and balances, so opening or removing one never changes another. BudgetPulse is one of the sources and keeps its live sync.
 
 ## How to load a file
 1. Choose or drop a CSV, TSV, Excel (.xlsx), or JSON file of up to 60 MB. It stays on this computer.
@@ -59,7 +74,7 @@ ISO or space-separated timestamps (e.g. `2025-03-14T10:30:00Z` or `14/03/2025 09
 
 ## 4. What Automatic Means for Categories
 
-These words decide until you choose something else in step 3 of the page.
+These words decide until you choose something else in Settings, under Categories. You can also change the words themselves under Rules and Words.
 
 - **Transfers** *(excluded when "Exclude Transfers" is enabled)*: `Transfer`, `Internal Transfer`, `Credit Card Payment`, `CC Payment`, `Self Transfer`
 - **Personal Loans** *(populates Loan Analytics & Borrower Loyalty)*: `Loan To` (money lent, negative) and `Loan From` (money returned, positive)
@@ -74,7 +89,14 @@ These words decide until you choose something else in step 3 of the page.
 
 ---
 
-## 5. For Developers: Adding a Source or a Format
+## 5. For Developers: Adding a Setting
+
+- **A limit or word list:** add one `Rule` to `RULES` in `app/rules.py` and read it with `profile.rule(key)`. The Settings page, checks, and reset come from that list.
+- **A new part of the page:** add a class with `read()` and `change()` and one line in `build_settings_router()` (`app/settings_api.py`), and a drawing function in `PARTS` (`settings_tab.js`).
+
+---
+
+## 6. For Developers: Adding a Source or a Format
 
 The layers know each other only through small interfaces:
 

@@ -518,6 +518,7 @@ const _OVERALL_PANEL_KEYS = [
   "Key Figures: Investment Review",
   "An Honest Look at Your Investments",
   "In and Out: Every Year of Investing",
+  "What Your EMIs Build",
   "Race Against a Deposit: Yearly Returns",
   "Where the Money Sits",
   "Pulse of Your Funds: Buying and Selling",

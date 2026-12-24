@@ -10,7 +10,7 @@ html, body {
   width: 100% !important; min-height: 100% !important;
   margin: 0 !important; padding: 0 !important; font-size: 10.5px !important; line-height: 1.35 !important;
 }
-.topbar, .sidebar, .sidebar-backdrop, .settings-menu, .slider-bar, .viz-pills, .drawer, .drawer-backdrop, .sync-toast, .panel-exp-wrap, .sub-exp-bar, .sort-ico, .sort-ind, .d3-tooltip { display: none !important; }
+.set-link, .set-links, .topbar, .sidebar, .sidebar-backdrop, .settings-menu, .slider-bar, .viz-pills, .drawer, .drawer-backdrop, .sync-toast, .panel-exp-wrap, .sub-exp-bar, .sort-ico, .sort-ind, .d3-tooltip { display: none !important; }
 .container, body.sidebar-open .container { margin-left: 0 !important; max-width: 100% !important; width: 100% !important; padding: 0 !important; }
 .print-banner {
   background: var(--print-banner-bg) !important;

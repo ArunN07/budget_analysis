@@ -1,15 +1,11 @@
-/* Data & Setup: choose a source, match a file with the final columns, and say what the categories mean. */
+/* Settings, parts Data and Categories: choose a source, match a file with the final columns, and say what the categories mean. */
 (() => {
   const $ = (id) => document.getElementById(id);
   const ROLE_NAMES = { auto: "Automatic", transfer: "Transfer between own accounts", loan: "Loan to or from a person", borrowed: "Bank loan or EMI", income: "Always income" };
   const LAYOUTS = { single: "One amount column", split: "Money out and money in", flag: "Amount with a Dr / Cr column" };
   let setup = null, file = null, mapping = {}, changes = {}, picked = null, previewTimer = null;
 
-  async function send(url, body, raw = false) {
-    const res = await fetch(url, raw ? { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body } : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    if (!res.ok) throw new Error(await readError(res));
-    return res.json();
-  }
+  const { send, options } = window.settingsKit;
 
   /** Run an action from a button: no double clicks, and the reason of a failure next to it. */
   async function act(btn, msgId, busy, work) {
@@ -28,19 +24,18 @@
     }
   }
 
-  const options = (list, value) => list.map(([v, name]) => `<option value="${escapeHtml(v)}"${v === value ? " selected" : ""}>${escapeHtml(name)}</option>`).join("");
-
-  window.renderSetupTab = async function renderSetupTab() {
+  window.renderSetupData = async function renderSetupData() {
     setup = await apiGet("/api/setup");
-    changes = {};
     drawSources();
-    drawCategories();
     drawAccounts();
-    drawPeople();
-    const { emi } = await apiGet("/api/lending-emi");
-    window.loanTermsForm("setup-loans", emi.active, () => refreshActiveTab());
     if (!file) resetFile();
     else fillTargets();
+  };
+
+  window.renderSetupCategories = async function renderSetupCategories() {
+    setup = await apiGet("/api/setup");
+    changes = {};
+    drawCategories();
   };
 
   // ---------- 1. sources ----------
@@ -226,14 +221,16 @@
   function drawCategories() {
     const q = $("setup-cat-search").value.trim().toLowerCase(), rows = setup.categories.filter((c) => c.name.toLowerCase().includes(q));
     $("setup-cats").innerHTML = rows.length ? rows.map((c) => {
-      const now = { role: c.role, pillar: c.own_pillar ? c.pillar : "auto", ...changes[c.name] };
+      const now = { role: c.role, pillar: c.own_pillar ? c.pillar : "auto", limit: c.limit, ...changes[c.name] };
       return `<tr data-name="${escapeHtml(c.name)}"${changes[c.name] ? ' class="changed"' : ""}><td><strong>${escapeHtml(c.name)}</strong></td><td class="num">${fmtINR(c.paid)}</td><td class="num">${fmtINR(c.received)}</td><td class="num">${c.count.toLocaleString()}</td>
         <td><select data-key="role" aria-label="Meaning of ${escapeHtml(c.name)}">${options(setup.roles.map((r) => [r, ROLE_NAMES[r]]), now.role)}</select></td>
-        <td><select data-key="pillar" aria-label="Group of ${escapeHtml(c.name)}">${options([["auto", c.own_pillar ? "Automatic" : `Automatic (${c.pillar})`], ...setup.pillars.map((p) => [p, p])], now.pillar)}</select></td></tr>`;
-    }).join("") : `<tr><td colspan="6" class="card-hint">${setup.categories.length ? "No category has this name." : "Load some data first."}</td></tr>`;
-    $("setup-cats").querySelectorAll("select").forEach((sel) => sel.addEventListener("change", () => {
+        <td><select data-key="pillar" aria-label="Group of ${escapeHtml(c.name)}">${options([["auto", c.own_pillar ? "Automatic" : `Automatic (${c.pillar})`], ...setup.pillars.map((p) => [p, p])], now.pillar)}</select></td>
+        <td class="num"><input type="number" data-key="limit" min="0" max="100" step="5" value="${now.limit ?? ""}" placeholder="plan" aria-label="Largest cut of ${escapeHtml(c.name)} in percent" /></td></tr>`;
+    }).join("") : `<tr><td colspan="7" class="card-hint">${setup.categories.length ? "No category has this name." : "Load some data first."}</td></tr>`;
+    $("setup-cats").querySelectorAll("select, input").forEach((sel) => sel.addEventListener("change", () => {
       const tr = sel.closest("tr"), c = setup.categories.find((x) => x.name === tr.dataset.name);
-      changes[c.name] = { role: c.role, pillar: c.own_pillar ? c.pillar : "auto", ...changes[c.name], [sel.dataset.key]: sel.value };
+      const value = sel.dataset.key !== "limit" ? sel.value : sel.value === "" ? null : Math.max(0, Math.min(100, Number(sel.value)));
+      changes[c.name] = { role: c.role, pillar: c.own_pillar ? c.pillar : "auto", limit: c.limit, ...changes[c.name], [sel.dataset.key]: value };
       tr.classList.add("changed");
       showChanges();
     }));
@@ -253,39 +250,6 @@
       <td class="num"><input type="number" step="0.01" value="${a.balance}" aria-label="Balance of ${escapeHtml(a.name)}" /></td></tr>`).join("");
   }
 
-  // ---------- 5. people, currency, pages ----------
-  function drawPeople() {
-    $("setup-people").innerHTML = "";
-    setup.people.forEach(addPerson);
-    $("setup-main-currency").innerHTML = options(setup.currencies.map((c) => [c.code, c.name]), setup.currency);
-    $("setup-pages").innerHTML = [...document.querySelectorAll(".sidebar .tab[data-tab]")].filter((t) => !["overview", "setup"].includes(t.dataset.tab)).map((t) =>
-      `<label class="toggle-chip"><input type="checkbox" value="${t.dataset.tab}"${setup.pages_off.includes(t.dataset.tab) ? "" : " checked"} /> ${escapeHtml(t.textContent)}</label>`).join("");
-  }
-
-  function addPerson(p = { name: "", keywords: [], color: "#22d3ee", is_primary: false }) {
-    const row = document.createElement("div");
-    row.className = "person-row";
-    row.innerHTML = `<input type="color" value="${escapeHtml(p.color)}" aria-label="Color" /><input type="text" class="p-name" placeholder="Name" maxlength="60" value="${escapeHtml(p.name)}" aria-label="Name" />
-      <input type="text" class="p-words" placeholder="Words that mean this person, such as mom, mother" value="${escapeHtml(p.keywords.join(", "))}" aria-label="Words" />
-      <label class="toggle-chip" title="The Family Care page shows this person first"><input type="radio" name="p-main"${p.is_primary ? " checked" : ""} /> Main</label><button type="button" class="btn btn-ghost" aria-label="Remove this person">×</button>`;
-    row.querySelector("button").addEventListener("click", () => row.remove());
-    $("setup-people").appendChild(row);
-  }
-
-  function savePeople(btn) {
-    act(btn, "setup-people-msg", "Saving…", async () => {
-      const people = [...document.querySelectorAll("#setup-people .person-row")].map((r) => ({
-        name: r.querySelector(".p-name").value.trim(), color: r.querySelector('[type="color"]').value, is_primary: r.querySelector('[type="radio"]').checked,
-        keywords: r.querySelector(".p-words").value.split(",").map((w) => w.trim()).filter(Boolean),
-      })).filter((p) => p.name);
-      people.forEach((p) => { if (!p.keywords.length) p.keywords = [p.name]; });
-      const off = [...document.querySelectorAll("#setup-pages input")].filter((i) => !i.checked).map((i) => i.value);
-      const out = await send("/api/profile", { family_members: people, currency_code: $("setup-main-currency").value, pages_off: off });
-      await window.showNewData(out.meta, { keepPeriod: true });
-      return "Saved. Every page uses these settings now.";
-    });
-  }
-
   window.addEventListener("DOMContentLoaded", () => {
     const drop = $("setup-drop");
     $("setup-file").addEventListener("change", (e) => { if (e.target.files[0]) takeFile(e.target.files[0]); });
@@ -301,18 +265,17 @@
     $("setup-load").addEventListener("click", loadFile);
     $("setup-cat-search").addEventListener("input", drawCategories);
     $("setup-cats-save").addEventListener("click", (e) => act(e.target, "setup-cats-msg", "Saving and recalculating…", async () => {
-      const out = await send("/api/setup/categories", { changes });
-      await window.showNewData(out.meta, { keepPeriod: true });
-      return "Saved. Every page uses the new meaning now.";
+      applyMetaState((await send("/api/setup/categories", { changes })).meta);
+      Object.entries(changes).forEach(([name, now]) => Object.assign(setup.categories.find((c) => c.name === name), { role: now.role, limit: now.limit, own_pillar: now.pillar !== "auto", ...(now.pillar === "auto" ? {} : { pillar: now.pillar }) }));
+      changes = {};
+      document.querySelectorAll("#setup-cats .changed").forEach((tr) => tr.classList.remove("changed"));
+      return "✓ Saved. Every page uses it from now on.";
     }).then(showChanges));
     $("setup-accounts-save").addEventListener("click", (e) => act(e.target, "setup-accounts-msg", "Saving…", async () => {
       const accounts = Object.fromEntries([...document.querySelectorAll("#setup-accounts tr")].map((tr) => [tr.dataset.name, { type: tr.querySelector("select").value, balance: Number(tr.querySelector("input").value) }]));
-      const out = await send("/api/setup/accounts", { accounts });
-      await window.showNewData(out.meta, { keepPeriod: true });
-      return "Saved.";
+      applyMetaState((await send("/api/setup/accounts", { accounts })).meta);
+      return "✓ Saved.";
     }));
-    $("setup-person-add").addEventListener("click", () => addPerson());
-    $("setup-people-save").addEventListener("click", (e) => savePeople(e.target));
     window.addEventListener("resize", () => file && state.activeTab === "setup" && drawLinks());
   });
 })();

@@ -13,7 +13,7 @@ body.printing-all-pages { page: report; }
 .printing-all-pages * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .printing-all-pages .topbar, .printing-all-pages .sidebar, .printing-all-pages .slider-bar, .printing-all-pages .viz-pills,
 .printing-all-pages .controls, .printing-all-pages .panel-exp-wrap, .printing-all-pages .sub-exp-bar, .printing-all-pages .sort-ico,
-.printing-all-pages .purpose-picker, .printing-all-pages .breadcrumbs .btn, .printing-all-pages .d3-tooltip, .printing-all-pages .drawer, .printing-all-pages .load-error,
+.printing-all-pages .purpose-picker, .printing-all-pages .set-link, .printing-all-pages .set-links, .printing-all-pages .breadcrumbs .btn, .printing-all-pages .d3-tooltip, .printing-all-pages .drawer, .printing-all-pages .load-error,
 .printing-all-pages .sync-toast { display: none !important; }
 
 body.printing-all-pages .container { width: var(--sheet-w, 1400px); max-width: none; margin: 0; padding: 0; }

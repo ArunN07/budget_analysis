@@ -19,6 +19,8 @@ from app.people import plan_of
 from app.analytics import BudgetEngine, Transaction
 from app.loans import loan_status
 from app.forecasting import cap_spikes, monthly_components, quantile, solve
+from app.profile import FinanceProfile, matches_any
+from app.recurring import ONE_TIME, build_one_time
 
 
 def _operating(engine: BudgetEngine) -> list[Transaction]:
@@ -89,19 +91,27 @@ def _month_landing(engine: BudgetEngine) -> dict[str, Any]:
 
 
 # ---------- 2. Upcoming bills ----------
-def _find_bills(txns: list[Transaction], as_of: date) -> list[dict[str, Any]]:
-    """Detect monthly, quarterly, and yearly payments using only rows dated on or before as_of."""
+def bill_key(category: str, description: str, payee: str) -> str:
+    return f"bill|{category}|{description}|{payee}"
+
+
+def _find_bills(txns: list[Transaction], as_of: date, profile: FinanceProfile) -> list[dict[str, Any]]:
+    """Detect monthly, quarterly, and yearly payments using only rows dated on or before as_of.
+
+    Two payments a year apart may be chance, so a yearly bill needs three, or a word such as "insurance" or "fee".
+    """
     groups: dict[tuple[str, str, str], list[Transaction]] = defaultdict(list)
     for t in txns:
-        if t.amount < 0 and t.date.date() <= as_of:
+        if t.amount < 0 and t.date.date() <= as_of and not t.once:
             groups[(t.category, t.description, t.payee)].append(t)
     bills = []
     for (cat, desc, payee), rows in groups.items():
-        if len(rows) < 2 or (as_of - rows[-1].date.date()).days > 400:
+        if len(rows) < 2 or (as_of - rows[-1].date.date()).days > 400 or profile.payment_marks.get(bill_key(cat, desc, payee)) == "no":
             continue
+        yearly = 2 if matches_any(f"{cat} {desc} {payee}", profile.rule("yearly_words")) else int(profile.rule("one_time_years"))
         days = sorted({t.date.date() for t in rows})
         gaps = [(b - a).days for a, b in zip(days, days[1:])]
-        for label, cycle, tol, need in (("Monthly", 30.4, 6, 4), ("Quarterly", 91.3, 12, 3), ("Yearly", 365.25, 25, 2)):
+        for label, cycle, tol, need in (("Monthly", 30.4, 6, 4), ("Quarterly", 91.3, 12, 3), ("Yearly", 365.25, 25, yearly)):
             recent = gaps[-(need + 1):]
             if len(gaps) < need - 1 or len(rows) > 1.5 * len(days):
                 continue
@@ -152,7 +162,7 @@ def _bill_calendar(engine: BudgetEngine, days_ahead: int) -> dict[str, Any]:
     if not txns:
         return {"available": False, "upcoming": [], "commitments": []}
     as_of = min(analytics._today(), txns[-1].date.date() + timedelta(days=31))
-    bills = _find_bills(txns, as_of)
+    bills = _find_bills(txns, as_of, engine.profile)
     upcoming = []
     for b in bills:
         overdue = b["due"] < as_of
@@ -176,7 +186,7 @@ def _bill_calendar(engine: BudgetEngine, days_ahead: int) -> dict[str, Any]:
         for t in txns:
             if t.ym == ym and t.amount < 0:
                 actual[(t.category, t.description, t.payee)] -= t.amount
-        for b in _find_bills(txns, start - timedelta(days=1)):
+        for b in _find_bills(txns, start - timedelta(days=1), engine.profile):
             if _due_dates(b, start, end):
                 predicted += 1
                 got = actual.get((b["category"], b["description"], b["payee"]))
@@ -186,7 +196,7 @@ def _bill_calendar(engine: BudgetEngine, days_ahead: int) -> dict[str, Any]:
     monthly = {"Monthly": 1.0, "Quarterly": 1 / 3, "Yearly": 1 / 12}
     commitments = sorted(({
         "description": b["description"], "category": b["category"], "payee": b["payee"], "cycle": b["cycle"], "amount": b["amount"],
-        "per_month": round(b["amount"] * monthly[b["cycle"]], 2), "seen": b["seen"],
+        "per_month": round(b["amount"] * monthly[b["cycle"]], 2), "seen": b["seen"], "id": bill_key(b["category"], b["description"], b["payee"]),
     } for b in bills), key=lambda r: -r["per_month"])
     return {
         "available": True, "as_of": as_of.isoformat(), "days_ahead": days_ahead, "upcoming": upcoming,
@@ -596,7 +606,7 @@ def _emi_outlook(engine: BudgetEngine) -> dict[str, Any]:
         paid = sorted({t.ym for t in pays if -t.amount >= 0.25 * emi})  # Fees and part payments are not EMIs.
         whole = sum(t.amount for t in borrowed) if borrowed and "principal part" not in basis else None
         guess = (min(ends).strftime("%Y-%m"), max(ends).strftime("%Y-%m")) if ends else None
-        status = loan_status(emi, paid, engine.profile.loan_terms.get(name, {}), guess, whole)
+        status = loan_status(emi, paid, engine.profile.loan_terms.get(name, {}), guess, whole, engine.profile.rule("loan_rate_pct"))
         active.append({**base, **status, "basis": status["basis"] or basis})
     active.sort(key=lambda r: -r["emi"])
     finished.sort(key=lambda r: r["last"], reverse=True)
@@ -618,14 +628,18 @@ def build_sinking_fund(engine: BudgetEngine) -> dict[str, Any]:
 
 
 def _sinking_fund(engine: BudgetEngine) -> dict[str, Any]:
-    """Categories that come as occasional big payments. Saving a little monthly removes the shock."""
+    """Costs that come back in lumps, and a pot for one-time purchases. Saving a little monthly removes the shock."""
     months = engine.complete_months()[-24:]
     recent = set(months)
     by_cat: dict[str, Counter[str]] = defaultdict(Counter)
     for t in _operating(engine):
-        if t.ym in recent and t.pillar != "Savings" and not engine.profile.is_financing(t.category):
+        if t.ym in recent and t.pillar != "Savings" and not engine.profile.is_financing(t.category) and not t.once:
             by_cat[t.category][t.ym] += t.spend
     items = []
+    pot = build_one_time(engine)
+    if pot["usual_year"] > 0 and pot["events"]:
+        top = max(pot["events"], key=lambda e: e["amount"])
+        items.append({"category": ONE_TIME, "per_month": round(pot["usual_year"] / 12, 2), "yearly": pot["usual_year"], "peak_month": top["date"][:7], "peak_amount": top["amount"], "example": f"{top['category']}: {top['what']}"})
     for cat, c in by_cat.items():
         vals = [v for v in c.values() if v > 0]
         total = sum(vals)

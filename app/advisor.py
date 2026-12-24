@@ -43,6 +43,7 @@ from app.purpose import (
     meaning_of,
     value_of,
 )
+from app.recurring import build_one_time
 from app.separation import SeparationNotes
 from app.solutions import Solutions
 
@@ -69,6 +70,8 @@ def _gap_bridge(engine: BudgetEngine) -> dict[str, Any]:
     then: Counter[str] = Counter()
     before_set = set(before)
     for t in engine._filter_txns(exclude_transfers=True, exclude_loans=True):
+        if t.once:
+            continue
         if t.ym in recent:
             now[meaning_of(engine, t)] += t.spend
         elif t.ym in before_set:
@@ -105,6 +108,7 @@ def _advisor_plan(engine: BudgetEngine) -> dict[str, Any]:
     rows = [cf[m] for m in recent if m in cf]
     gap = statistics.fmean(c["net"] for c in rows)
     overspent = sum(c["net"] < 0 for c in rows)
+    once = min(-gap, build_one_time(engine)["last_12m"] / 12) if gap < 0 else 0.0
     withdrawn = sum(t.amount for t in engine.transactions if t.kind == "capital" and t.pillar == "Savings" and t.ym in set(recent))
     totals = engine.net_worth_totals()
     cash, card = max(0.0, totals["assets"]), max(0.0, -totals["liabilities"])
@@ -131,7 +135,7 @@ def _advisor_plan(engine: BudgetEngine) -> dict[str, Any]:
         found = [s for s in bridge.get("steps", [])]
         levers = f" The bridge chart finds {fm(sum(s['amount'] for s in found))} a month." if found else ""
         add("This month", "Close the monthly gap first",
-            f"Spending was above income in {overspent} of the last {len(rows)} months, by {fm(-gap)} a month on average." + (f" {fm(withdrawn)} came out of investments in that time." if withdrawn > 0 else ""),
+            f"Spending was above income in {overspent} of the last {len(rows)} months, by {fm(-gap)} a month on average." + (f" One-time purchases made {fm(once)} of that." if once > scaled(1000) else "") + (f" {fm(withdrawn)} came out of investments in that time." if withdrawn > 0 else ""),
             f"Agree one number with yourself: total spending of {fm(statistics.median(c['income'] for c in rows))} a month, the same as your usual income.{levers}", -gap)
     if lending.get("available") and lending["outstanding"] > scaled(50000):
         big = lending["people"][0]
@@ -158,7 +162,7 @@ def _advisor_plan(engine: BudgetEngine) -> dict[str, Any]:
         unknown = next((a for a in emis["active"] if not a["latest_end"]), None)
         if unknown:
             add("This month", f"Get the real numbers for {unknown['loan']}", f"It is your largest EMI ({fm(unknown['emi'])} a month), and neither its amount nor its tenure is known here.",
-                "Take the tenure and the interest rate from the loan letter and enter them in the Loan Tracker on the Loans page. If a cheaper rate is available, compare the total cost including fees before switching.", 0, "High")
+                "Take the tenure and the interest rate from the loan letter and enter them in Settings, under Loans. If a cheaper rate is available, compare the total cost including fees before switching.", 0, "High")
     if sinking["available"]:
         names = ", ".join([i["category"] for i in sinking["items"] if not matches_any(i["category"], engine.profile.quiet_topics)][:3])
         add("Next 3 months", "Turn surprises into a monthly amount", f"Occasional big costs such as {names} averaged {fm(sinking['per_month'])} a month over two years. They feel like surprises but happen every year.",
@@ -193,7 +197,7 @@ Note = tuple[str, str]
 def build_panel_notes(engine: BudgetEngine, year: int | None, month: int | None, account: str | None, exclude_transfers: bool, exclude_loans: bool, only: frozenset[str] | None = None) -> dict[str, dict[str, Any]]:
     """Notes for every panel, or only for the panels with these ids: a page needs a tenth of the time of the whole report."""
     acc = None if account in (None, "ALL") else account
-    return engine.memo(("notes", year, month, acc, exclude_transfers, exclude_loans, only, str(engine.profile.goal)), lambda: _PanelNotes(engine, year, month, acc, exclude_transfers, exclude_loans).build(only))
+    return engine.memo(("notes", year, month, acc, exclude_transfers, exclude_loans, only, str(engine.profile.goal), str(engine.profile.cut_limits)), lambda: _PanelNotes(engine, year, month, acc, exclude_transfers, exclude_loans).build(only))
 
 
 class _PanelNotes(PanelDetails, SeparationNotes, InvestingNotes, EconomicsNotes, GoalNotes, Solutions):
@@ -774,9 +778,9 @@ class _PanelNotes(PanelDetails, SeparationNotes, InvestingNotes, EconomicsNotes,
             return None
         warned, open_ = next((x for x in o["active"] if x["warning"]), None), [x for x in o["active"] if x["source"] != "you"]
         if warned:
-            return f"{warned['loan']}: {warned['warning']}", "Correct the figures below, because every plan in this app depends on them."
+            return f"{warned['loan']}: {warned['warning']}", "Correct the figures in Settings, under Loans, because every plan in this app depends on them."
         if open_:
-            return f"{len(open_)} of {len(o['active'])} loans have no terms from you yet. The largest is {open_[0]['loan']} with {self.fm(open_[0]['emi'])} a month.", "Take the total tenure, the first EMI, and the interest from the loan letter and enter them below. It takes five minutes and makes every plan more exact."
+            return f"{len(open_)} of {len(o['active'])} loans have no terms from you yet. The largest is {open_[0]['loan']} with {self.fm(open_[0]['emi'])} a month.", "Take the total tenure, the first EMI, and the interest from the loan letter and enter them in Settings, under Loans. It takes five minutes and makes every plan more exact."
         soon = min(o["active"], key=lambda x: x["latest_end"] or "9999")
         return f"{soon['loan']} ends first, around {ym_label(soon['latest_end'])}, and frees {self.fm(soon['emi'])} a month." if soon["latest_end"] else "No loan has a known end.", "Decide today where that EMI goes afterwards."
 
@@ -785,7 +789,7 @@ class _PanelNotes(PanelDetails, SeparationNotes, InvestingNotes, EconomicsNotes,
         if not o.get("available"):
             return None
         done = o["finished"][0] if o["finished"] else None
-        return (f"{done['loan']} finished in {ym_label(done['last'][:7])}, which freed {self.fm(done['emi'])} a month." if done else "No EMI finished in the past year."), "Compare the balance with your lender's statement once a year." if all(x["source"] == "you" for x in o["active"]) else "Enter the tenure of every loan in the Loan Tracker. Until then, some end dates are estimates."
+        return (f"{done['loan']} finished in {ym_label(done['last'][:7])}, which freed {self.fm(done['emi'])} a month." if done else "No EMI finished in the past year."), "Compare the balance with your lender's statement once a year." if all(x["source"] == "you" for x in o["active"]) else "Enter the tenure of every loan in Settings, under Loans. Until then, some end dates are estimates."
 
     def n_chart_lending(self) -> Note | None:
         x = build_lending_outlook(self.e)
@@ -822,14 +826,14 @@ class _PanelNotes(PanelDetails, SeparationNotes, InvestingNotes, EconomicsNotes,
         if not s:
             return None
         top = max(s, key=lambda x: x["amount"])
-        return f"{top['member']} received {self.pct(top['amount'], sum(x['amount'] for x in s))} of family support in {self.where}.", "Fair does not mean equal. Ask whether anyone needs something other than money from you."
+        return f"{self.e.profile.label_of(top['member'])} received {self.pct(top['amount'], sum(x['amount'] for x in s))} of family support in {self.where}.", "Fair does not mean equal. Ask whether anyone needs something other than money from you."
 
     def _primary(self) -> str:
-        return self.family()["primary_member"]
+        return self.e.profile.in_words(self.family()["primary_member"])
 
     def n_chart_fam_focus_cats(self) -> Note | None:
         c = self.family()["primary_categories"]
-        return (f"{c[0]['category']} is the main form of support for {self._primary()} in {self.where}.", "Choose what to keep, not only what to cut.") if c else (f"No support is recorded for {self._primary()} in {self.where}.", "To focus these panels on someone else, change the primary member in your profile.")
+        return (f"{c[0]['category']} is the main form of support for {self._primary()} in {self.where}.", "Choose what to keep, not only what to cut.") if c else (f"No support is recorded for {self._primary()} in {self.where}.", "To focus these panels on someone else, choose another main person in Settings, under You and Your Family.")
 
     def n_chart_fam_focus_descs(self) -> Note | None:
         c = self.family()["primary_descriptions"]
@@ -870,7 +874,7 @@ class _PanelNotes(PanelDetails, SeparationNotes, InvestingNotes, EconomicsNotes,
         o = build_family_outlook(self.e)
         if not o.get("available"):
             return None
-        steady = [m["name"] for m in o["members"] if m["months"] and m["months"] >= o["window"] - 1]
+        steady = [self.e.profile.in_words(m["name"]) for m in o["members"] if m["months"] and m["months"] >= o["window"] - 1]
         return (f"You supported {', '.join(steady[:-1]) + ' and ' + steady[-1] if len(steady) > 1 else ''.join(steady)} in almost every one of the last {o['window']} months." if steady else "Support came in bursts rather than every month."), "Steady small support often means more than rare large help. Add a visit or a call to the same rhythm."
 
     def n_chart_care_outlook(self) -> Note | None:
@@ -923,7 +927,7 @@ class _PanelNotes(PanelDetails, SeparationNotes, InvestingNotes, EconomicsNotes,
             return None
         a = p["alignment"]
         if not a:
-            return "You have not yet told the app which three values matter most to you.", "Choose three on this page in the app. It then compares what you intend with what you fund."
+            return "You have not yet told the app which three values matter most to you.", "Choose three in Settings, under You and Your Family. It then compares what you intend with what you fund."
         return f"Your money matches the values you chose {a['score']}%.", f"The widest gap is {a['gap_value']}. Give it one small, regular amount or one hour a week."
 
     def n_chart_life_river(self) -> Note | None:

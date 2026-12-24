@@ -1,58 +1,5 @@
-/* Loan terms: one form for tenure, first EMI, rate, amount, and balance. It is shown on Loans, Goal Planner, and Data & Setup. */
+/* Loan Tracker chart. The terms are entered in Settings (settings_tab.js). */
 const LOAN = { paid: "#10b981", open: "#f43f5e", gap: "#f59e0b", unknown: "#64748b", ink: "#cbd5e1", soft: "#94a3b8" };
-
-window.loanTermsForm = function loanTermsForm(boxId, loans, afterSave) {
-  const box = document.getElementById(boxId);
-  if (!loans.length) { box.innerHTML = '<span class="card-hint">No running EMI was found.</span>'; return; }
-  const v = (x, k) => x.terms[k] ?? "";
-  const hint = (x, k) => ({ tenure: x.tenure ?? "", rate: x.rate, amount: "", left: x.left === null ? "" : Math.round(x.left) }[k]);
-  box.innerHTML = loans.map((x, i) => {
-    const [year, month] = (x.terms.first_emi || "").split("-"), [autoYear, autoMonth] = x.first_emi.split("-");
-    return `<div class="loan-row" data-i="${i}"><span class="goal-loan">${escapeHtml(x.loan)} · ${fmtINR(x.emi)} a month</span>
-      <label>Total tenure<span class="goal-two"><input type="number" min="1" max="480" step="1" data-k="tenure" value="${v(x, "tenure")}" placeholder="${hint(x, "tenure") || "?"}"><select data-k="unit" aria-label="Unit of the tenure"><option value="1">months</option><option value="12">years</option></select></span></label>
-      <label>First EMI<span class="goal-two"><select data-k="month" aria-label="Month of the first EMI"><option value="">${MONTH_NAMES[Number(autoMonth)]}?</option>${MONTH_NAMES.slice(1).map((m, k) => `<option value="${k + 1}"${Number(month) === k + 1 ? " selected" : ""}>${m}</option>`).join("")}</select><input type="number" min="1990" max="2100" step="1" data-k="year" value="${year || ""}" placeholder="${autoYear}" aria-label="Year of the first EMI"></span></label>
-      <label>Interest per year %<input type="number" min="0" max="60" step="0.05" data-k="rate" value="${v(x, "rate")}" placeholder="${hint(x, "rate")}${x.rate_source === "assumed" ? "?" : ""}"></label>
-      <label>Amount borrowed<input type="number" min="0" step="any" data-k="amount" value="${v(x, "amount")}" placeholder="optional"></label>
-      <label>Still owed today<input type="number" min="0" step="any" data-k="left" value="${v(x, "left")}" placeholder="${hint(x, "left") || "optional"}"></label>
-      <button type="button" class="btn" data-act="save">Save</button>${Object.keys(x.terms).length ? '<button type="button" class="btn btn-ghost" data-act="clear">Clear</button>' : ""}
-      <span class="goal-msg" role="status">${escapeHtml(x.warning || "")}</span></div>`;
-  }).join("");
-  box.querySelectorAll(".loan-row").forEach((row) => {
-    const x = loans[Number(row.dataset.i)], field = (k) => row.querySelector(`[data-k="${k}"]`), num = (k) => (field(k).value === "" ? null : Number(field(k).value));
-    row.querySelector(".goal-msg").classList.toggle("err", Boolean(x.warning));
-    const send = async (terms, btn) => {
-      const msg = row.querySelector(".goal-msg");
-      btn.disabled = true;
-      msg.classList.remove("err");
-      msg.textContent = "Saving, every page follows…";
-      try {
-        const res = await fetch("/api/loans/terms", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ loan: x.loan, terms }) });
-        if (!res.ok) throw new Error(await readError(res));
-        applyMetaState((await res.json()).meta);
-        await afterSave();
-      } catch (err) {
-        msg.classList.add("err");
-        msg.textContent = err.message;
-        btn.disabled = false;
-      }
-    };
-    row.querySelector('[data-act="save"]').addEventListener("click", (e) => {
-      const terms = { tenure: num("tenure") === null ? null : Math.round(num("tenure") * Number(field("unit").value)), rate: num("rate"), amount: num("amount"), left: num("left") };
-      const month = num("month"), year = num("year");
-      if ((month === null) !== (year === null)) {
-        row.querySelector(".goal-msg").classList.add("err");
-        row.querySelector(".goal-msg").textContent = "Choose the month and the year of the first EMI, or leave both empty.";
-        return;
-      }
-      if (month) terms.first_emi = `${year}-${String(month).padStart(2, "0")}`;
-      // A balance belongs to the month in which it was entered; an unchanged one keeps its month.
-      if (terms.left !== null && terms.left === x.terms.left) terms.left_on = x.terms.left_on;
-      send(Object.fromEntries(Object.entries(terms).filter(([, value]) => value !== null && value !== undefined)), e.target);
-    });
-    row.querySelector('[data-act="clear"]')?.addEventListener("click", (e) => send({}, e.target));
-    row.querySelectorAll("input").forEach((el) => el.addEventListener("keydown", (e) => { if (e.key === "Enter") row.querySelector('[data-act="save"]').click(); }));
-  });
-};
 
 /* Loan Tracker: from the first EMI to the last one, with today as a line. */
 window.drawLoanTracker = function drawLoanTracker(loans, asOf) {

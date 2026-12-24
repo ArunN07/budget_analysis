@@ -14,24 +14,25 @@ from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any
 
 from app.analytics import BudgetEngine
-from app.loans import ASSUMED_LOAN_RATE, add_months, month_label, months_between
+from app.assets import build_asset_loans
+from app.loans import add_months, month_label, months_between
 from app.people import build_people
 from app.predictive import build_emi_outlook
 from app.profile import GOAL_DEFAULTS, matches_any
+from app.recurring import ONE_TIME, build_one_time
+from app.rules import cut_key
 
 if TYPE_CHECKING:
     from app.advisor import Note
 
 MAX_YEARS = 40
-# Group -> (smallest and largest possible cut in %, how far the plan must be pushed before this group is touched).
-CUT_RULES: dict[str, tuple[float, float, float]] = {
-    "Luxury": (30, 70, 0.0), "Wants": (20, 50, 0.15), "Faith and giving": (10, 40, 0.35), "Needs": (5, 25, 0.45), "Family support": (0, 15, 0.55),
-}
+# How far the plan must be pushed before a group is touched. The smallest and largest cuts are rules (app/rules.py).
+CUT_ORDER = {"Luxury": 0.0, "One-time": 0.05, "Wants": 0.15, "Faith and giving": 0.35, "Needs": 0.45, "Family support": 0.55}
 
 
 def goal_settings(engine: BudgetEngine) -> dict[str, Any]:
     """The saved goal, or a starting point that the user can change."""
-    return {**GOAL_DEFAULTS, "target": round(engine.profile.scaled(GOAL_DEFAULTS["target"])), "limits": {}, **engine.profile.goal}
+    return {**GOAL_DEFAULTS, "target": round(engine.profile.scaled(GOAL_DEFAULTS["target"])), **engine.profile.goal, "limits": engine.profile.cut_limits}
 
 
 def build_goal(engine: BudgetEngine) -> dict[str, Any]:
@@ -41,11 +42,14 @@ def build_goal(engine: BudgetEngine) -> dict[str, Any]:
 
 # ---------- what can be cut ----------
 def _facts(engine: BudgetEngine) -> dict[str, Any]:
-    return engine.memo("goal_facts", lambda: _read_facts(engine))
+    return engine.memo(("goal_facts", engine.profile.goal.get("one_time_year")), lambda: _read_facts(engine))
 
 
 def _read_facts(engine: BudgetEngine) -> dict[str, Any]:
-    """Monthly cost of every category, its contracts, and the lowest level of a whole year in the last four."""
+    """Monthly cost of every category, its contracts, and the lowest level of a whole year in the last four.
+
+    One-time purchases are not a monthly cost of their category. Together they get one row: what they usually cost in a year.
+    """
     profile, done = engine.profile, engine.complete_months()
     recent, window = done[-12:], done[-48:]
     at = {m: i for i, m in enumerate(window)}
@@ -58,6 +62,9 @@ def _read_facts(engine: BudgetEngine) -> dict[str, Any]:
             continue
         if t.ym in recent:
             income += t.earned
+        if t.once:
+            continue
+        if t.ym in recent:
             count[t.category] += t.spend > 0
             times[(t.category, t.counterparty)] += t.spend > 0
         if t.spend:
@@ -101,6 +108,11 @@ def _read_facts(engine: BudgetEngine) -> dict[str, Any]:
         rows.append({
             "category": cat, "pillar": pillar, "group": group, "now": now, "fixed": min(now, fixed), "contracts": contracts, "keep_why": why, "lowest": lowest, "payments": count[cat] / 12,
         })
+    pot, asked = build_one_time(engine), engine.profile.goal.get("one_time_year")
+    yearly = pot["usual_year"] if asked is None else asked
+    if yearly > 0:
+        lowest = {"monthly": pot["lowest_year"] / 12, "ym": done[-1], "months_ago": 0} if asked is None and len(pot["years"]) > 1 else None
+        rows.append({"category": ONE_TIME, "pillar": "Wants", "group": "One-time", "now": yearly / 12, "fixed": 0.0, "contracts": [], "keep_why": None, "lowest": lowest, "payments": 0.0})
     rows.sort(key=lambda r: -r["now"])
     plans = [{"person": p["person"], "monthly": p["plan"]["monthly"], "months": p["plan"]["months_left"]} for p in build_people(engine)["people"] if p["plan"]]
     totals = engine.net_worth_totals()
@@ -111,7 +123,7 @@ def _read_facts(engine: BudgetEngine) -> dict[str, Any]:
     span = min(5, len(done) // 12 - 1)  # Yearly growth of income over up to five years, as a hint for the form.
     then = sum(earned[m] for m in done[-12 * (span + 1):-12 * span]) if span >= 1 else 0.0
     growth = round(((income / then) ** (1 / span) - 1) * 100, 1) if then > 0 and income > 0 else None
-    return {"months": done, "income": income / max(1, len(recent)), "growth": growth, "growth_years": span, "rows": rows, "invested": invested, "people": plans, "cash": max(0.0, totals["assets"]), "card": max(0.0, -totals["liabilities"])}
+    return {"months": done, "income": income / max(1, len(recent)), "one_time": {"usual_year": pot["usual_year"], "last_12m": pot["last_12m"], "share": pot["share"], "own": asked is not None}, "growth": growth, "growth_years": span, "rows": rows, "invested": invested, "people": plans, "cash": max(0.0, totals["assets"]), "card": max(0.0, -totals["liabilities"])}
 
 
 class _Planner:
@@ -132,7 +144,7 @@ class _Planner:
             if limit is not None:
                 most, why = float(limit), "Your own limit." if limit else "You chose to keep it."
             elif not why:
-                low, high, _ = CUT_RULES[r["group"]]
+                low, high = (self.e.profile.rule(cut_key(r["group"], end)) for end in ("low", "high"))
                 most, why = low, f"The usual room for {r['group'].lower()}."
                 if r["lowest"] and flexible > 0:
                     level = r["lowest"]["monthly"] * price ** (r["lowest"]["months_ago"] / 12 + 0.5)
@@ -142,6 +154,12 @@ class _Planner:
                         why = f"You lived on {self.fm(r['lowest']['monthly'] + r['fixed'])} a month in the year to {month_label(r['lowest']['ym'])}" + ("." if seen <= high else f"; the plan takes at most {high:.0f}%.")
                     else:
                         why = f"You have not lived on much less in four years, so only a small cut of {low:.0f}% is planned." if low else "You have not lived on less in four years."
+                if r["category"] == ONE_TIME:
+                    why = f"Your cheapest of the last years had {self.fm(r['lowest']['monthly'] * 12)} of them." if r["lowest"] else "What does not come back can wait or be left out."
+                    # Whoever wants less of a category also wants fewer one-time purchases of it.
+                    asked = sum(part * limits[c] for c, part in self.f["one_time"]["share"].items() if c in limits)
+                    if asked > most:
+                        most, why = asked, "Your own limits count here too: " + ", ".join(c for c in self.f["one_time"]["share"] if limits.get(c))[:80] + "."
             base = r["now"] if limit is not None else flexible
             out.append({**r, "flexible": base, "most_pct": most, "most": base * most / 100, "why": why, "keep": most <= 0, "own_limit": limit})
         return out
@@ -161,7 +179,7 @@ class _Planner:
         """Month by month: income minus costs minus EMIs goes into the pot, which grows. saved: monthly cut in today's money."""
         g = self.g
         r = (1 + (g["return_pct"] if rate is None else rate) / 100) ** (1 / 12) - 1
-        borrowed = ASSUMED_LOAN_RATE / 1200  # Money that is missing has to come from somewhere, and that costs interest.
+        borrowed = self.e.profile.rule("loan_rate_pct") / 1200  # Money that is missing has to come from somewhere, and that costs interest.
         up, cost = 1 + g["income_growth_pct"] / 100, 1 + g["price_rise_pct"] / 100
         pot, put, interest = g["start"] - max(0.0, self.f["card"] - self.f["cash"]), 0.0, 0.0
         loans = [dict(x) for x in self.loans]
@@ -198,14 +216,14 @@ class _Planner:
             put += spare
             points.append(pot)
             monthly.append(flow)
-        return {"points": points, "monthly": monthly, "final": points[-1], "put": put, "ended": ended, "interest": interest}
+        return {"points": points, "monthly": monthly, "final": points[-1], "put": put, "ended": ended, "interest": interest, "left": {x["loan"]: x["left"] or 0.0 for x in loans}}
 
     def _saved(self, push: float) -> float:
         return sum(self._part(c, push) * c["most"] for c in self.cuts)
 
     @staticmethod
     def _part(c: dict[str, Any], push: float) -> float:
-        begin = CUT_RULES[c["group"]][2] if c["group"] in CUT_RULES else 0.5
+        begin = CUT_ORDER.get(c["group"], 0.5)
         return max(0.0, min(1.0, (push - begin) / (1 - begin)))
 
     def _solve(self, reach: Callable[[float], float], goal: float, low: float, high: float) -> float | None:
@@ -252,7 +270,7 @@ class _Planner:
             "flow_now": round(today["monthly"][0], 2), "saved": round(saved, 2), "most_saved": round(most, 2), "flow_plan": round(plan["monthly"][0], 2), "flow_most": round(best["monthly"][0], 2), "average_plan": round(plan["put"] / n, 2),
             "final": round(plan["final"], 2), "final_low": round(worst["final"], 2), "final_high": round(lucky["final"], 2), "final_today": round(today["final"], 2), "final_most": round(best["final"], 2), "slow_raise": slow, "final_slow": round(weaker, 2), "returns": [low, g["return_pct"], high], "put": round(plan["put"], 2),
             "path": [{"ym": m, "today": round(today["points"][i], 2), "plan": round(plan["points"][i], 2), "low": round(worst["points"][i], 2), "high": round(lucky["points"][i], 2), "most": round(best["points"][i], 2)} for i, m in enumerate(months) if (i + 1) % 3 == 0 or i == 0 or i == n - 1],
-            "reached": next((m for i, m in enumerate(months) if plan["points"][i] >= goal), None), "cash": round(f["cash"], 2), "card": round(f["card"], 2), "living": round(self.living, 2), "cuts": cuts,
+            "reached": next((m for i, m in enumerate(months) if plan["points"][i] >= goal), None), "cash": round(f["cash"], 2), "card": round(f["card"], 2), "living": round(self.living, 2), "one_time": f["one_time"], "assets": self._assets(plan), "cuts": cuts,
             "groups": self._groups(cuts), "people": f["people"] if g["count_people"] else [], "emi_now": round(sum(x["emi"] for x in self.loans), 2),
         }
         out["loans"] = self._loan_rows(plan)
@@ -294,6 +312,15 @@ class _Planner:
             "loan": x["loan"], "emi": x["emi"], "left": None if x["left"] is None else round(x["left"], 2), "rate": x["rate"], "source": x["source"], "tenure": x["tenure"], "made": x["made"], "to_go": x["to_go"],
             "end": plan["ended"].get(x["loan"]), "months_free": (self.years * 12 - months_between(self.start, plan["ended"][x["loan"]]) - 1) if x["loan"] in plan["ended"] else 0,
         } for x in self.loans]
+
+    def _assets(self, plan: dict[str, Any]) -> list[dict[str, Any]]:
+        """What the EMIs of the plan build besides the savings: the part of a property that is paid off by the end."""
+        out = []
+        for name, a in build_asset_loans(self.e).items():
+            now = sum(x["left"] or 0.0 for x in self.loans if x["loan"] in a["loans"])
+            if a["known"] and now > 0:
+                out.append({"asset": name, "left_now": round(now, 2), "left_end": round(sum(plan["left"].get(x, 0.0) for x in a["loans"]), 2), "builds": round(a["builds"], 2)})
+        return out
 
     def _bridge(self, d: dict[str, Any], plan: dict[str, Any]) -> list[dict[str, Any]]:
         """From what is left today to the monthly saving, in today's money."""
@@ -389,7 +416,7 @@ class _Planner:
         unknown = next((x for x in d["loans"] if x["left"] is None), None)
         if unknown:
             add("This month", f"Get the numbers of {unknown['loan']}", f"It takes {fm(unknown['emi'])} a month. Its balance is not in your records, so the plan pays it for all {self.years} years.",
-                "Take the total tenure and the interest rate from the loan letter and enter them under Your Loans on the Way. If it ends sooner, the plan gets easier at once.")
+                "Take the total tenure and the interest rate from the loan letter and enter them in Settings, under Loans. If it ends sooner, the plan gets easier at once.")
         lf = d["loans_first"]
         if lf and abs(lf["difference"]) > 0.01 * d["goal_amount"]:
             better = "Pay loans early" if lf["difference"] > 0 else "Invest instead of paying loans early"
@@ -401,14 +428,14 @@ class _Planner:
             add("Always", f"Send the instalments of {p['person']} to the goal", f"{fm(p['monthly'])} a month for about {p['months']} more months is part of the plan.", "Move each one on the day it arrives, and lend nothing new until the goal is reached.")
         if self.g["income_growth_pct"] - d["slow_raise"] >= 1 and d["final_slow"] < 0.95 * d["goal_amount"]:
             add("Next 12 months", "Do not let a small raise break the plan", f"The plan counts on {self.g['income_growth_pct']:g}% more income every year. With {d['slow_raise']:g}% it ends at {fm(max(0, d['final_slow']))}.",
-                "Send every raise and bonus to the goal first. If a raise is smaller than planned, enter it above and see what has to change.")
+                "Send every raise and bonus to the goal first. If a raise is smaller than planned, enter it in Settings and see what has to change.")
         if self.years <= 3:
             add("Always", "Keep this money safe", f"{self.years} year{'s are' if self.years > 1 else ' is'} too short to wait out a bad market.", "Use deposits or something similar, and plan with their return instead of a market return.")
         else:
             add("Always", "Let it grow, then protect it", f"The result lies between {fm(d['final_low'])} at {d['returns'][0]:g}% and {fm(d['final_high'])} at {d['returns'][2]:g}%.", f"Accept ups and downs until about {month_label(add_months(d['end'], -30))}. Then move the money step by step into something safe.")
         if not d["reachable"]:
             way = next((w for w in d["ways"] if w["key"] == "time" and w["value"]), None)
-            add("This month", "Choose what gives way", f"With every possible cut you reach {fm(d['final_most'])} of {fm(d['goal_amount'])}.", (way["text"] + " " if way else "") + "Change the years, the target, or the limits above until the plan is one you believe in.")
+            add("This month", "Choose what gives way", f"With every possible cut you reach {fm(d['final_most'])} of {fm(d['goal_amount'])}.", (way["text"] + " " if way else "") + "Change the years, the target, or the limits in Settings until the plan is one you believe in.")
         order = {k: i for i, k in enumerate(("This week", "This month", "Next 3 months", "Next 12 months", "Always"))}
         return sorted(steps, key=lambda s: order[s["when"]])
 
@@ -437,7 +464,7 @@ class _Planner:
         ends = sorted((x for x in d["loans"] if x["end"]), key=lambda x: x["end"])
         say("loans", bool(ends), "; ".join(f"{x['loan']} ends around {month_label(x['end'])} and adds {fm(x['emi'])} a month" for x in ends) + "." if ends else "")
         unknown = [x for x in d["loans"] if x["left"] is None]
-        say("loans", bool(unknown), f"Enter the tenure of {unknown[0]['loan']} in the Loan Tracker below. It takes {fm(unknown[0]['emi'])} a month, and the plan has to assume that it never ends." if unknown else "")
+        say("loans", bool(unknown), f"Enter the tenure of {unknown[0]['loan']} in Settings, under Loans. It takes {fm(unknown[0]['emi'])} a month, and the plan has to assume that it never ends." if unknown else "")
         say("loans", bool(d["people"]), f"New loans to people come straight out of the goal: {fm(self.e.profile.scaled(100000))} lent today is {fm(self.e.profile.scaled(100000) * (1 + self.g['return_pct'] / 100) ** self.years)} missing at the end.")
         say("proscons", bool(cuts), f"Start with {cuts[0]['category']}: {cuts[0]['how']}" if cuts else "")
         say("coach", bool(d["steps"]), f"Your next step: {d['steps'][0]['title']}. {d['steps'][0]['do']}" if d["steps"] else "")
@@ -445,7 +472,7 @@ class _Planner:
         kept, less = sum(c["new"] for c in family), sum(c["cut"] for c in family)
         say("family", bool(family), f"Family support stays at {fm(kept)} a month" + (f", {fm(less)} less than now. Agree on it together before you change it." if less >= 1 else " and is not cut."))
         giving = [c for c in d["cuts"] if c["group"] == "Faith and giving"]
-        say("eq", bool(giving), f"The plan keeps {fm(sum(c['new'] for c in giving))} a month for faith and giving" + (f" and takes {fm(sum(c['cut'] for c in giving))}. If that hurts, protect it in the table and let another category give more." if sum(c["cut"] for c in giving) >= 1 else "."))
+        say("eq", bool(giving), f"The plan keeps {fm(sum(c['new'] for c in giving))} a month for faith and giving" + (f" and takes {fm(sum(c['cut'] for c in giving))}. If that hurts, protect it in Settings, under Categories, and let another category give more." if sum(c["cut"] for c in giving) >= 1 else "."))
         say("investing", d["flow_plan"] > 0.5, f"Invest {fm(d['flow_plan'])} a month at the start. At {self.g['return_pct']:g}% a year, {fm(d['put'])} paid in grows to {fm(d['final'])} by {month_label(d['end'])}.")
         say("investing", d["flow_plan"] <= 0.5 and bool(ends), f"There is nothing left to invest yet. Start with the EMI of {ends[0]['loan']} ({fm(ends[0]['emi'])}) after {month_label(ends[0]['end'])}." if ends else "")
         say("investing", d["flow_plan"] <= 0.5 and not ends, "There is nothing left to invest yet. Follow the cuts on the Goal Planner first.")
@@ -465,11 +492,14 @@ def build_goal_payees(engine: BudgetEngine, category: str) -> dict[str, Any]:
     row = next((c for c in d.get("cuts", []) if c["category"] == category), None)
     if row is None:
         return {"rows": []}
+    if category == ONE_TIME:  # Each purchase with its full price, because a monthly share of it would mean nothing.
+        rows = [{"payee": f"{e['what']} ({e['category']})", "now": e["amount"], "cut": 0.0, "payments": e["payments"], "fixed": False, "date": e["date"], "real": e["category"], "what": e["what"]} for e in sorted(build_one_time(engine)["events"], key=lambda e: -e["amount"])[:15]]
+        return {"rows": rows, "others": 0.0, "category": category, "one_time": True}
     recent = set(engine.complete_months()[-12:])
     paid: Counter[str] = Counter()
     n: Counter[str] = Counter()
     for t in engine.transactions:
-        if t.category == category and t.ym in recent and t.spend > 0:
+        if t.category == category and t.ym in recent and t.spend > 0 and not t.once:
             paid[t.counterparty] += t.spend
             n[t.counterparty] += 1
     fixed = set(row["contracts"]) if row["own_limit"] is None else set()
@@ -496,7 +526,7 @@ class GoalNotes:
             return None
         years = d["goal"]["years"]
         if d["reachable"]:
-            return f"{self.fm(d['goal_amount'])} in {years} years is possible if you spend {self.fm(d['saved'])} a month less than now." if d["saved"] >= 1 else f"Your habits of today are enough for {self.fm(d['goal_amount'])} in {years} years.", ("Follow the steps at the end of this page from the first one on." if d["is_set"] else "Press Use this goal on every page, then follow the steps at the end of this page.") + (" The cuts are a little larger than the target needs, because no month may end with new debt." if d["rule"] == "debt" else "")
+            return f"{self.fm(d['goal_amount'])} in {years} years is possible if you spend {self.fm(d['saved'])} a month less than now." if d["saved"] >= 1 else f"Your habits of today are enough for {self.fm(d['goal_amount'])} in {years} years.", ("Follow the steps at the end of this page from the first one on." if d["is_set"] else "Use this goal in Settings, then follow the steps at the end of this page.") + (" The cuts are a little larger than the target needs, because no month may end with new debt." if d["rule"] == "debt" else "")
         if not d["no_debt"]:
             return f"Even with every possible cut, some months would end with new debt of up to {self.fm(max(0, -d['flow_most']))}.", "Enter the real tenure of your loans, or speak with the lender about a longer term. Saving comes after that."
         return f"{self.fm(d['goal_amount'])} in {years} years is out of reach by cuts alone. The most you can expect is {self.fm(max(0, d['final_most']))}.", "Look at Other Ways to Reach It, and change the years or the target until the answer turns to yes."
@@ -554,7 +584,7 @@ class GoalNotes:
 
     def n_table_goal_cuts(self) -> Note | None:
         d = self._goal()
-        return d and (f"{sum(c['cut'] >= 1 for c in d['cuts'])} of {len(d['cuts'])} categories change.", "Enter 0 for anything you want to protect, or a higher limit where you can do more. The other categories then adjust by themselves.")
+        return d and (f"{sum(c['cut'] >= 1 for c in d['cuts'])} of {len(d['cuts'])} categories change.", "Enter your own limits in Settings, under Categories: 0 protects one, 100 ends it. The other categories then adjust by themselves.")
 
     def d_table_goal_cuts(self) -> str | None:
         d = self._goal()
@@ -592,7 +622,7 @@ class GoalNotes:
         if not d:
             return None
         w = {x["key"]: x for x in d["ways"]}
-        return w["time"]["text"], "A few more years usually hurt less than deeper cuts or more risk. Try it in the form above." if d["goal"]["years"] < 20 else "Look at income next: a side income or a raise goes to the goal in full."
+        return w["time"]["text"], "A few more years usually hurt less than deeper cuts or more risk. Try it in Settings, under Goal." if d["goal"]["years"] < 20 else "Look at income next: a side income or a raise goes to the goal in full."
 
     def d_goal_ways(self) -> str | None:
         d = self._goal()

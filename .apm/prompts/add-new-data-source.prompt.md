@@ -4,7 +4,7 @@ description: "Connect a new bank, app, or file format without touching the engin
 
 # Add a New Data Source or File Format
 
-1. **Decide what is new.** A file with other columns needs no code: use the Data & Setup page. A new file type needs a reader. A live connection needs a source.
+1. **Decide what is new.** A file with other columns needs no code: use the Settings page, under Data. A new file type needs a reader. A live connection needs a source.
 2. **File type (Sub-Agent: `backend-architect`):** add a class with `can_read(data)` and `read(data)` to `READERS` in `app/ingest/readers.py`. Return rows of text; the header row is found for you. Raise `ValueError` with a sentence the user can act on.
 3. **Live connection (Sub-Agent: `backend-architect`):**
    - Write a `LedgerSource` in `app/sources/<name>.py` with `id`, `label`, `kind`, `files`, `profile_path`, and `sync(full, progress)`.

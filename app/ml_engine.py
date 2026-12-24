@@ -381,7 +381,9 @@ def _build_diagnostics(
     wkend_amts: list[float] = []
 
     for t in txns:
-        if t.ym in r12_yms:
+        if t.once:
+            pass  # One purchase is not a habit that grows.
+        elif t.ym in r12_yms:
             cat_r12[t.category] += t.spend
         elif t.ym in p12_yms:
             cat_p12[t.category] += t.spend

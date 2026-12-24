@@ -65,9 +65,10 @@ from app.purpose import (
     build_values,
 )
 from app.jobs import BackgroundJob
-from app.profile import CURRENCY_PRESETS, FinanceProfile, clean_goal, clean_loan_terms
+from app.profile import CURRENCY_PRESETS, FinanceProfile, clean_goal
 from app.separation import build_separation
 from app.session import ActiveSourceStore, LedgerSession
+from app.settings_api import build_settings_router
 from app.setup_api import build_setup_router
 from app.sources import Syncable, default_registry
 from app.xlsx import build_xlsx
@@ -126,11 +127,6 @@ class ProfileUpdatePayload(BaseModel):
     pages_off: list[str] | None = None
 
 
-class LoanTermsPayload(BaseModel):
-    loan: str = Field(max_length=300)
-    terms: dict[str, Any]
-
-
 class TablePayload(BaseModel):
     title: str
     headers: list[str]
@@ -167,7 +163,7 @@ def _meta() -> dict[str, Any]:
     source = session.source
     return {
         **engine.get_metadata(), "can_export_pdf": _find_browser_exe() is not None, "data_version": f"{STARTED}-{engine.version}",
-        "source": {"id": source.id, "label": source.label, "can_sync": isinstance(source, Syncable)},
+        "source": {"id": source.id, "label": source.label, "can_sync": isinstance(source, Syncable)}, "labels": session.profile.labels,
     }
 
 
@@ -525,6 +521,9 @@ def api_save_goal(payload: dict[str, Any]) -> dict[str, Any]:
     if payload and not goal:
         raise HTTPException(status_code=400, detail="Enter a target above zero.")
     profile = FinanceProfile.from_dict(session.profile.to_dict())
+    limits = goal.pop("limits", {})
+    if "limits" in payload:
+        profile.cut_limits = limits
     profile.goal = goal
     session.save(profile, recompute=False)
     return build_goal(engine)
@@ -552,30 +551,6 @@ def api_family_outlook() -> dict[str, Any]:
 @app.get("/api/lending-emi")
 def api_lending_emi() -> dict[str, Any]:
     return {"lending": build_lending_outlook(engine), "emi": build_emi_outlook(engine)}
-
-
-@app.post("/api/loans/terms")
-def api_loan_terms(payload: LoanTermsPayload) -> dict[str, Any]:
-    """Tenure, first EMI, rate, amount, and balance of one loan. Empty terms return to the estimate."""
-    outlook = build_emi_outlook(engine)
-    loan = next((x for x in outlook["active"] if x["loan"] == payload.loan), None)
-    if loan is None:
-        raise HTTPException(status_code=400, detail="This loan has no running EMI.")
-    terms = clean_loan_terms({payload.loan: payload.terms}).get(payload.loan, {})
-    names = {"tenure": "The tenure must be 1 to 480 months.", "first_emi": "The month of the first EMI is not valid.", "rate": "The interest must be between 0 and 60%.", "amount": "The amount must be above zero.", "left": "The balance must be above zero."}
-    for key, text in names.items():
-        if payload.terms.get(key) not in (None, "") and key not in terms:
-            raise HTTPException(status_code=400, detail=text)
-    if terms.get("first_emi", "") > loan["last"][:7]:
-        raise HTTPException(status_code=400, detail="The first EMI cannot be later than the last one in your records.")
-    if "left" in terms:
-        terms.setdefault("left_on", outlook["as_of"])
-    else:
-        terms.pop("left_on", None)
-    profile = FinanceProfile.from_dict(session.profile.to_dict())
-    profile.loan_terms = {**{k: v for k, v in profile.loan_terms.items() if k != payload.loan}, **({payload.loan: terms} if terms else {})}
-    session.save(profile)
-    return {"meta": _meta(), "loans": build_emi_outlook(engine)["active"]}
 
 
 @app.get("/api/advisor-plan")
@@ -919,7 +894,7 @@ def api_sync(full: bool = Query(default=False)) -> dict[str, Any]:
     """Start a sync in the background. The page asks /api/sync/status until it is done."""
     source = session.source
     if not isinstance(source, Syncable):
-        raise HTTPException(status_code=400, detail=f"{source.label} has no live connection. Add a new file on the Data & Setup page instead.")
+        raise HTTPException(status_code=400, detail=f"{source.label} has no live connection. Add a new file in Settings instead.")
 
     def work(progress) -> dict[str, Any]:
         result = source.sync(full, progress)
@@ -983,6 +958,7 @@ def api_update_profile(payload: ProfileUpdatePayload) -> dict[str, Any]:
 
 
 app.include_router(build_setup_router(session, registry, uploads, _meta))
+app.include_router(build_settings_router(session, _meta, lambda: TABS))
 
 
 def main() -> None:

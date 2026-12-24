@@ -61,13 +61,13 @@ class LedgerSession:
             self._open(self.registry.get(self.source.id) or self.registry.default, None)
 
     def save(self, profile: FinanceProfile | None = None, recompute: bool = True) -> None:
-        """Store changed settings and recompute everything with them. recompute=False: the change does not touch the ledger."""
+        """Store changed settings and recompute everything with them. recompute=False: no figure outside the goal changes."""
         with self._lock:
             profile = profile or self.profile
             self.source.save_profile(profile)
             self.profile = profile
             if recompute:
-                self._open(self.source, self.profile)
+                self.engine.reclassify(self.profile)
             else:
                 self.engine.profile = self.profile
 

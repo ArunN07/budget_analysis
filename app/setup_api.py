@@ -1,4 +1,4 @@
-"""Data & Setup: choose a source, map a file to the final columns, and say what the categories mean."""
+"""Settings, first part: choose a source, map a file to the final columns, and say what the categories mean."""
 
 from __future__ import annotations
 
@@ -37,6 +37,7 @@ class CommitPayload(MappingPayload):
 class CategoryChoice(BaseModel):
     role: str = "auto"
     pillar: str = "auto"
+    limit: float | None = Field(default=None, ge=0, le=100)  # The largest cut in %; None leaves it to the plan.
 
 
 class CategoriesPayload(BaseModel):
@@ -56,7 +57,7 @@ def _categories(session: LedgerSession) -> list[dict[str, Any]]:
         c["last"] = t.date_str
     own = {k.strip().lower() for k in profile.category_overrides}
     for c in stats.values():
-        c.update({"paid": round(c["paid"], 2), "received": round(c["received"], 2), "role": profile.role_of(c["name"]), "pillar": profile.classify_pillar(c["name"]), "own_pillar": c["name"].strip().lower() in own})
+        c.update({"paid": round(c["paid"], 2), "received": round(c["received"], 2), "role": profile.role_of(c["name"]), "pillar": profile.classify_pillar(c["name"]), "own_pillar": c["name"].strip().lower() in own, "limit": profile.cut_limits.get(c["name"])})
     return sorted(stats.values(), key=lambda c: -(c["paid"] + c["received"]))
 
 
@@ -155,6 +156,9 @@ def build_setup_router(session: LedgerSession, registry: SourceRegistry, uploads
             profile.category_overrides = {k: v for k, v in profile.category_overrides.items() if k.strip().lower() != name.strip().lower()}
             if choice.pillar != "auto":
                 profile.category_overrides[name.strip()] = choice.pillar
+            profile.cut_limits.pop(name, None)
+            if choice.limit is not None:
+                profile.cut_limits[name] = choice.limit
         session.save(profile)
         return {"meta": meta()}
 
