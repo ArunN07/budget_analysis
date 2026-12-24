@@ -12,9 +12,9 @@
       document.documentElement.dataset.theme = t === "light" ? "light" : "dark";
     })();
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=20270120" />
-  <link id="css-print-screen" rel="stylesheet" media="print" href="/static/print_screen.css?v=20270120" />
-  <link rel="stylesheet" href="/static/print_report.css?v=20270120" />
+  <link rel="stylesheet" href="/static/styles.css?v=20270125" />
+  <link id="css-print-screen" rel="stylesheet" media="print" href="/static/print_screen.css?v=20270125" />
+  <link rel="stylesheet" href="/static/print_report.css?v=20270125" />
   <script>if (new URLSearchParams(location.search).get("print_mode") === "1") document.getElementById("css-print-screen").remove();</script>
   <script src="/static/vendor/d3.v7.min.js"></script>
   <script src="/static/vendor/d3-sankey.min.js"></script>
@@ -90,8 +90,8 @@
           </button>
           <div class="menu-divider"></div>
           <button id="btn-open-setup" class="menu-item">
-            <span>Data &amp; Setup</span>
-            <span class="menu-sub">Switch the source, upload a file, categories, people</span>
+            <span>Settings</span>
+            <span class="menu-sub">Data, goal, loans, categories, people, and rules on one page</span>
           </button>
         </div>
       </div>
@@ -126,8 +126,8 @@
       <button class="tab" data-tab="investing">Investment Review</button>
       <button class="tab" data-tab="separation">Life Since the Separation</button>
       <button class="tab" data-tab="gallery">D3 Gallery</button>
-      <div class="sidebar-group">Setup</div>
-      <button class="tab" data-tab="setup">Data &amp; Setup</button>
+      <div class="sidebar-group">Configuration</div>
+      <button class="tab" data-tab="setup">Settings</button>
     </nav>
   </aside>
 
@@ -836,7 +836,7 @@
           <div id="chart-loan-clusters" class="chart-box" style="min-height:320px;"></div>
         </div>
       </div>
-      <div class="card"><div class="card-header"><h2 class="card-title">Loan Tracker: EMIs Paid and Still to Go</h2><span class="card-hint">Enter the tenure from your loan letter once; every page uses it · click a loan to see its payments</span></div><div id="chart-loan-tracker" class="chart-box"></div><div id="loan-terms-form" class="purpose-picker goal-form"></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Loan Tracker: EMIs Paid and Still to Go</h2><span class="card-hint">Click a loan to see its payments</span><button type="button" class="set-link" data-settings="loans">Enter tenure and interest</button></div><div id="chart-loan-tracker" class="chart-box"></div></div>
       <div class="grid-2">
         <div class="card">
           <div class="card-header">
@@ -1194,14 +1194,14 @@
 
     <section id="tab-goal" class="tab-panel">
       <h2 class="print-section-title">Goal Planner</h2>
-      <div class="card"><div class="card-header"><h2 class="card-title">Your Goal: Can You Reach It?</h2><span class="card-hint">Change any value; every page follows</span></div><div id="goal-form" class="purpose-picker goal-form"></div><div id="goal-answer"></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Your Goal: Can You Reach It?</h2><span class="card-hint">From your records and your settings</span><button type="button" class="set-link" data-settings="goal">Change the goal</button></div><div id="goal-answer"></div></div>
       <div class="card kpi-card"><div class="card-header"><h2 class="card-title">Key Figures: Goal Planner</h2></div><div id="goal-kpis" class="kpi-grid"></div></div>
       <div class="card"><div class="card-header"><h2 class="card-title">Road to the Target</h2><span class="card-hint">Your money at the end of each quarter</span></div><div id="chart-goal-path" class="chart-box"></div></div>
       <div class="card"><div class="card-header"><h2 class="card-title">What to Cut and What to Keep</h2><span class="card-hint">Average month of the last year · click a category to see who gets the money</span></div><div id="goal-cuts-path" class="eco-path"></div><div id="chart-goal-cuts" class="chart-box"></div></div>
-      <div class="card"><div class="card-header"><h2 class="card-title">Your New Monthly Limits</h2><span class="card-hint">Enter your own limit in percent: 0 protects a category, 100 ends it</span></div><div class="table-wrap"><table id="table-goal-cuts"><thead><tr><th>Category</th><th class="num">Now</th><th class="num">New Limit</th><th class="num">Cut</th><th class="num">At Most %</th><th>Why This Limit</th><th>How</th></tr></thead><tbody></tbody></table></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Your New Monthly Limits</h2><span class="card-hint">0% protects a category, 100% ends it</span><button type="button" class="set-link" data-settings="categories">Set your own limits</button></div><div class="table-wrap"><table id="table-goal-cuts"><thead><tr><th>Category</th><th class="num">Now</th><th class="num">New Limit</th><th class="num">Cut</th><th class="num">At Most %</th><th>Why This Limit</th><th>How</th></tr></thead><tbody></tbody></table></div></div>
       <div class="card"><div class="card-header"><h2 class="card-title">Where the Monthly Saving Comes From</h2><span class="card-hint">In today's money · click a category to see its payments</span></div><div id="chart-goal-bridge" class="chart-box"></div></div>
       <div class="grid-2">
-        <div class="card"><div class="card-header"><h2 class="card-title">Your Loans on the Way</h2><span class="card-hint">Enter what your lender tells you; the plan follows</span></div><div id="chart-goal-loans" class="chart-box"></div><div id="goal-loan-form" class="purpose-picker goal-form"></div></div>
+        <div class="card"><div class="card-header"><h2 class="card-title">Your Loans on the Way</h2><span class="card-hint">What your lender told you, or an estimate</span><button type="button" class="set-link" data-settings="loans">Change loan terms</button></div><div id="chart-goal-loans" class="chart-box"></div></div>
         <div class="card"><div class="card-header"><h2 class="card-title">How Much Is Worth Giving Up</h2><span class="card-hint">Every step to the right costs more comfort</span></div><div id="chart-goal-frontier" class="chart-box"></div></div>
       </div>
       <div class="card"><div class="card-header"><h2 class="card-title">Years and Return: What Is Enough</h2><span class="card-hint">How much of the target you reach with this plan · click a square to use its years and return</span></div><div id="chart-goal-heat" class="chart-box"></div></div>
@@ -1281,6 +1281,7 @@
       <div class="card kpi-card"><div class="card-header"><h2 class="card-title">Key Figures: Investment Review</h2></div><div id="inv-kpis" class="kpi-grid"></div></div>
       <div class="card"><div class="card-header"><h2 class="card-title">An Honest Look at Your Investments</h2><span class="card-hint">Decisions are judged here, not you</span></div><div id="inv-verdict"></div></div>
       <div class="card"><div class="card-header"><h2 class="card-title">In and Out: Every Year of Investing</h2><span class="card-hint">Above the line: put in · below the line: taken out</span></div><div id="chart-inv-years" class="chart-box" style="min-height:340px;"></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">What Your EMIs Build</h2><span class="card-hint">Every EMI pays the bank and buys a part of the property · click one to see its EMIs</span><button type="button" class="set-link" data-settings="loans">Which loan bought what</button></div><div id="chart-inv-built" class="chart-box" style="min-height:220px;"></div></div>
       <div class="grid-2">
         <div class="card"><div class="card-header"><h2 class="card-title">Race Against a Deposit: Yearly Returns</h2><span class="card-hint">Only what can be measured</span></div><div id="chart-inv-returns" class="chart-box" style="min-height:340px;"></div></div>
         <div class="card"><div class="card-header"><h2 class="card-title">Where the Money Sits</h2><span class="card-hint">What is still inside, at what you paid or the value you entered</span></div><div id="chart-inv-mix" class="chart-box" style="min-height:340px;"></div></div>
@@ -1296,7 +1297,7 @@
         <div class="card"><div class="card-header"><h2 class="card-title">Investor Habit Rings</h2><span class="card-hint">A full ring is 100</span></div><div id="chart-inv-habits" class="chart-box" style="min-height:340px;"></div></div>
         <div class="card"><div class="card-header"><h2 class="card-title">Ten Years, Two Habits</h2><span class="card-hint">An illustration, not a promise</span></div><div id="chart-inv-path" class="chart-box" style="min-height:330px;"></div></div>
       </div>
-      <div class="card"><div class="card-header"><h2 class="card-title">Every Investment and Its Result</h2></div><div class="table-wrap"><table id="table-inv-holdings"><thead><tr><th>Investment</th><th class="num">Put in</th><th class="num">Came back</th><th class="num">Worth today</th><th class="num">Return a year</th><th class="num">Against a deposit</th><th>Status</th></tr></thead><tbody></tbody></table></div><div id="inv-values" class="purpose-picker"></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Every Investment and Its Result</h2><span class="card-hint">EMIs count as money you put in; what you still owe is taken off</span><button type="button" class="set-link" data-settings="investments">Enter today&#39;s values</button></div><div class="table-wrap"><table id="table-inv-holdings"><thead><tr><th>Investment</th><th class="num">You paid</th><th class="num">Came back</th><th class="num">Still owed</th><th class="num">Yours now</th><th class="num">Return a year</th><th class="num">Against a deposit</th><th>Status</th></tr></thead><tbody></tbody></table></div></div>
       <div class="card"><div class="card-header"><h2 class="card-title">Mistakes and How to Fix Them</h2></div><div class="table-wrap"><table id="table-inv-mistakes"><thead><tr><th>What happened</th><th>Weight</th><th>What your records show</th><th>What it costs</th><th>The rule from now on</th></tr></thead><tbody></tbody></table></div></div>
       <div class="card"><div class="card-header"><h2 class="card-title">Your Repair Plan</h2><span class="card-hint">In this order</span></div><div id="inv-steps"></div></div>
     </section>
@@ -1304,7 +1305,7 @@
     <section id="tab-separation" class="tab-panel">
       <div class="print-section-title">Life Since the Separation</div>
       <div class="card kpi-card"><div class="card-header"><h2 class="card-title">Key Figures: Life Since the Separation</h2></div><div id="sep-kpis" class="kpi-grid"></div></div>
-      <div class="card"><div class="card-header"><h2 class="card-title">Looking Back, Gently</h2><span class="card-hint">What changed, what held, and what to keep apart</span></div><div id="sep-letter"></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Looking Back, Gently</h2><span class="card-hint">What changed, what held, and what to keep apart</span><button type="button" class="set-link" data-settings="you">Date and person</button></div><div id="sep-letter"></div></div>
       <div class="card"><div class="card-header"><h2 class="card-title">Two Lives, One Line: Monthly Living Cost</h2><span class="card-hint">Without EMIs · click a month to see its payments</span></div><div id="chart-sep-line" class="chart-box" style="min-height:350px;"></div></div>
       <div class="grid-2">
         <div class="card"><div class="card-header"><h2 class="card-title">Where Life Moved: Spending by Area</h2><span class="card-hint">Monthly average before and after</span></div><div id="chart-sep-shift" class="chart-box" style="min-height:430px;"></div></div>
@@ -1385,6 +1386,8 @@
       </div>
     </section>
     <section id="tab-setup" class="tab-panel">
+      <nav id="set-nav" class="set-nav" role="tablist" aria-label="Parts of the settings"><button type="button" role="tab" data-set="data" aria-controls="set-data">Data</button><button type="button" role="tab" data-set="goal" aria-controls="set-goal">Goal</button><button type="button" role="tab" data-set="loans" aria-controls="set-loans">Loans</button><button type="button" role="tab" data-set="investments" aria-controls="set-investments">Investments</button><button type="button" role="tab" data-set="payments" aria-controls="set-payments">One-Time and Regular</button><button type="button" role="tab" data-set="categories" aria-controls="set-categories">Categories</button><button type="button" role="tab" data-set="you" aria-controls="set-you">You and Your Family</button><button type="button" role="tab" data-set="rules" aria-controls="set-rules">Rules and Words</button></nav>
+      <div id="set-data" class="set-page">
       <div class="setup-card">
         <h2>Where your data comes from</h2>
         <p class="card-hint">Every source is kept apart, with its own categories and people. Opening another one changes nothing in the rest.</p>
@@ -1415,13 +1418,6 @@
         </div>
         <div id="setup-load-msg" class="setup-msg" role="status"></div>
       </div>
-      <div class="setup-card">
-        <h2>What your categories mean</h2>
-        <p class="card-hint">Automatic is right for most of them. Correct what is wrong: transfers and personal loans are not spending, and the group decides between Needs, Wants, Luxury, and Savings.</p>
-        <div class="setup-fields"><input id="setup-cat-search" type="text" placeholder="Search a category" aria-label="Search a category" /><button type="button" id="setup-cats-save" class="btn" disabled>Save changes</button></div>
-        <div id="setup-cats-msg" class="setup-msg" role="status"></div>
-        <div class="table-wrap setup-table"><table><thead><tr><th>Category</th><th class="num">Paid</th><th class="num">Received</th><th class="num">Rows</th><th>Meaning</th><th>Group</th></tr></thead><tbody id="setup-cats"></tbody></table></div>
-      </div>
       <div class="setup-card" id="setup-accounts-card" hidden>
         <h2>Your accounts today</h2>
         <p class="card-hint">Enter what each account holds now. Use a negative number for what you owe on a card.</p>
@@ -1429,21 +1425,93 @@
         <div class="setup-fields"><button type="button" id="setup-accounts-save" class="btn">Save accounts</button></div>
         <div id="setup-accounts-msg" class="setup-msg" role="status"></div>
       </div>
+      </div>
+      <div id="set-goal" class="set-page" hidden>
       <div class="setup-card">
-        <h2>Your loans</h2>
-        <p class="card-hint">Total tenure, first EMI, and interest are in your loan letter. With them, every page knows when a loan ends and what is still owed. Leave a field empty to keep the estimate.</p>
-        <div id="setup-loans" class="goal-form"></div>
+        <h2>Your goal</h2>
+        <p class="card-hint">Every value can be changed. It is saved while you type, and the answer below follows.</p>
+        <div id="goal-form" class="purpose-picker goal-form"></div>
+        <div id="set-goal-answer"></div>
+      </div>
+      </div>
+      <div id="set-loans" class="set-page" hidden>
+      <div class="setup-card">
+        <h2>Loans that still run</h2>
+        <p class="card-hint">Tenure, first EMI, and interest are in your loan letter. Leave a field empty to keep the estimate. If the loan paid for something that lasts, choose it: then every EMI builds that investment.</p>
+        <div id="set-loan-rows"></div>
+      </div>
+      <div class="setup-card" id="set-earlier">
+        <h2>Earlier loans</h2>
+        <p class="card-hint">What did they pay for? Only things that still have a value belong here.</p>
+        <div class="table-wrap setup-table"><table><thead><tr><th>Loan</th><th>Paid for</th><th></th></tr></thead><tbody id="set-earlier-rows"></tbody></table></div>
+      </div>
+      </div>
+      <div id="set-investments" class="set-page" hidden>
+      <div class="setup-card">
+        <h2>What your investments are worth</h2>
+        <p class="card-hint">Enter the full price that you would get today. What you still owe on a loan is taken off for you. Without a value, the app counts what you paid.</p>
+        <div class="table-wrap setup-table"><table><thead><tr><th>Investment</th><th class="num">You paid</th><th class="num">Came back</th><th class="num">Still owed</th><th class="num">Worth today</th><th>Paid, but not received yet</th><th></th></tr></thead><tbody id="set-inv-rows"></tbody></table></div>
+      </div>
+      </div>
+      <div id="set-payments" class="set-page" hidden>
+      <div class="setup-card">
+        <h2>Large payments: one-time, or do they come back?</h2>
+        <p class="card-hint">A one-time purchase is not a monthly cost. The app decides from your records and says why. Correct what it got wrong; each change is saved at once.</p>
+        <div id="set-once-sum" class="card-hint"></div>
+        <div class="setup-fields"><input id="set-pay-search" type="text" placeholder="Search a purchase" aria-label="Search a purchase" /><label class="m-field"><span>Show</span><select id="set-pay-show"><option value="all">All large payments</option><option value="once">One-time only</option><option value="again">Coming back only</option><option value="mine">Only my corrections</option></select></label></div>
+        <div class="table-wrap setup-table"><table><thead><tr><th>Date</th><th>What</th><th class="num">Amount</th><th>Why</th><th>Counts as</th><th></th></tr></thead><tbody id="set-pay-rows"></tbody></table></div>
       </div>
       <div class="setup-card">
-        <h2>People, currency, and pages</h2>
-        <p class="card-hint">People are found by these words in the category, description, or payee.</p>
+        <h2>Regular bills</h2>
+        <p class="card-hint">Payments that came in a steady rhythm. The calendar and the fixed costs use them.</p>
+        <div class="table-wrap setup-table"><table><thead><tr><th>Bill</th><th>Rhythm</th><th class="num">Amount</th><th class="num">Seen</th><th>Is it regular?</th><th></th></tr></thead><tbody id="set-bill-rows"></tbody></table></div>
+      </div>
+      </div>
+      <div id="set-categories" class="set-page" hidden>
+      <div class="setup-card">
+        <h2>What your categories mean</h2>
+        <p class="card-hint">Automatic is right for most of them. Correct what is wrong: transfers and personal loans are not spending, and the group decides between Needs, Wants, Luxury, and Savings. The last column is your own limit for the goal: 0 protects a category, 100 ends it, and empty leaves it to the plan.</p>
+        <div class="setup-fields"><input id="setup-cat-search" type="text" placeholder="Search a category" aria-label="Search a category" /><button type="button" id="setup-cats-save" class="btn" disabled>Save changes</button></div>
+        <div id="setup-cats-msg" class="setup-msg" role="status"></div>
+        <div class="table-wrap setup-table"><table><thead><tr><th>Category</th><th class="num">Paid</th><th class="num">Received</th><th class="num">Rows</th><th>Meaning</th><th>Group</th><th class="num">Cut at most %</th></tr></thead><tbody id="setup-cats"></tbody></table></div>
+      </div>
+      </div>
+      <div id="set-you" class="set-page" hidden>
+      <div class="setup-card">
+        <h2>People</h2>
+        <p class="card-hint">People are found by these words in the category, description, or payee. With a relation, pages say "your wife" or "your mother" and not a name.</p>
         <div id="setup-people"></div>
-        <button type="button" id="setup-person-add" class="btn btn-ghost">Add a person</button>
+        <div class="setup-fields"><button type="button" id="setup-person-add" class="btn btn-ghost">Add a person</button><label class="toggle-chip"><input type="checkbox" id="set-names" /> Show names on the pages</label><button type="button" id="setup-people-save" class="btn">Save people</button></div>
+        <div id="setup-people-msg" class="setup-msg" role="status"></div>
+      </div>
+      <div class="setup-card">
+        <h2>Divorce or separation</h2>
+        <p class="card-hint">For the page Life Since the Separation. Leave the date empty if this does not concern you. It is stored only in your private profile file.</p>
+        <div class="setup-fields"><label class="m-field"><span>What happened</span><select id="set-event-kind"></select></label><label class="m-field"><span>Since</span><input id="set-event-date" type="date" /></label><label class="m-field"><span>From my</span><select id="set-event-relation"></select></label><label class="m-field"><span>In the list of people</span><select id="set-event-person"></select></label><button type="button" id="set-event-save" class="btn">Save</button></div>
+        <div id="set-event-msg" class="setup-msg" role="status"></div>
+      </div>
+      <div class="setup-card">
+        <h2>What matters most to you</h2>
+        <p class="card-hint">The page EQ, Values and Purpose compares these with where your money goes.</p>
+        <div id="set-values" class="setup-fields"></div>
+        <div id="set-values-msg" class="setup-msg" role="status"></div>
+      </div>
+      <div class="setup-card">
+        <h2>Currency and pages</h2>
         <div class="setup-fields"><label class="m-field"><span>Currency and number style</span><select id="setup-main-currency"></select></label></div>
         <p class="card-hint">Pages in the menu and in the full report:</p>
         <div id="setup-pages" class="setup-pages"></div>
-        <div class="setup-fields"><button type="button" id="setup-people-save" class="btn">Save settings</button></div>
-        <div id="setup-people-msg" class="setup-msg" role="status"></div>
+        <div class="setup-fields"><button type="button" id="set-pages-save" class="btn">Save</button></div>
+        <div id="set-pages-msg" class="setup-msg" role="status"></div>
+      </div>
+      </div>
+      <div id="set-rules" class="set-page" hidden>
+      <div class="setup-card">
+        <h2>Rules and words</h2>
+        <p class="card-hint">Every limit, assumption, and word list that the app uses. Change them for your country, your bank, or your way of life. Words are separated by commas.</p>
+        <div class="setup-fields"><input id="set-rule-search" type="text" placeholder="Search a rule or a word" aria-label="Search a rule or a word" /></div>
+        <div id="set-rule-rows"></div>
+      </div>
       </div>
     </section>
   </main>
@@ -1483,23 +1551,24 @@
   <div id="sync-toast" class="sync-toast" role="status" hidden><i aria-hidden="true"></i><span></span><button type="button" class="icon-btn" aria-label="Close">&times;</button></div>
 
   <div id="tooltip" class="d3-tooltip"></div>
-  <script src="/static/app.js?v=20270120"></script>
-  <script src="/static/deep_tabs.js?v=20270120"></script>
-  <script src="/static/family_savings_tabs.js?v=20270120"></script>
-  <script src="/static/predict_tab.js?v=20270120"></script>
-  <script src="/static/purpose_tabs.js?v=20270120"></script>
-<script src="/static/separation_tab.js?v=20270120"></script>
-<script src="/static/investing_tab.js?v=20270120"></script>
-  <script src="/static/economics_tab.js?v=20270120"></script>
-  <script src="/static/loan_terms.js?v=20270120"></script>
-  <script src="/static/goal_tab.js?v=20270120"></script>
-  <script src="/static/advisor_notes.js?v=20270120"></script>
-  <script src="/static/panel_guide.js?v=20270120"></script>
-  <script src="/static/print_layout.js?v=20270120"></script>
-  <script src="/static/setup_tab.js?v=20270120"></script>
-  <script src="/static/data_refresh.js?v=20270120"></script>
-  <script src="/static/panel_export.js?v=20270120"></script>
-  <script src="/static/page_export.js?v=20270120"></script>
+  <script src="/static/app.js?v=20270125"></script>
+  <script src="/static/deep_tabs.js?v=20270125"></script>
+  <script src="/static/family_savings_tabs.js?v=20270125"></script>
+  <script src="/static/predict_tab.js?v=20270125"></script>
+  <script src="/static/purpose_tabs.js?v=20270125"></script>
+<script src="/static/separation_tab.js?v=20270125"></script>
+<script src="/static/investing_tab.js?v=20270125"></script>
+  <script src="/static/economics_tab.js?v=20270125"></script>
+  <script src="/static/loan_terms.js?v=20270125"></script>
+  <script src="/static/goal_tab.js?v=20270125"></script>
+  <script src="/static/advisor_notes.js?v=20270125"></script>
+  <script src="/static/panel_guide.js?v=20270125"></script>
+  <script src="/static/print_layout.js?v=20270125"></script>
+  <script src="/static/settings_tab.js?v=20270125"></script>
+  <script src="/static/setup_tab.js?v=20270125"></script>
+  <script src="/static/data_refresh.js?v=20270125"></script>
+  <script src="/static/panel_export.js?v=20270125"></script>
+  <script src="/static/page_export.js?v=20270125"></script>
 </body>
 </html>
 

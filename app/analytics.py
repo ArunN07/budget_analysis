@@ -8,12 +8,13 @@ import math
 import statistics
 from collections import Counter, defaultdict
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-from app.profile import DEVOTION_WORDS, TRIP_WORDS, FinanceProfile, matches_any
+from app.profile import DEVOTION_WORDS, FinanceProfile, matches_any
+from app.recurring import mark_one_time
 
 
 @dataclass(slots=True)
@@ -48,6 +49,7 @@ class Transaction:
     pillar: str = "Needs"
     meaning: str = ""  # Life value from a profile rule; empty means that the category decides.
     care: bool = False  # Treatment, shown on its own on Life Since the Separation.
+    once: bool = False  # A one-time purchase, not part of a normal month (see app/recurring.py).
     returned: float = 0.0  # Part of this payment that came back later (see _match_refunds).
 
     @property
@@ -128,6 +130,7 @@ class BudgetEngine:
         self.transactions: list[Transaction] = []
         self.years: list[int] = []
         self._memo: dict[Any, Any] = {}
+        self.purchases: list[dict[str, Any]] = []  # Large purchases, each judged as one-time or coming back.
         self.version = 0  # Changes with every reload, so that an open page can see that it is out of date.
         self.reload()
 
@@ -195,6 +198,7 @@ class BudgetEngine:
                     )
         txns.sort(key=lambda t: t.date)
         self._assign_kinds_and_pillars(txns)
+        purchases = mark_one_time(txns, self.profile)
         # Synthesize account entries for any accounts not present in balances_csv (e.g. Generic CSV mode)
         acc_sums: dict[str, float] = defaultdict(float)
         acc_first: dict[str, str] = {}
@@ -218,8 +222,18 @@ class BudgetEngine:
                 )
         self.accounts = accounts
         self.transactions = txns
+        self.purchases = purchases
         self.years = sorted({t.year for t in txns})
         self._memo = {}
+        self.version += 1
+
+    def reclassify(self, profile: FinanceProfile) -> None:
+        """Apply changed settings without reading the files again. Rows are copied, so readers keep a complete ledger."""
+        txns = [replace(t, kind=profile.classify_kind(t.category, t.amount), meaning="", care=False, once=False, returned=0.0) for t in self.transactions]
+        self.profile = profile
+        self._assign_kinds_and_pillars(txns)
+        purchases = mark_one_time(txns, profile)
+        self.transactions, self.purchases, self._memo = txns, purchases, {}
         self.version += 1
 
     def memo(self, key: Any, build: Callable[[], Any]) -> Any:
@@ -267,12 +281,12 @@ class BudgetEngine:
         faith = {c for c in {t.category for t in txns} if self.profile.classify_value(c, "") == "Faith & Devotion"}
         places = {t.description.strip().lower() for t in txns if t.category in faith and "pilgrimage" in t.category.lower() and len(t.description.strip()) > 4}
         by_place: dict[str, list[Transaction]] = defaultdict(list)
-        trip_days = {t.date_str for t in txns if matches_any(t.category, TRIP_WORDS)}
+        trip_days = {t.date_str for t in txns if matches_any(t.category, self.profile.rule("trip_words"))}
         gifts = [t for t in txns if t.category in faith and t.kind == "expense"]
         home = {p for p, n in Counter(t.payee for t in gifts if t.date_str not in trip_days).items() if n >= 4}
         away = {t.date_str for t in gifts if t.payee not in home}
         for t in txns:
-            if t.kind == "expense" and not t.meaning and t.category not in faith and matches_any(t.category, TRIP_WORDS) and "office" not in t.description.lower():
+            if t.kind == "expense" and not t.meaning and t.category not in faith and matches_any(t.category, self.profile.rule("trip_words")) and "office" not in t.description.lower():
                 by_place[t.description.strip().lower()].append(t)
         for place, rows in by_place.items():
             rows.sort(key=lambda t: t.date)

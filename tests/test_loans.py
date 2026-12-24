@@ -75,15 +75,15 @@ class LoanPagesTests(unittest.TestCase):
         self.addCleanup(server.session.reload)
         self.addCleanup(path.unlink)
         server.session.reload()
-        self.addCleanup(call, "POST", "/api/loans/terms", None, json.dumps({"loan": "Car", "terms": {}}).encode())
-        post = lambda terms, loan="Car": call("POST", "/api/loans/terms", body=json.dumps({"loan": loan, "terms": terms}).encode())  # noqa: E731
+        self.addCleanup(call, "POST", "/api/settings/loans", None, json.dumps({"loan": "Car", "terms": {}}).encode())
+        post = lambda terms, loan="Car": call("POST", "/api/settings/loans", body=json.dumps({"loan": loan, "terms": terms}).encode())  # noqa: E731
         status, body = post({"tenure": 24, "left": 550})
-        loan = json.loads(body)["loans"][0]
+        loan = json.loads(body)["section"]["loans"][0]
         self.assertEqual((status, loan["to_go"], loan["terms"]["left_on"]), (200, 6, "2026-06"))
         for terms in ({"tenure": 0}, {"rate": 80}, {"first_emi": "soon"}, {"first_emi": "2027-01"}):
             self.assertEqual(post(terms)[0], 400, terms)
         self.assertEqual(post({"tenure": 5}, "Unknown")[0], 400)
-        self.assertEqual(json.loads(post({})[1])["loans"][0]["source"], "unknown")
+        self.assertEqual(json.loads(post({})[1])["section"]["loans"][0]["source"], "unknown")
 
 
 if __name__ == "__main__":

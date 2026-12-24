@@ -348,6 +348,7 @@ def _family_outlook(engine: BudgetEngine) -> dict[str, Any]:
     window = set(recent)
     monthly: Counter[str] = Counter()
     member_12m: Counter[str] = Counter()
+    member_usual: Counter[str] = Counter()  # Without one-time help, so that a fixed amount can be planned from it.
     member_all: Counter[str] = Counter()
     member_months: dict[str, set[str]] = defaultdict(set)
     last_date: dict[str, Any] = {}
@@ -365,6 +366,7 @@ def _family_outlook(engine: BudgetEngine) -> dict[str, Any]:
             last_date[who] = t.date
         if t.ym in window:
             member_12m[who] += t.spend
+            member_usual[who] += 0.0 if t.once else t.spend
             if t.amount < 0:
                 member_months[who].add(t.ym)
     if not monthly or len(months) < 6:
@@ -380,7 +382,7 @@ def _family_outlook(engine: BudgetEngine) -> dict[str, Any]:
     fc = build_forecast(engine)
     typical = statistics.median(series[-12:])
     members = [{
-        "name": m["name"], "color": m.get("color", "#38bdf8"), "amount_12m": round(max(0.0, member_12m[m["name"]]), 2), "months": len(member_months[m["name"]]),
+        "name": m["name"], "label": engine.profile.label_of(m["name"]), "color": m.get("color", "#38bdf8"), "usual_month": round(max(0.0, member_usual[m["name"]]) / max(1, len(recent)), 2), "amount_12m": round(max(0.0, member_12m[m["name"]]), 2), "months": len(member_months[m["name"]]),
         "amount_all": round(max(0.0, member_all[m["name"]]), 2), "days_since": (now - last_date[m["name"]]).days, "last_month": last_date[m["name"]].strftime("%Y-%m"),
     } for m in cfg if m["name"] in last_date]  # months == 0 means the support was earlier than the last 12 months.
     return {

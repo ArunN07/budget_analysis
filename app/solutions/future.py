@@ -31,7 +31,7 @@ class FutureSolutions(SolutionTools):
         """Average monthly cost of every category in these months."""
         c: Counter[str] = Counter()
         for t in self.all:
-            if t.ym in months:
+            if t.ym in months and not t.once:
                 c[t.category] += t.spend / max(1, len(months))
         return c
 
@@ -558,7 +558,7 @@ class FutureSolutions(SolutionTools):
 
     def _assumption_step(self) -> str:
         g = self.d["goal"]
-        return f"Check two numbers in the form: a return of {g['return_pct']:g}% is lower than a price rise of {g['price_rise_pct']:g}%, so your savings lose value every year. The Economist's View shows how fast your own prices really rise." if self._loses_value() else ""
+        return f"Check two numbers in Settings, under Goal: a return of {g['return_pct']:g}% is lower than a price rise of {g['price_rise_pct']:g}%, so your savings lose value every year. The Economist's View shows how fast your own prices really rise." if self._loses_value() else ""
 
     def _honest_step(self) -> str:
         """The target that the plan can reach, in the money in which the user enters it."""
@@ -611,7 +611,7 @@ class FutureSolutions(SolutionTools):
         if self.d["saved"] < 1 or not rows:
             return good("Every category can stay as it is.", self._save_step())
         half = [c for c in rows if c["pillar"] in ("Luxury", "Wants")]
-        return self.bad("A list of limits helps only when it is checked.", "This month change only luxuries and wants: " + ", ".join(f"{c['category']} {self.fm(c['new'])}" for c in half[:5]) + "." if half else "", "Next month add the needs. Check each limit on the 10th and the 20th.", "If a limit does not work twice, enter your own in the table. The others adjust.", gain=self._sum(half))
+        return self.bad("A list of limits helps only when it is checked.", "This month change only luxuries and wants: " + ", ".join(f"{c['category']} {self.fm(c['new'])}" for c in half[:5]) + "." if half else "", "Next month add the needs. Check each limit on the 10th and the 20th.", "If a limit does not work twice, enter your own in Settings, under Categories. The others adjust.", gain=self._sum(half))
 
     def s_chart_goal_loans(self) -> Solution | None:
         if not self.d["loans"]:

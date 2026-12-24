@@ -122,10 +122,28 @@ flowchart LR
 - Without terms, an end is estimated only if the amount is on record. Otherwise it stays unknown. Mark every estimate, and say when figures do not fit each other.
 - A month without an EMI between the first and the last one is shown as a gap. It can be a missed payment or a missing entry, so do not call it a default.
 
+## Loans That Build an Investment
+- An EMI has two parts. What it **repays** belongs to the thing it paid for. **Interest** builds nothing. Never count a whole EMI as invested.
+- `link_loans()` finds the investment by the telling words that both names share. General words (`loan_filler` in the rules) do not count, unless nothing else is left. The user's own link (`loan_assets`) always wins. A loan can also belong to something with no payment of its own, such as a flat.
+- If the bank paid the seller directly, the loan amount never appears in the ledger. The price is then the own payments plus the loan.
+- What is inside, at cost: own payments plus the repaid part. With a price for today: that price minus what is still owed. The user enters the full price.
+- Without terms, the repaid part is unknown. Say so and ask for tenure and rate; do not guess.
+
+## One-Time or Regular
+- `mark_one_time()` decides once for all pages. A payment from `one_time_min` on is one-time when it does not come back: not in enough other months around it, not at a similar size, and not in three years in a row. Payments of one event, such as a trip, count together.
+- Health, insurance, tax, fees, and legal costs always count as coming back.
+- The user's mark (`payment_marks`) wins over every rule.
+- **Never spread a single purchase over a year and call it a monthly cost.** Plans and averages use `t.once` and one row "One-time purchases" with the median of up to four years.
+- A yearly bill needs three sightings, or two and a word such as "annual" or "premium".
+
+## Rules and Assumptions
+- Every limit, percentage, and word list is declared in `app/rules.py` and shown in Settings. Read it with `profile.rule(key)`. A number inside a calculation that a user could disagree with belongs there.
+- Limits in money follow the currency (`profile.scaled()`).
+
 ## Goal Planner
-- Every number is an input: target, years, return and its range, raises, price rise, savings so far, and limits per category. Loan terms are shared with all pages. Defaults are only a starting point. Never hard-code a target.
+- Every number is an input: target, years, return and its range, raises, price rise, savings so far, one-time purchases per year, and limits per category. Loan terms are shared with all pages. Defaults are only a starting point. Never hard-code a target.
 - **Never cut:** loans, health, insurance, obligations, and contracts (the same payee about once a month with hardly any change). The user's own limit wins over every rule except for policies.
-- **How much can be cut:** the lowest full year of the last four, brought to today's prices, inside the range of the group (`CUT_RULES`). Cuts start with luxuries, then wants, faith and giving, needs, and family support last. The plan takes the smallest cut that is enough.
+- **How much can be cut:** the lowest full year of the last four, brought to today's prices, inside the range of the group (`cut_…` in the rules). Cuts start with luxuries, then wants, faith and giving, needs, and family support last. The plan takes the smallest cut that is enough.
 - **No plan on debt:** every month must pay for itself. If the smallest cut for the goal would leave a month short, the cut is larger. If even every cut does, the answer is no. Missing money costs loan interest in the comparison without a change.
 - A loan without a known balance is paid for the whole time. Say so, and ask for the balance. Estimates are marked.
 - Premiums and EMIs do not rise with prices; everything else does. Money lent to people counts only when an instalment plan runs.
@@ -144,9 +162,9 @@ flowchart LR
 - The healthy ranges of the vital signs are common rules of thumb. Notes never name quiet topics; charts and the table still list them.
 
 ## Life Since the Separation
-- The date and the person come from `life_event` in `data/profile.json`. They must never appear in code, tests, or documents.
+- The kind (divorce or separation), the relation (wife, husband, or partner), the date, and the person come from `life_event` in `data/profile.json`. Text says "your wife"; the name appears only when `show_names` is on. They must never appear in code, tests, or documents.
 - **Before** is the 24 complete months before the month of the date. **After** is every complete month since. The month itself is left out.
-- Living cost leaves out loan EMIs, savings, and the case. EMIs are shown apart, because a loan is a decision of its own.
+- Living cost leaves out loan EMIs, savings, the case, and one-time purchases, which are shown apart. EMIs are shown apart, because a loan is a decision of its own.
 - "Clearly higher" needs a rank test (p < 0.05) and a rise beyond 5% inflation a year. If one payment makes up more than 40% of the amount after, it is "Mostly one payment".
 - **City rides** are recognised by `ride_words` in the profile. By default, autos, cabs, and app rides count as cab rides. BMTC, BMRCL, metro, and city or office buses are public transport. KSRTC, trains, and parking are left out. A pass or a card recharge is one payment, so ride counts for public transport are a lower limit.
 - Activities are counted in days, not payments. More detailed records must not look like more trips.
@@ -155,9 +173,9 @@ flowchart LR
 
 ## Investment Review
 - Returns are money-weighted (XIRR). Without a value for today, something that is still held has no return. "At least" means that more came back than went in while a part may still be held.
-- The value of land with a loan is entered minus what is still owed. Its return then also counts the money received from the lender and every EMI paid. Without this, the return of land bought on a loan looks far too high.
+- The value of land with a loan is entered as the full price; the app takes off what is still owed. Its return also counts the money received from the lender and every EMI paid. Without this, the return of land bought on a loan looks far too high.
 - A return above 40% a year is marked for checking and left out of the total, because a payment is probably missing.
-- **Paid, not received:** names in `undelivered` (a tick on the page) are money at risk, not land. They come first in the findings and the plan until the tick is removed.
+- **Paid, not received:** names in `undelivered` (a tick in Settings) are money at risk, not land. They come first in the findings and the plan until the tick is removed.
 - Advice must follow the data: a step or finding appears only while its condition is true. Add a test with changed data for every new one.
 - A fund bought and sold on the same day is a switch, not a sale.
 - Shares of income use earned income only. Money that people return and borrowed money are not income.

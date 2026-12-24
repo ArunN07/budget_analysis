@@ -7,7 +7,7 @@ An executable, cross-platform (Windows & macOS) personal-finance analytics, ML f
 ```mermaid
 flowchart LR
     BP[BudgetPulse.com<br/>CakePHP /accounts & /tools] -->|Smart Sync<br/>Expense + Income Split| EXP[export_budgetpulse.py]
-    CSV[Any CSV, Excel, or JSON file] -->|Data & Setup page<br/>column mapping| ADP[app/ingest]
+    CSV[Any CSV, Excel, or JSON file] -->|Settings page<br/>column mapping| ADP[app/ingest]
     EXP --> BAL[(data/account_initial_balances.csv)]
     EXP --> TXN[(data/budgetpulse_full_export.csv)]
     ADP --> IMP[(data/datasets/&lt;id&gt;/)]
@@ -25,7 +25,7 @@ flowchart LR
 
 - [System Architecture](docs/ARCHITECTURE.md)
 - [Financial Domain Rules](docs/DOMAIN_RULES.md)
-- [Data & Setup: Files, Columns, and New Sources](docs/GENERIC_CSV_GUIDE.md)
+- [Settings, Files, Columns, and New Sources](docs/GENERIC_CSV_GUIDE.md)
 - [REST API Reference](docs/API_REFERENCE.md)
 - [Development & APM Agent Guide](docs/DEVELOPMENT_GUIDE.md)
 
@@ -35,7 +35,13 @@ flowchart LR
    - Bypasses BudgetPulse's `HTTP 500` and timeout limits by exporting every updated account in **two separate requests (`expense` + `income`)** and merging them into `data/budgetpulse_full_export.csv`.
    - Extracts opening/initial and live balances from `/accounts` into `data/account_initial_balances.csv`.
    - **Smart Sync (default):** Re-downloads accounts whose balance changed, that had activity in the last 35 days, or whose cache is over 7 days old. Downloads are validated before they replace anything, so a failed sync keeps your existing data. Use `--full` or the **Full Sync** button to refresh every account.
-2. **Data & Setup page: any file, any bank (`app/ingest/`, `app/sources/`)**
+2. **Settings: one page for everything you can change (`app/settings_api.py`, `settings_tab.js`)**
+   - Eight parts: data, goal, loans, investments, one-time and regular payments, categories, you and your family, and rules and words. A change is saved where you make it and never reloads the page.
+   - **Nothing personal is built in.** Loans find what they bought by the words both names share, and you can choose it yourself. Every EMI adds its repaid part to that investment; interest does not.
+   - **One-time or regular:** a payment that did not come back in the months or years around it is one-time. Plans set aside a usual year of such purchases and do not treat a single one as a monthly cost. You can overrule each decision.
+   - **Every limit, percentage, and word list** used in the calculations is listed, can be changed, and can be reset.
+   - **People are shown by relation** ("your wife"), or by name if you switch that on.
+   - **Any file, any bank (`app/ingest/`, `app/sources/`):**
    - Drop a **CSV, TSV, Excel (.xlsx), or JSON** file. The page finds the header row, suggests which column belongs to which final column, draws the links, and shows the result before anything is loaded.
    - Works with one signed amount, separate money-out and money-in columns, or an amount with a Dr / Cr column. A balance column gives the true balance of the account.
    - Add next month's statement to the same data set: the mapping is remembered and overlapping rows are not counted twice.
@@ -53,11 +59,11 @@ flowchart LR
    - **EQ, Values & Purpose:** A reflection on what your money stands for, five measured money skills with evidence, Values Constellation, 100 Tiles of Your Income, Life Chapters River, Life Spiral, and value rhythm. Choose your three values to compare them with your spending.
    - **Goal Planner:** enter any target, number of years, return, raises, and price rise. It finds which categories to cut and by how much, protects what your own history says cannot be cut, counts loans that end, shows other ways to the same goal, and puts a matching solution on every other page.
    - **Economist's View:** trend, season, and surprise in your cost of living; six vital ratios with healthy ranges; a money cycle clock; your own price index; raises after prices; what moved your spending (more often or more each time, down to the payee); where extra income goes; reaction of each category to income; memory of spending; payment-size ridgeline; and a stress test. Every answer says how sure it is.
-   - **Loans:** Loan Tracker (enter tenure, first EMI, and interest once; it shows EMIs paid and to go, balance, and interest still to come), EMI Countdown and Lending Tide (how likely lent money is to come back).
+   - **Loans:** Loan Tracker (enter tenure, first EMI, and interest once in Settings; it shows EMIs paid and to go, balance, and interest still to come), EMI Countdown and Lending Tide (how likely lent money is to come back).
    - **Explanation under every panel:** an adviser's note for the current filters (insight, figures, next step) and a guide (what it shows, how to read it, why it matters).
    - **Self-Improvement & Job Uncertainty Shield:** Personalized 30d/90d/12m roadmap, **Layoff Survival Runway (3M/6M/12M)**, **Pay-Yourself-First Monthly Salary Blueprint**, and **24-Month +2%/Quarter Savings Step-Up Curve**.
-   - **Investment Review:** what went in and came back, yearly returns against a plain deposit, where sold funds went, a family ledger with running instalments, investor habits, mistakes with a rule for each, and a repair plan. Enter today's value of land, funds, or policies to get their return.
-   - **Life Since the Separation:** two years before a date against all months since: living cost, health of each family member, areas that rose or fell, days of strength, cab rides against public transport, care for your mind, and cost of the case. Trips with temple payments count as pilgrimages. The date is stored only in `data/profile.json`.
+   - **Investment Review:** what went in and came back, yearly returns against a plain deposit, where sold funds went, a family ledger with running instalments, investor habits, mistakes with a rule for each, and a repair plan. What Your EMIs Build shows how much of each loan payment became yours. Enter today's value of land, funds, or policies in Settings to get their return.
+   - **Life Since the Separation:** for a divorce or separation from a wife, husband, or partner: two years before a date against all months since: living cost, health of each family member, areas that rose or fell, days of strength, cab rides against public transport, care for your mind, and cost of the case. Trips with temple payments count as pilgrimages. The date is stored only in `data/profile.json`.
    - **Family Care & Support (Verifiable Evidence Tab):** Dedicated breakdown for every person in your settings (excluding internal transfers & separating loans from direct non-loan expenses), Donut share, category breakdown and monthly + cumulative care chart of the main person, Multi-Year Family Care Timeline, Circle of Care (every family member; earlier support on the outer ring), 12-month Care Outlook, and filterable Evidence Ledger (exported unclipped in PDF).
    - **Insights & Accounts:** Borrower **Debt Return Loyalty** (All-Time), Money Leaks, Luxury Audit, Pareto 80/20 Curve, Transaction Size Histogram, Assets vs. Debt Area, **D3 Net Worth Waterfall + Live Active Accounts Table**, and Full Account Reconciliation.
    - **D3 Gallery Insights:** Streamgraph, 12-Month Polar Seasonality Radar, Prior-12M → Recent-12M Slopegraph, 365-Day Calendar Grid, Account Transfer Chord Diagram, Avg vs. Peak Dumbbell, 100% Normalized Share-of-Wallet, and Yearly Box Plots.
@@ -73,7 +79,7 @@ flowchart LR
    BUDGETPULSE_EMAIL=your_email@example.com
    BUDGETPULSE_PASSWORD=your_password
    ```
-   Without BudgetPulse, skip this step: the app opens on **Data & Setup**, where you load a file.
+   Without BudgetPulse, skip this step: the app opens on **Settings**, where you load a file.
 2. Launch the web app (opens on the latest complete month, auto-opens `http://127.0.0.1:8050`):
    - **Windows:**
      ```powershell

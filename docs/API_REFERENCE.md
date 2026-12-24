@@ -40,13 +40,14 @@ Requests with an unknown `Host` header, and writes sent by another website, retu
 | `GET /api/separation` | `separation.py` | Comparison of the two years before `life_event.date` with all complete months since. `available: false` with a `reason` when no date is set |
 | `GET /api/investing` | `investing.py` | Holdings with money-weighted returns, habits, mistakes, steps, and a ten-year illustration |
 | `GET /api/goal` | `goal.py` | The plan for the saved goal, or an example (`is_set: false`): answer, path, cuts per category, bridge, loans, years and returns, other ways, steps, and one solution per page |
-| `POST /api/goal` | `goal.py` | Saves `{target, years, return_pct, return_range, income_growth_pct, price_rise_pct, start, keep_value, count_people, limits: {category: % at most}}` and returns the plan. `{}` removes the goal. The ledger is not computed again |
+| `POST /api/goal` | `goal.py` | Saves `{target, years, return_pct, return_range, income_growth_pct, price_rise_pct, start, keep_value, count_people, one_time_year}` and returns the plan. `{}` removes the goal and keeps the limits of the categories. The ledger is not computed again |
 | `GET /api/goal/pages`, `GET /api/goal/payees?category=` | `goal.py` | The solutions for all pages (empty without a goal); the payees of one category with their part of the cut |
 | `GET /api/economics` | `economics.py`, `stats.py` | Trend and season, vital ratios, cycle, prices, real income, movers, elasticity, response to income, memory, payment sizes, stress test, and statistics per category. Each block that can lack data has `available` and `reason` |
 | `GET /api/economics/movers?category=` | `economics.py` | The payees that moved one category |
 | `GET /api/family-outlook` | `purpose.py` | Every family member with recorded support (`months: 0` = earlier than the last 12 months) and a 12-month support forecast |
 | `GET /api/lending-emi` | `predictive.py` | Chance and expected amount of lent money returning, and EMI end dates |
-| `POST /api/loans/terms` | `loans.py` | `{loan, terms: {tenure (months), first_emi (YYYY-MM), rate, amount, left}}`: terms of one running loan, all optional. `{}` returns to the estimate. Answers with `meta` and all loans |
+| `GET /api/settings/{part}` | `settings_api.py` | One part of the Settings page: `loans`, `investments`, `payments`, `rules`, or `you`. `404` for another name |
+| `POST /api/settings/{part}` | `settings_api.py` | Saves one change and answers `{meta, section}`. `400` with the reason when it is not valid; then nothing is changed. Bodies: see below |
 | `GET /api/advisor-plan` | `advisor.py` | Ranked 12-step plan and the monthly gap bridge |
 | `GET /api/advisor-notes` | `advisor.py` | `{element id: {insight, detail, action, solution}}` for every panel, for the given filters. `solution` is `{ok, problem, steps, result}`, or null with less than a year of data. `tab=<page>` returns only that page and is about ten times faster |
 | `GET /api/transactions` | `analytics.py` | Paginated ledger search supporting `year`, `month`, `ym`, `date`, `account`, `category`, `description`, `payee`, `note`, `kind`, `flow`, `search`, `member` (strict Category/Description/Payee match), and `counterparty` (payee, or description when blank). Page with `limit` (max 1000) and `offset`. `cost` is the spending after money that came back; `returned` is that money, also per row |
@@ -58,11 +59,21 @@ Requests with an unknown `Host` header, and writes sent by another website, retu
 | `POST /api/export-panel-pdf` | `server.py` | A complete table with its notes as an A4 landscape PDF. `advice` adds the adviser's note; `as_html: true` returns a printable page instead |
 | `POST /api/export-table-xlsx` | `xlsx.py` | `{title, headers, rows}` → `.xlsx` table with a coloured header, borders, filters, and real numbers |
 | `GET /api/profile` | `server.py` | Settings (`FinanceProfile`) of the open source, and the currency presets |
-| `POST /api/profile` | `server.py` | Changes settings of the open source: currency, category lists, `category_overrides`, `family_members`, `pages_off`, `life_values` (up to three), `life_event` (`{date, person}`), `investment_values`, or `undelivered` |
-| `GET /api/setup` | `setup_api.py` | Everything the Data & Setup page shows: sources with payments per month, final columns, categories with their meaning, accounts, people, hidden pages |
+| `POST /api/profile` | `server.py` | Changes settings of the open source: currency, category lists, `category_overrides`, `family_members`, `pages_off`, `life_values` (up to three), `life_event` (`{date, kind, relation, person}`), `investment_values`, or `undelivered` |
+| `GET /api/setup` | `setup_api.py` | The first two parts of the Settings page: sources with payments per month, final columns, categories with their meaning and limit, and accounts |
 | `POST /api/setup/source`, `POST /api/setup/source/remove` | `setup_api.py` | `{id}`: open or remove a source. BudgetPulse cannot be removed |
 | `POST /api/uploads?name=` | `setup_api.py`, `ingest/` | The raw file is the request body (at most 60 MB). Returns a `token`, the columns, a suggested mapping, and `remembered` if a file with the same columns was loaded before |
 | `POST /api/uploads/preview` | `setup_api.py` | `{token, mapping, currency_code}` → totals, first rows in the final columns, and warnings. Stores nothing |
 | `POST /api/uploads/commit` | `setup_api.py` | Same, plus `label` for a new data set or `source_id` to add to one. Opens the data set |
-| `POST /api/setup/categories` | `setup_api.py` | `{changes: {category: {role, pillar}}}`; `auto` returns to the automatic choice |
+| `POST /api/setup/categories` | `setup_api.py` | `{changes: {category: {role, pillar, limit}}}`; `auto` returns to the automatic choice. `limit` is the most that a goal may cut, in percent |
 | `POST /api/setup/accounts` | `setup_api.py` | `{accounts: {name: {type, balance}}}` for uploaded data sets |
+
+## Bodies of `POST /api/settings/{part}`
+
+| Part | Body |
+|---|---|
+| `loans` | `{loan, terms: {tenure (months), first_emi (YYYY-MM), rate, amount, left}}`, all terms optional, `{}` returns to the estimate. `{loan, asset}` links the loan to an investment or to a new name; `""` means that it paid for nothing you own, `null` returns to the automatic link |
+| `investments` | `{name, value}`: the full price today, without taking off a loan; `null` removes it. `{name, waiting: true}` marks something that was paid for but not received |
+| `payments` | `{marks: {id: "once", "again", or null}}` for purchases; `{marks: {bill id: "no" or null}}` for something that is not a yearly bill |
+| `rules` | `{rules: {key: value}}`; `null` returns to the default |
+| `you` | Any of `show_names`, `people`, `event` (`{date, kind, relation, person}`), `values`, `pages_off`, `currency` (code) |

@@ -15,7 +15,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 from app.analytics import BudgetEngine, Transaction
-from app.profile import TRIP_WORDS, matches_any
+from app.profile import matches_any
 from app.stats import autocorrelation_test, density, mad_sd, mann_kendall_p, ols_hac, theil_sen, winsorize
 
 if TYPE_CHECKING:
@@ -162,7 +162,7 @@ def _prices(engine: BudgetEngine, txns: list[Transaction], months: list[str]) ->
         if i is None or t.kind != "expense" or t.pillar == "Savings" or engine.profile.is_financing(t.category) or t.spend <= 0:
             continue
         total[i] += t.spend
-        if t.pillar == "Luxury" or t.meaning or t.payee == "(No Payee)" or engine.profile.has_tag(t.category, "religious") or matches_any(f"{t.category} {t.payee}", TRIP_WORDS) or matches_any(f"{t.category} {t.payee} {t.description}", people):
+        if t.pillar == "Luxury" or t.meaning or t.payee == "(No Payee)" or engine.profile.has_tag(t.category, "religious") or matches_any(f"{t.category} {t.payee}", engine.profile.rule("trip_words")) or matches_any(f"{t.category} {t.payee} {t.description}", people):
             continue
         items[(t.category, t.counterparty)][i].append(t.spend)
     years, level = [{"label": windows[0][-1], "from": windows[0][0], "index": 100.0, "change_pct": None, "coverage_pct": None, "error_pct": None, "items": 0}], 100.0

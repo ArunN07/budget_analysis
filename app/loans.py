@@ -55,7 +55,7 @@ def rate_for(balance: float, emi: float, months: int) -> float | None:
     return round(high, 2)
 
 
-def loan_status(emi: float, paid: list[str], terms: dict[str, Any], guess: tuple[str, str] | None = None, borrowed: float | None = None) -> dict[str, Any]:
+def loan_status(emi: float, paid: list[str], terms: dict[str, Any], guess: tuple[str, str] | None = None, borrowed: float | None = None, usual_rate: float = ASSUMED_LOAN_RATE) -> dict[str, Any]:
     """paid: months with an EMI in the ledger, sorted. guess: earliest and latest end estimated from the ledger, used without a tenure.
     borrowed: the amount received according to the ledger; with a tenure it reveals the rate."""
     last, tenure, amount = paid[-1], terms.get("tenure"), terms.get("amount")
@@ -68,7 +68,7 @@ def loan_status(emi: float, paid: list[str], terms: dict[str, Any], guess: tuple
     given = terms.get("left")
     if rate is None:
         fitted = rate_for(given, emi, months_between(terms.get("left_on") or last, end)) if given and end else rate_for(amount or borrowed, emi, int(tenure)) if (amount or borrowed) and tenure else None
-        rate, rate_source = (fitted, "worked out") if fitted is not None else (ASSUMED_LOAN_RATE, "assumed")
+        rate, rate_source = (fitted, "worked out") if fitted is not None else (usual_rate, "assumed")
 
     def after(balance: float, n: int) -> float:
         for _ in range(n):

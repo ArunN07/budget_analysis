@@ -243,7 +243,7 @@ function renderBillTable(b) {
 function renderSinkingTable(s) {
   const body = document.querySelector("#table-sinking tbody");
   body.innerHTML = s.available && s.items.length
-    ? s.items.map((i) => `<tr><td>${escapeHtml(i.category)}</td><td class="num pos">${fmtINR(i.per_month)}</td><td class="num">${fmtINR(i.yearly)}</td><td>${MONTH_LABEL(i.peak_month)}</td><td class="num">${fmtINR(i.peak_amount)}</td></tr>`).join("") + `<tr style="font-weight:700"><td>Total</td><td class="num pos">${fmtINR(s.per_month)}</td><td class="num">${fmtINR(s.per_month * 12)}</td><td></td><td></td></tr>`
+    ? s.items.map((i) => `<tr><td>${escapeHtml(i.category)}${i.example ? `<br/><span class="card-hint">Largest: ${escapeHtml(i.example)}</span>` : ""}</td><td class="num pos">${fmtINR(i.per_month)}</td><td class="num">${fmtINR(i.yearly)}</td><td>${MONTH_LABEL(i.peak_month)}</td><td class="num">${fmtINR(i.peak_amount)}</td></tr>`).join("") + `<tr style="font-weight:700"><td>Total</td><td class="num pos">${fmtINR(s.per_month)}</td><td class="num">${fmtINR(s.per_month * 12)}</td><td></td><td></td></tr>`
     : emptyRow(5, "No large irregular costs were found.");
 }
 
@@ -264,7 +264,6 @@ window.renderLoanOutlook = async function renderLoanOutlook() {
     ? rows.map((e) => `<tr><td><strong>${escapeHtml(e.loan)}</strong><br/><span class="card-hint">${escapeHtml(e.basis)}</span></td><td>${e.state}</td><td class="num">${fmtINR(e.emi)}</td><td class="num">${e.state === "Active" && e.to_go !== null ? `${e.made} of ${e.tenure}` : e.recorded ?? e.payments}</td><td class="num">${fmtINR(e.paid)}</td><td class="num">${e.state !== "Active" ? "—" : e.left === null ? "Not known" : `${e.source === "you" ? "" : "about "}${fmtINR(e.left)}`}</td><td>${e.end}</td></tr>`).join("")
     : emptyRow(7, "No EMIs were found.");
   window.drawLoanTracker(emi.active, emi.as_of);
-  window.loanTermsForm("loan-terms-form", emi.active, () => refreshActiveTab());
 
   const people = document.querySelector("#table-lending tbody");
   people.innerHTML = lending.available && lending.people.length

@@ -102,7 +102,7 @@
     tbody.innerHTML = displayRows.map((r) => `
       <tr class="clickable" data-cat="${escapeHtml(r.category)}" data-dt="${r.date}">
         <td>${r.date}</td>
-        <td><span class="pill" style="background:${MEM_COLORS[r.member] || "#38bdf8"}22;color:${MEM_COLORS[r.member] || "#38bdf8"}">${escapeHtml(r.member)}</span><br/><span style="color:var(--muted);font-size:10px">via ${escapeHtml(r.matched_in || "Ledger")}</span></td>
+        <td><span class="pill" style="background:${MEM_COLORS[r.member] || "#38bdf8"}22;color:${MEM_COLORS[r.member] || "#38bdf8"}">${escapeHtml(memberLabel(r.member))}</span><br/><span style="color:var(--muted);font-size:10px">via ${escapeHtml(r.matched_in || "Ledger")}</span></td>
         <td>${escapeHtml(r.account)}</td>
         <td>${escapeHtml(r.category)}</td>
         <td><strong>${escapeHtml(r.description)}</strong><br/><span style="color:var(--muted);font-size:11px">${escapeHtml(r.payee)}${r.note ? " · " + escapeHtml(r.note) : ""}</span></td>
@@ -121,7 +121,7 @@
     if (!items.length) { el.innerHTML = "<p class='card-hint'>No family care records in current filter.</p>"; return; }
     const w = Math.max(el.clientWidth || 440, 320), h = chartH(320), r = donutRadius(w, h, 28);
     const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${w} ${h}`).style("width", "100%");
-    const cx = donutLegend(svg, w, h, r, items.map((d) => ({ name: d.member, value: d.amount, color: MEM_COLORS[d.member] || "#38bdf8" })));
+    const cx = donutLegend(svg, w, h, r, items.map((d) => ({ name: memberLabel(d.member), value: d.amount, color: MEM_COLORS[d.member] || "#38bdf8" })));
     const g = svg.append("g").attr("transform", `translate(${cx},${h / 2})`);
     const pie = d3.pie().value((d) => d.amount).sort(null).padAngle(0.02);
     const arc = d3.arc().innerRadius(r * 0.56).outerRadius(r).cornerRadius(5);
@@ -129,7 +129,7 @@
     g.append("text").attr("text-anchor", "middle").attr("dy", "0.95em").attr("fill", "#e6edf7").style("font-size", "18px").style("font-weight", "700").text(fmtCompact(total));
     g.selectAll("path").data(pie(items)).join("path").attr("d", arc)
       .attr("fill", (d) => MEM_COLORS[d.data.member] || "#38bdf8").attr("stroke", "#0b1020").attr("stroke-width", 1.5).style("cursor", "pointer")
-      .on("mousemove", (evt, d) => showTip(evt, `<strong>${escapeHtml(d.data.member)}</strong><br/>${fmtINR(d.data.amount)} (${((d.data.amount / (total || 1)) * 100).toFixed(1)}%) · ${d.data.count} txns`))
+      .on("mousemove", (evt, d) => showTip(evt, `<strong>${escapeHtml(memberLabel(d.data.member))}</strong><br/>${fmtINR(d.data.amount)} (${((d.data.amount / (total || 1)) * 100).toFixed(1)}%) · ${d.data.count} txns`))
       .on("mouseleave", hideTip)
       .on("click", (_, d) => {
         _famFilter = d.data.member;
@@ -155,7 +155,7 @@
       .attr("x", (d) => x(d.ym)).attr("y", (d) => yBar(d.monthly)).attr("width", x.bandwidth()).attr("height", (d) => Math.max(1, yBar(0) - yBar(d.monthly)))
       .attr("fill", "#f43f5e").attr("fill-opacity", 0.65).attr("rx", 2).style("cursor", "pointer")
       .on("mousemove", (evt, d) => showTip(evt, `<strong>${d.ym}</strong><br/>Monthly: <span class="neg">${fmtINR(d.monthly)}</span><br/>Cumulative: <span class="pos">${fmtINR(d.cumulative)}</span>`))
-      .on("mouseleave", hideTip).on("click", (_, d) => openDrawer({ ym: d.ym, member: _primaryMember, flow: "expense" }, `${_primaryMember} · ${d.ym}`));
+      .on("mouseleave", hideTip).on("click", (_, d) => openDrawer({ ym: d.ym, member: _primaryMember, flow: "expense" }, `${memberLabel(_primaryMember)} · ${d.ym}`));
     svg.append("path").datum(rows).attr("fill", "none").attr("stroke", "#10b981").attr("stroke-width", 2.4)
       .attr("d", d3.line().x((d) => x(d.ym) + x.bandwidth() / 2).y((d) => yCum(d.cumulative)).curve(d3.curveMonotoneX));
   }
@@ -204,9 +204,9 @@
     svg.append("g").attr("transform", `translate(${m.left},0)`).call(d3.axisLeft(yBar).ticks(4).tickFormat(fmtCompact)).selectAll("text").attr("fill", "#94a3b8").style("font-size", "10px");
     svg.append("g").attr("transform", `translate(${w - m.right},0)`).call(d3.axisRight(yNet).ticks(4).tickFormat(fmtCompact)).selectAll("text").attr("fill", "#f59e0b").style("font-size", "10px");
     const g = svg.append("g").selectAll("g").data(rows).join("g").attr("transform", (d) => `translate(${x0(d.ym)},0)`).style("cursor", "pointer")
-      .on("mousemove", (evt, d) => showTip(evt, `<strong>${d.ym} · ${escapeHtml(_primaryMember)} Loans</strong><br/>Loan To (Lent): <span class="neg">${fmtINR(d.loan_to)}</span><br/>Loan From (Returned): <span class="pos">${fmtINR(d.loan_from)}</span><br/>Cumulative Net: <span class="warn">${fmtINR(d.cumulative_net)}</span>`))
+      .on("mousemove", (evt, d) => showTip(evt, `<strong>${d.ym} · ${escapeHtml(memberLabel(_primaryMember))} Loans</strong><br/>Loan To (Lent): <span class="neg">${fmtINR(d.loan_to)}</span><br/>Loan From (Returned): <span class="pos">${fmtINR(d.loan_from)}</span><br/>Cumulative Net: <span class="warn">${fmtINR(d.cumulative_net)}</span>`))
       .on("mouseleave", hideTip)
-      .on("click", (_, d) => openDrawer({ ym: d.ym, member: _primaryMember, kind: "loan", exclude_loans: "false" }, `${_primaryMember} Loans · ${d.ym}`));
+      .on("click", (_, d) => openDrawer({ ym: d.ym, member: _primaryMember, kind: "loan", exclude_loans: "false" }, `${memberLabel(_primaryMember)} Loans · ${d.ym}`));
     g.append("rect").attr("x", x1("loan_to")).attr("y", (d) => yBar(d.loan_to)).attr("width", x1.bandwidth()).attr("height", (d) => Math.max(0, yBar(0) - yBar(d.loan_to))).attr("fill", "#f43f5e").attr("rx", 2);
     g.append("rect").attr("x", x1("loan_from")).attr("y", (d) => yBar(d.loan_from)).attr("width", x1.bandwidth()).attr("height", (d) => Math.max(0, yBar(0) - yBar(d.loan_from))).attr("fill", "#10b981").attr("rx", 2);
     svg.append("path").datum(rows).attr("fill", "none").attr("stroke", "#f59e0b").attr("stroke-width", 2.2).attr("stroke-dasharray", "4,3")
@@ -219,7 +219,7 @@
     if (!tbody) return;
     let filtered = getFilteredPrimaryAggRows();
     if (!filtered.length) {
-      tbody.innerHTML = `<tr><td colspan="7" class="card-hint">No transactions for ${escapeHtml(_primaryMember)} in current filter.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="7" class="card-hint">No transactions for ${escapeHtml(memberLabel(_primaryMember))} in current filter.</td></tr>`;
       return;
     }
     if (state.isPrintMode) {
@@ -241,7 +241,7 @@
         <td class="num ${r.net_paid >= 0 ? "neg" : "pos"}"><strong>${fmtINR(r.net_paid)}</strong></td>
       </tr>`).join("");
     tbody.querySelectorAll("tr.clickable").forEach((tr) => {
-      tr.onclick = () => openDrawer({ account: tr.dataset.acc, category: tr.dataset.cat, member: _primaryMember, exclude_loans: "false" }, `${_primaryMember} · ${tr.dataset.acc} · ${tr.dataset.cat}`);
+      tr.onclick = () => openDrawer({ account: tr.dataset.acc, category: tr.dataset.cat, member: _primaryMember, exclude_loans: "false" }, `${memberLabel(_primaryMember)} · ${tr.dataset.acc} · ${tr.dataset.cat}`);
     });
   }
 
@@ -258,30 +258,30 @@
     // Dynamically update section headings from profile members
     const secNames = (data.secondary_members || []).join(" & ") || "Other Family Members";
     const setText = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
-    setText("fam-focus-title", `${_primaryMember} — Financial Support & Loan Transparency Summary`);
-    setText("fam-focus-cats-title", `${_primaryMember} — Category Breakdown (Net Direct Care)`);
-    setText("fam-focus-tl-title", `${_primaryMember} — Monthly & Cumulative Care Trajectory (All-Time)`);
-    setText("fam-focus-descs-title", `${_primaryMember} — Top Descriptions Breakdown (Net of Returns)`);
+    setText("fam-focus-title", `${memberLabel(_primaryMember)} — Financial Support & Loan Transparency Summary`);
+    setText("fam-focus-cats-title", `${memberLabel(_primaryMember)} — Category Breakdown (Net Direct Care)`);
+    setText("fam-focus-tl-title", `${memberLabel(_primaryMember)} — Monthly & Cumulative Care Trajectory (All-Time)`);
+    setText("fam-focus-descs-title", `${memberLabel(_primaryMember)} — Top Descriptions Breakdown (Net of Returns)`);
     setText("fam-others-title", `${secNames} — Direct Care Breakdown`);
-    setText("fam-loan-tl-title", `${_primaryMember} — Loan To vs. Loan From Timeline (All-Time)`);
-    setText("fam-agg-title", `${_primaryMember} — Aggregated Summary (Account · Category · Kind)`);
+    setText("fam-loan-tl-title", `${memberLabel(_primaryMember)} — Loan To vs. Loan From Timeline (All-Time)`);
+    setText("fam-agg-title", `${memberLabel(_primaryMember)} — Aggregated Summary (Account · Category · Kind)`);
 
     document.getElementById("family-kpis").innerHTML =
       `<div class="kpi"><div class="kpi-label">Total Family Care (Net)</div><div class="kpi-value info">${fmtINR(k.total_family_care)}</div><div class="kpi-sub">${k.family_pct_income}% of income (filtered)</div></div>` +
       members.map((m) => `
         <div class="kpi" style="border-top:3px solid ${m.color}">
-          <div class="kpi-label">${escapeHtml(m.name)}</div>
+          <div class="kpi-label">${escapeHtml(memberLabel(m.name))}</div>
           <div class="kpi-value" style="color:${m.color}">${fmtINR(m.spend)}</div>
           <div class="kpi-sub">${m.tx_count} txns · All-Time ${fmtCompact(m.all_time_spend)}</div>
         </div>`).join("");
 
     document.getElementById("family-summary-notes").innerHTML = `
       <div class="issue-card" style="border-left-color:${primColor};margin-bottom:6px;">
-        <strong>All-Time Direct Care for ${escapeHtml(_primaryMember)} (Net of Returns):</strong>
+        <strong>All-Time Direct Care for ${escapeHtml(memberLabel(_primaryMember))} (Net of Returns):</strong>
         Gross Paid <strong>${fmtINR(k.primary_all_gross)}</strong> − Returned <span class="pos">${fmtINR(k.primary_all_returned)}</span> = <span class="info"><strong>${fmtINR(k.primary_all_time)}</strong></span> across <strong>${k.primary_all_count}</strong> verified transactions (excluding internal transfers &amp; loans).
       </div>
       <div class="issue-card" style="border-left-color:var(--accent);margin-bottom:0;">
-        <strong>${escapeHtml(_primaryMember)} Loan Ledger (Selected Scope):</strong> Lent (Loan To) <strong>${fmtINR(k.primary_loan_to)}</strong> · Returned (Loan From) <span class="pos">${fmtINR(k.primary_loan_from)}</span> · Net Balance <strong>${fmtINR(k.primary_net_loan)}</strong>.
+        <strong>${escapeHtml(memberLabel(_primaryMember))} Loan Ledger (Selected Scope):</strong> Lent (Loan To) <strong>${fmtINR(k.primary_loan_to)}</strong> · Returned (Loan From) <span class="pos">${fmtINR(k.primary_loan_from)}</span> · Net Balance <strong>${fmtINR(k.primary_net_loan)}</strong>.
       </div>
       ${k.bank_loan_borrowed || k.bank_loan_repaid ? `<div class="issue-card" style="border-left-color:var(--amber);margin:6px 0 0;">
         <strong>Bank Loans for Family Events (Selected Scope):</strong> Borrowed ${fmtINR(k.bank_loan_borrowed)} · Repaid <strong>${fmtINR(k.bank_loan_repaid)}</strong>. Shown separately and not counted as care, because the spending they funded is already counted.
@@ -290,7 +290,7 @@
 
     const memberNames = members.map((m) => m.name);
     drawMemberDonut(data.member_share || [], k.total_family_care || 1);
-    drawHBarSimple("chart-fam-focus-cats", data.primary_categories || [], "category", "amount", () => primColor, (d) => openDrawer({ category: d.category, member: _primaryMember, flow: "expense" }, `${_primaryMember} · ${d.category}`));
+    drawHBarSimple("chart-fam-focus-cats", data.primary_categories || [], "category", "amount", () => primColor, (d) => openDrawer({ category: d.category, member: _primaryMember, flow: "expense" }, `${memberLabel(_primaryMember)} · ${d.category}`));
     drawHBarSimple("chart-fam-focus-descs", data.primary_descriptions || [], "description", "amount", () => primColor, (d) => {
       _famFilter = _primaryMember;
       document.querySelectorAll("#fam-member-pills .viz-pill").forEach((b) => b.classList.toggle("active", b.dataset.mem === _famFilter));
@@ -300,7 +300,7 @@
       document.getElementById("table-family-evidence")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
     });
     drawFocusTimeline(data.primary_timeline || []);
-    drawStackedBars("chart-fam-yearly", data.yearly_by_member || [], "year", memberNames, MEM_COLORS, false);
+    drawStackedBars("chart-fam-yearly", (data.yearly_by_member || []).map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [memberLabel(k), v]))), "year", memberNames.map(memberLabel), Object.fromEntries(memberNames.map((n) => [memberLabel(n), MEM_COLORS[n]])), false);
     drawHBarSimple("chart-fam-parents", data.other_members_categories || [], "category", "amount", (d) => d.color || "#38bdf8", (d) => openDrawer({ category: d.raw_category, member: d.member, flow: "expense" }, d.category));
     drawPrimaryLoanChart(data.primary_loan_timeline || []);
     renderPrimaryAggTable();
@@ -311,7 +311,7 @@
     if (pillsBox) {
       if (_famFilter !== "ALL" && !memberNames.includes(_famFilter)) _famFilter = "ALL";
       pillsBox.innerHTML = `<button class="viz-pill ${_famFilter === "ALL" ? "active" : ""}" data-mem="ALL">All Family</button>` +
-        memberNames.map((n) => `<button class="viz-pill ${_famFilter === n ? "active" : ""}" data-mem="${escapeHtml(n)}">${escapeHtml(n)}</button>`).join("");
+        memberNames.map((n) => `<button class="viz-pill ${_famFilter === n ? "active" : ""}" data-mem="${escapeHtml(n)}">${escapeHtml(memberLabel(n))}</button>`).join("");
       pillsBox.querySelectorAll(".viz-pill").forEach((b) => {
         b.onclick = () => {
           pillsBox.querySelectorAll(".viz-pill").forEach((x) => x.classList.remove("active"));

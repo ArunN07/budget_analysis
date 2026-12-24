@@ -11,9 +11,9 @@ from app.loans import month_label
 from app.panel_details import MONTHS, join
 from app.predictive import build_bill_calendar, build_unusual_payments
 from app.purpose import value_of
+from app.recurring import build_one_time
 from app.solutions.base import Solution, SolutionTools, good
 
-HEALTHY_SHARE = 20  # Share of income that should be kept, in %.
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
 
@@ -37,16 +37,21 @@ class MoneySolutions(SolutionTools):
         rows = self._levers(n, among, pillars)
         return self.bad(problem, *self._limits(rows), *more, gain=self._sum(rows)) if rows else None
 
+    def _once_part(self, gap: float) -> str:
+        """How much of a gap came from purchases that do not come back."""
+        once = min(gap, build_one_time(self.e)["last_12m"] / 12)
+        return f" One-time purchases made {self.fm(once)} of that, so the usual gap is {self.fm(gap - once)}." if once >= self.e.profile.scaled(1000) else ""
+
     # ----- overview -----
     def s_kpi_grid(self) -> Solution | None:
         if not self.total_income:
             return None
         kept = self.total_income - self.total_spend + max(self._pillars().get("Savings", 0.0), 0.0)
         share = kept / self.total_income * 100
-        if share >= HEALTHY_SHARE:
-            return good(f"You kept {share:.0f}% of your income in {self.where}. A healthy share is {HEALTHY_SHARE}% or more.", self._save_step())
+        if share >= self.e.profile.rule("keep_pct"):
+            return good(f"You kept {share:.0f}% of your income in {self.where}. A healthy share is {self.e.profile.rule('keep_pct')}% or more.", self._save_step())
         rows = self._levers(3)
-        return self.bad(f"You kept {share:.0f}% of your income in {self.where}. A healthy share is {HEALTHY_SHARE}%." if share >= 0 else f"{self.fm(-kept)} more was used up than earned in {self.where}.", *self._limits(rows), self._save_step(), gain=self.d["saved"] or self._sum(rows))
+        return self.bad(f"You kept {share:.0f}% of your income in {self.where}. A healthy share is {self.e.profile.rule('keep_pct')}%." if share >= 0 else f"{self.fm(-kept)} more was used up than earned in {self.where}.", *self._limits(rows), self._save_step(), gain=self.d["saved"] or self._sum(rows))
 
     def s_chart_sankey(self) -> Solution | None:
         if not self.total_income or not self.spend:
@@ -82,7 +87,7 @@ class MoneySolutions(SolutionTools):
             return good(f"Income covered spending in {n - short} of the last {n} months.", self._save_step())
         paid = sum(p["monthly"] for p in self.d["people"])
         rows = self._levers(3)
-        return self.bad(f"Spending was above income in {short} of the last {n} months, by {self.fm(-avg)} a month." + (f" The {self.fm(paid)} a month that people pay back covers part of it." if paid else ""),
+        return self.bad(f"Spending was above income in {short} of the last {n} months, by {self.fm(-avg)} a month." + self._once_part(-avg) + (f" The {self.fm(paid)} a month that people pay back covers part of it." if paid else ""),
                         *self._limits(rows), *[self._payee_step(c["category"]) for c in rows[:1]], "Follow the smaller limits on the Goal Planner page too; they bring the rest." if self.d["saved"] > self._sum(rows) + 1 else "", gain=max(self.d["saved"], self._sum(rows)))
 
     def s_chart_yearly_evo(self) -> Solution | None:
@@ -211,10 +216,10 @@ class MoneySolutions(SolutionTools):
 
     def s_chart_bucket_donut(self) -> Solution | None:
         share = self._future_share()
-        if share >= HEALTHY_SHARE:
+        if share >= self.e.profile.rule("keep_pct"):
             return good(f"{share:.0f} of every 100 went to your future in the last 12 months.", self._save_step())
-        want = self.d["income_now"] * HEALTHY_SHARE / 100
-        return self.bad(f"Only {share:.0f} of every 100 went to your future in the last 12 months. {HEALTHY_SHARE} is a healthy share, about {self.fm(want)} a month.", *self._limits(self._levers(2, None, ("Luxury", "Wants"))), self._save_step(), gain=self.d["saved"])
+        want = self.d["income_now"] * self.e.profile.rule("keep_pct") / 100
+        return self.bad(f"Only {share:.0f} of every 100 went to your future in the last 12 months. {self.e.profile.rule('keep_pct')} is a healthy share, about {self.fm(want)} a month.", *self._limits(self._levers(2, None, ("Luxury", "Wants"))), self._save_step(), gain=self.d["saved"])
 
     def s_chart_bucket_bench(self) -> Solution | None:
         p = self._pillars()
@@ -236,7 +241,7 @@ class MoneySolutions(SolutionTools):
         if len(share) < 3:
             return None
         best, now = max(share, key=lambda y: share[y]), max(share)
-        if share[now] >= HEALTHY_SHARE:
+        if share[now] >= self.e.profile.rule("keep_pct"):
             return good(f"{share[now]:.0f}% goes to your future in {now}.", self._save_step())
         ended = next((x for x in self._active() if x["latest_end"] and x["latest_end"] <= self.d["end"]), None)
         return self.bad(f"Your future gets {share[now]:.0f}% in {now}. In {best} it was {share[best]:.0f}%.", self._save_step(), f"When {ended['loan']} ends around {month_label(ended['latest_end'])}, add its {self.fm(ended['emi'])} a month to the transfer." if ended else "", "Buy in every month, also in small amounts. One large year does not replace the habit.", result=self._grow(self.d["flow_plan"]))
@@ -330,7 +335,7 @@ class MoneySolutions(SolutionTools):
     def s_chart_weekday(self) -> Solution | None:
         amt: Counter[int] = Counter()
         for t in self._last_year():
-            if t.spend > 0 and self._choice(t.category):
+            if t.spend > 0 and not t.once and self._choice(t.category):
                 amt[t.weekday] += t.spend
         if len(amt) < 7:
             return None

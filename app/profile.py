@@ -13,6 +13,7 @@ from typing import Any
 
 from app.config import settings
 from app.files import replace_file
+from app.rules import BY_KEY, clean_rules, clean_value
 
 PROFILE_PATH = settings.profile_path
 
@@ -118,7 +119,6 @@ def _group_indian(n: int) -> str:
 
 
 # Words on a payment that show that a trip was a pilgrimage, and well-known places of pilgrimage.
-TRIP_WORDS = ("trip", "travel", "vacation", "holiday")
 DEVOTION_WORDS = (
     "temple", "pooja", "puja", "homa", "hundi", "kanike", "dakshina", "seva", "guru", "guruji", "ashram", "ashrama", "mutt", "mandir", "mandira", "swamy", "devi", "sri rama", "bhagavanta",
     "vedike", "archane", "abhisheka", "prasada", "darshan", "yathra", "yatra", "pilgrimage", "piligrimage", "church", "mosque", "dargah", "gurudwara", "flowers", "coconut", "kumkum",
@@ -130,7 +130,7 @@ DEVOTION_WORDS = (
 GOAL_DEFAULTS: dict[str, Any] = {
     "target": 8_000_000, "years": 10, "return_pct": 8.0, "return_range": 3.0, "income_growth_pct": 5.0, "price_rise_pct": 5.0, "start": 0.0, "keep_value": False, "count_people": True,
 }
-_GOAL_RANGES = {"target": (1, 1e13), "years": (1, 40), "return_pct": (0, 25), "return_range": (0, 10), "income_growth_pct": (0, 25), "price_rise_pct": (0, 20), "start": (0, 1e13)}
+_GOAL_RANGES = {"target": (1, 1e13), "years": (1, 40), "return_pct": (0, 25), "return_range": (0, 10), "income_growth_pct": (0, 25), "price_rise_pct": (0, 20), "start": (0, 1e13), "one_time_year": (0, 1e13)}
 
 
 def _number(value: Any, low: float, high: float) -> float | None:
@@ -186,6 +186,25 @@ def clean_meanings(raw: Any, values: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
+RELATIONS = ("wife", "husband", "partner", "mother", "father", "son", "daughter", "brother", "sister", "friend")
+EVENT_KINDS = ("divorce", "separation")
+
+
+def clean_life_event(raw: Any) -> dict[str, str]:
+    """{"date": "YYYY-MM-DD", "kind": "divorce", "relation": "wife", "person": name of a family member or ""}. Empty without a valid date."""
+    try:
+        day = date.fromisoformat(str(raw["date"]))
+    except (KeyError, TypeError, ValueError):
+        return {}
+    relation, kind = (str(raw.get(k) or "").strip().lower() for k in ("relation", "kind"))
+    return {"date": day.isoformat(), "kind": kind if kind in EVENT_KINDS else EVENT_KINDS[0], "relation": relation if relation in RELATIONS[:3] else "", "person": str(raw.get("person") or "").strip()[:60]}
+
+
+def clean_texts(raw: Any, allowed: tuple[str, ...] | None = None) -> dict[str, str]:
+    """{text: text}, for choices that belong to one payment or one loan."""
+    return {str(k): str(v).strip()[:120] for k, v in (raw.items() if isinstance(raw, dict) else ()) if isinstance(v, str) and (allowed is None or v in allowed)}
+
+
 # What a category can be, and the profile list that stores it.
 CATEGORY_ROLES = {"transfer": "transfer_categories", "loan": "loan_categories", "borrowed": "financing_categories", "income": "income_categories"}
 
@@ -208,7 +227,12 @@ class FinanceProfile:
     life_values: list[str] = field(default_factory=list)  # The three values the user says matter most, in order.
     # What payments really are, when the category cannot say it. First match wins; see clean_meanings().
     meanings: list[dict[str, Any]] = field(default_factory=list)
-    life_event: dict[str, str] = field(default_factory=dict)  # {"date": "YYYY-MM-DD", "person": name}; private, set on the page.
+    life_event: dict[str, str] = field(default_factory=dict)  # A divorce or separation; private, see clean_life_event().
+    show_names: bool = False  # False: people are shown by their relation ("Wife"), so that nobody reads a name by accident.
+    rules: dict[str, Any] = field(default_factory=dict)  # Limits and word lists that the user changed; see app/rules.py.
+    payment_marks: dict[str, str] = field(default_factory=dict)  # Purchase -> "once" or "again"; regular bill -> "no". See app/recurring.py.
+    loan_assets: dict[str, str] = field(default_factory=dict)  # Loan -> the investment it paid for; "" means that nothing was kept.
+    cut_limits: dict[str, float] = field(default_factory=dict)  # Category -> the largest cut in % that the user accepts.
     pages_off: list[str] = field(default_factory=list)  # Pages that are hidden from the menu and the report.
     ride_words: dict[str, list[str]] = field(default_factory=lambda: {k: list(v) for k, v in DEFAULT_RIDE_WORDS.items()})
     loan_terms: dict[str, dict[str, Any]] = field(default_factory=dict)  # Tenure, rate, and balance of loans; see clean_loan_terms().
@@ -219,6 +243,53 @@ class FinanceProfile:
     category_overrides: dict[str, str] = field(default_factory=dict)
     family_members: list[dict[str, Any]] = field(default_factory=lambda: [dict(m, keywords=list(m["keywords"])) for m in DEFAULT_FAMILY_MEMBERS])
     savings_targets: dict[str, Any] = field(default_factory=lambda: dict(DEFAULT_SAVINGS_TARGETS, runway_months=list(DEFAULT_SAVINGS_TARGETS["runway_months"])))
+
+    # ----- rules and people -----
+    def rule(self, key: str) -> Any:
+        """A limit or word list: the user's own value, or the default (see app/rules.py)."""
+        spec = BY_KEY[key]
+        if spec.default == ():  # A word list that is a field of this profile.
+            name, _, part = key.partition(".")
+            return getattr(self, name)[part] if part else getattr(self, name)
+        if key in self.rules:
+            return self.rules[key]
+        return round(self.scaled(spec.default)) if spec.unit == "money" else spec.default
+
+    def set_rule(self, key: str, value: Any) -> bool:
+        """None returns to the default. False when the value is not valid."""
+        spec = BY_KEY.get(key)
+        if spec is None:
+            return False
+        if value is None:
+            cleaned = type(self)().rule(key) if spec.default == () else None
+        elif (cleaned := clean_value(spec, value)) is None:
+            return False
+        if spec.default == ():
+            name, _, part = key.partition(".")
+            if part:
+                getattr(self, name)[part] = list(cleaned)
+            else:
+                setattr(self, name, list(cleaned))
+        elif cleaned is None:
+            self.rules.pop(key, None)
+        else:
+            self.rules[key] = cleaned
+        return True
+
+    def label_of(self, name: str) -> str:
+        """How a family member is shown: by relation, or by name when the user wants names."""
+        member = next((m for m in self.family_members if m["name"] == name), None)
+        relation = (member or {}).get("relation", "")
+        return relation.capitalize() if relation and not self.show_names else name
+
+    def in_words(self, name: str) -> str:
+        """The same inside a sentence: "your wife", or the name."""
+        label = self.label_of(name)
+        return f"your {label.lower()}" if label.lower() in RELATIONS else label
+
+    @property
+    def labels(self) -> dict[str, str]:
+        return {m["name"]: self.label_of(m["name"]) for m in self.family_members}
 
     def classify_kind(self, category: str, amount: float) -> str:
         c = category.strip().lower()
@@ -320,6 +391,7 @@ class FinanceProfile:
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> FinanceProfile:
         base = cls()
+        base.apply_currency_preset(str(raw.get("currency_code") or ""))  # A profile may name only the code; its own symbol and format win below.
         for k in ("profile_name", "active_source", "currency_code", "currency_symbol", "locale", "compact_style"):
             if raw.get(k):
                 setattr(base, k, str(raw[k]))
@@ -353,18 +425,24 @@ class FinanceProfile:
                         "color": str(m.get("color") or "#38bdf8").strip(),
                         "is_primary": bool(m.get("is_primary", False)),
                         "keywords": [str(k).strip() for k in (m.get("keywords") or []) if str(k).strip()],
+                        "relation": _relation(m),
                     })
             if cleaned_mem:
                 base.family_members = cleaned_mem
         base.meanings = clean_meanings(raw.get("meanings"), base.value_keywords)
+        base.rules = clean_rules(raw.get("rules"))
+        base.show_names = raw.get("show_names") is True
+        base.payment_marks = clean_texts(raw.get("payment_marks"), ("once", "again", "no"))
+        base.loan_assets = clean_texts(raw.get("loan_assets"))
         base.goal = clean_goal(raw.get("goal"))
+        own = raw.get("cut_limits") if isinstance(raw.get("cut_limits"), dict) else {}
+        # Older profiles kept the limits inside the goal. They belong to the categories, with or without a goal.
+        base.cut_limits = {**base.goal.pop("limits", {}), **{str(k): v for k, x in own.items() if (v := _number(x, 0, 100)) is not None}}
         base.loan_terms = clean_loan_terms(raw.get("loan_terms"))
-        if isinstance(raw.get("life_event"), dict):
-            try:
-                day = date.fromisoformat(str(raw["life_event"].get("date") or ""))
-                base.life_event = {"date": day.isoformat(), "person": str(raw["life_event"].get("person") or "").strip()[:60]}
-            except ValueError:
-                pass  # No valid date means no event.
+        base.life_event = clean_life_event(raw.get("life_event"))
+        if base.life_event and not base.life_event["relation"]:
+            member = next((m for m in base.family_members if m["name"] == base.life_event["person"]), {})
+            base.life_event["relation"] = member.get("relation") if member.get("relation") in RELATIONS[:3] else "partner"
         if isinstance(raw.get("investment_values"), dict):
             for name, value in raw["investment_values"].items():
                 if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0:
@@ -376,6 +454,16 @@ class FinanceProfile:
             if isinstance(raw["savings_targets"].get("runway_months"), list) and raw["savings_targets"]["runway_months"]:
                 base.savings_targets["runway_months"] = [int(x) for x in raw["savings_targets"]["runway_months"] if int(x) > 0]
         return base
+
+
+def _relation(member: dict[str, Any]) -> str:
+    """What the user chose; for older profiles, the relation that is one of the search words."""
+    if "relation" in member:
+        value = str(member["relation"] or "").strip().lower()
+        return value if value in RELATIONS else ""
+    words = {str(k).strip().lower() for k in member.get("keywords") or []}
+    found = [r for r in RELATIONS if r in words]
+    return found[0] if len(found) == 1 else ""
 
 
 def load_profile(path: Path = PROFILE_PATH) -> FinanceProfile:

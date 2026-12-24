@@ -16,21 +16,6 @@ function renderStepCards(id, steps, note) {
     </div>`).join("")}</div><div class="card-hint">${escapeHtml(note)}</div>`;
 }
 
-/** Save private settings to the profile and draw the page again. */
-async function savePrivateProfile(patch, btn, msg) {
-  btn.disabled = true;
-  msg.textContent = "Saving…";
-  try {
-    const res = await fetch("/api/profile", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) });
-    if (!res.ok) throw new Error(await readError(res));
-    applyMetaState((await res.json()).meta);
-    await refreshActiveTab();
-  } catch (err) {
-    msg.textContent = `Couldn't save: ${err.message}`;
-    btn.disabled = false;
-  }
-}
-
 window.renderSeparationTab = async function renderSeparationTab() {
   const d = await apiGet("/api/separation");
   renderSepLetter(d);
@@ -45,7 +30,7 @@ window.renderSeparationTab = async function renderSeparationTab() {
   const fam = area("Family's health"), body = area("Your own health"), mind = area("Care for your mind"), own = { before: body.before + mind.before, after: body.after + mind.after };
   document.getElementById("sep-kpis").innerHTML = [
     kpiTile("Time Since Then", `${Math.floor(d.days / 365.25)} y ${Math.floor((d.days % 365.25) / 30.44)} m`, "info", `${d.months_after} full months to compare`),
-    kpiTile("Living Cost a Month, Now", fmtINR(d.living.now), d.living.now > d.living.before ? "warn" : "pos", `Before ${fmtCompact(d.living.before)} · without the case and EMIs`),
+    kpiTile("Living Cost a Month, Now", fmtINR(d.living.now), d.living.now > d.living.before ? "warn" : "pos", `Before ${fmtCompact(d.living.before)} · without the case, EMIs, and one-time purchases`),
     kpiTile("Family's Health a Month", fmtINR(fam.after), "warn", `Before ${fmtCompact(fam.before)}`),
     kpiTile("Your Own Health a Month", fmtINR(own.after), "info", `Before ${fmtCompact(own.before)}${mind.after ? " · body and mind" : ""}`),
     kpiTile("Paid for the Case", fmtINR(d.legal.total), "neg", d.legal.total ? `Recently ${fmtCompact(d.legal.pace)} a month` : "Nothing recorded"),
@@ -68,12 +53,7 @@ function renderSepLetter(d) {
   document.getElementById("sep-letter").innerHTML = `
     ${d.available ? `<blockquote class="purpose-quote">${escapeHtml(d.letter.statement)}</blockquote>
       <div class="purpose-cols">${d.letter.columns.map(([title, items]) => `<div><h3>${escapeHtml(title)}</h3>${list(items)}</div>`).join("")}</div>
-      <div class="issue-card" style="border-left-color:var(--green)">${escapeHtml(d.letter.support)}</div>` : `<p class="card-hint">${escapeHtml(d.reason)}</p>`}
-    <div class="purpose-picker"><label>Date <input id="sep-date" type="date" value="${escapeHtml(d.event.date || "")}"></label>
-      <label>Person <select id="sep-person"><option value="">Not listed</option>${d.people.map((p) => `<option${p === d.event.person ? " selected" : ""}>${escapeHtml(p)}</option>`).join("")}</select></label>
-      <button id="sep-save" type="button" class="btn">Save</button> <span id="sep-msg" class="card-hint">Stored only in your private profile file.</span></div>`;
-  const btn = document.getElementById("sep-save"), msg = document.getElementById("sep-msg");
-  btn.addEventListener("click", () => savePrivateProfile({ life_event: { date: document.getElementById("sep-date").value, person: document.getElementById("sep-person").value } }, btn, msg));
+      <div class="issue-card" style="border-left-color:var(--green)">${escapeHtml(d.letter.support)}</div>` : `<p class="card-hint">${escapeHtml(d.reason)}</p>`}`;
 }
 
 /* Two Lives, One Line: monthly living cost with the average of each period. */
@@ -86,7 +66,7 @@ function drawSepLine(d) {
   axisText(svg.append("g").attr("transform", `translate(${m.left},0)`).call(d3.axisLeft(y).ticks(5).tickFormat(fmtCompact)));
   d.line.forEach((r) => {
     const g = svg.append("g").style("cursor", "pointer").on("click", () => openDrawer({ ym: r.ym }, `Transactions — ${r.ym}`))
-      .on("mousemove", (evt) => showTip(evt, `<strong>${MONTH_LABEL(r.ym)}</strong><br/>Living ${fmtINR(r.living)}<br/>The case ${fmtINR(r.divorce)}<br/>EMIs, not in the bar ${fmtINR(r.emis)}`)).on("mouseleave", hideTip);
+      .on("mousemove", (evt) => showTip(evt, `<strong>${MONTH_LABEL(r.ym)}</strong><br/>Living ${fmtINR(r.living)}<br/>The case ${fmtINR(r.divorce)}<br/>One-time purchases, not in the bar ${fmtINR(r.once)}<br/>EMIs, not in the bar ${fmtINR(r.emis)}`)).on("mouseleave", hideTip);
     const base = Math.max(0, r.living), extra = Math.max(0, r.divorce);
     g.append("rect").attr("x", x(r.ym)).attr("width", x.bandwidth()).attr("y", y(base)).attr("height", y(0) - y(base)).attr("rx", 2).attr("fill", r.ym < d.month ? SEP_BEFORE : SEP_AFTER).attr("fill-opacity", 0.55);
     if (extra) g.append("rect").attr("x", x(r.ym)).attr("width", x.bandwidth()).attr("y", y(base + extra)).attr("height", y(base) - y(base + extra)).attr("fill", SEP_EVENT).attr("fill-opacity", 0.85);
@@ -228,9 +208,9 @@ function drawSepRides(d) {
 
 /* Where a Month Goes: income against living cost, EMIs, and the case in three periods. */
 function drawSepMoney(d) {
-  const parts = [["living", "Living cost", SEP_AFTER], ["emis", "Loan EMIs", "#ef4444"], ["divorce", "The case", "#f472b6"]];
+  const parts = [["living", "Living cost", SEP_AFTER], ["emis", "Loan EMIs", "#ef4444"], ["divorce", "The case", "#f472b6"], ["once", "One-time purchases", "#f97316"]];
   const { svg, width, height } = vizCanvas("chart-sep-money", chartH(300)), m = { top: 42, right: 26, bottom: 28, left: 112 };
-  const x = d3.scaleLinear().domain([0, d3.max(d.periods, (p) => Math.max(p.income, p.living + p.emis + p.divorce)) * 1.08]).range([m.left, width - m.right]);
+  const x = d3.scaleLinear().domain([0, d3.max(d.periods, (p) => Math.max(p.income, p.living + p.emis + p.divorce + p.once)) * 1.08]).range([m.left, width - m.right]);
   const y = d3.scaleBand().domain(d.periods.map((p) => p.name)).range([m.top, height - m.bottom]).padding(0.3);
   axisText(svg.append("g").attr("transform", `translate(0,${height - m.bottom})`).call(d3.axisBottom(x).ticks(5).tickFormat(fmtCompact)));
   d.periods.forEach((p) => {

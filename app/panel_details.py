@@ -552,9 +552,9 @@ class PanelDetails(Base):
 
     def d_chart_care_circle(self) -> str | None:
         now, before = self._care_people(True), self._care_people(False)
-        text = "In the last 12 months: " + "; ".join(f"{m['name']} {self.fm(m['amount_12m'])} in {m['months']} months" for m in now) + "." if now else ""
+        text = "In the last 12 months: " + "; ".join(f"{m['label']} {self.fm(m['amount_12m'])} in {m['months']} months" for m in now) + "." if now else ""
         if before:
-            text += " On the outer ring: " + "; ".join(f"{m['name']}, last recorded in {month_name(m['last_month'])}, {self.fm(m['amount_all'])} over all years" for m in before) + "."
+            text += " On the outer ring: " + "; ".join(f"{m['label']}, last recorded in {month_name(m['last_month'])}, {self.fm(m['amount_all'])} over all years" for m in before) + "."
         return text.strip() or None
 
     def d_chart_care_outlook(self) -> str | None:

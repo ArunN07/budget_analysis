@@ -23,7 +23,6 @@ function renderPurposeText(p) {
   const box = document.getElementById("purpose-text");
   if (!p.available) { box.innerHTML = `<p class="card-hint">Six complete months are needed for a reflection.</p>`; return; }
   const list = (items) => `<ul>${items.filter(Boolean).map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ul>`;
-  const pick = (i) => `<select class="purpose-pick" aria-label="Value ${i + 1}"><option value="">Choose…</option>${p.choices.map((v) => `<option value="${escapeHtml(v)}"${p.declared[i] === v ? " selected" : ""}>${escapeHtml(v)}</option>`).join("")}</select>`;
   box.innerHTML = `
     <blockquote class="purpose-quote">${escapeHtml(p.statement)}</blockquote>
     <div class="purpose-cols">
@@ -33,25 +32,8 @@ function renderPurposeText(p) {
     </div>
     <div class="issue-card" style="border-left-color:var(--green)"><strong>One small practice:</strong> ${escapeHtml(p.practice)}</div>
     ${p.alignment ? `<div class="issue-card" style="border-left-color:var(--violet)"><strong>Intention and money match ${p.alignment.score}%.</strong> You chose ${p.declared.map(escapeHtml).join(", ")}. ${escapeHtml(p.alignment.gap_value)} currently ranks ${p.alignment.gap_rank ?? "last"} of ${p.alignment.of} in what you fund.</div>` : ""}
-    <div class="purpose-picker"><strong>What matters most to you?</strong> ${[0, 1, 2].map(pick).join("")} <button id="purpose-save" type="button" class="btn">Save</button> <span id="purpose-msg" class="card-hint"></span></div>
+    <div class="set-links"><button type="button" class="set-link" data-settings="you">Choose what matters most to you</button></div>
     <div class="card-hint">${escapeHtml(p.limits)}</div>`;
-  document.getElementById("purpose-save").addEventListener("click", savePurposeValues);
-}
-
-async function savePurposeValues() {
-  const msg = document.getElementById("purpose-msg"), btn = document.getElementById("purpose-save");
-  const chosen = [...document.querySelectorAll(".purpose-pick")].map((s) => s.value).filter(Boolean);
-  if (new Set(chosen).size !== chosen.length) { msg.textContent = "Choose three different values."; return; }
-  btn.disabled = true;
-  try {
-    const res = await fetch("/api/profile", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ life_values: chosen }) });
-    if (!res.ok) throw new Error(await readError(res));
-    applyMetaState((await res.json()).meta);
-    await refreshActiveTab();
-  } catch (err) {
-    msg.textContent = `Couldn't save: ${err.message}`;
-    btn.disabled = false;
-  }
 }
 
 /* Values Constellation: star size = share of chosen money, halo = how many months it was active, lines = move together. */
@@ -202,7 +184,7 @@ function drawCircleOfCare(d) {
     g.append("line").attr("x1", Math.cos(a) * 26).attr("y1", Math.sin(a) * 26).attr("x2", px).attr("y2", py).attr("stroke", p.color).attr("stroke-opacity", earlier ? 0.35 : 0.55)
       .attr("stroke-width", earlier ? 1.2 : 1 + (p.months / d.window) * 5).attr("stroke-dasharray", earlier ? "4,5" : null);
     const node = g.append("g").attr("transform", `translate(${px},${py})`)
-      .on("mousemove", (evt) => showTip(evt, `<strong>${escapeHtml(p.name)}</strong><br/>${fmtINR(p.amount_12m)} in the last 12 months, in ${p.months} of ${d.window} months<br/>Last recorded support: ${MONTH_LABEL(p.last_month)}<br/>All years: ${fmtINR(p.amount_all)}`)).on("mouseleave", hideTip);
+      .on("mousemove", (evt) => showTip(evt, `<strong>${escapeHtml(p.label)}</strong><br/>${fmtINR(p.amount_12m)} in the last 12 months, in ${p.months} of ${d.window} months<br/>Last recorded support: ${MONTH_LABEL(p.last_month)}<br/>All years: ${fmtINR(p.amount_all)}`)).on("mouseleave", hideTip);
     node.append("circle").attr("r", r).attr("fill", p.color).attr("fill-opacity", earlier ? 0.16 : 0.82).attr("stroke", earlier ? p.color : "none").attr("stroke-width", 2).attr("stroke-dasharray", earlier ? "5,4" : null);
     if (earlier) {
       label(node, 0, 4, MONTH_LABEL(p.last_month), { anchor: "middle", size: 10, weight: 700, fill: "#e2e8f0" });
@@ -211,7 +193,7 @@ function drawCircleOfCare(d) {
       label(node, 0, 4, fmtCompact(p.amount_12m), { anchor: "middle", size: 10, weight: 700, fill: "#ffffff" });
     }
     const above = py < -Math.abs(px); // The name of somebody straight above must not cover "You".
-    label(node, 0, above ? -r - (earlier ? 23 : 13) : r + 20, clip(p.name, 26), { anchor: "middle", size: 11, weight: 700, fill: "#e2e8f0" });
+    label(node, 0, above ? -r - (earlier ? 23 : 13) : r + 20, clip(p.label, 26), { anchor: "middle", size: 11, weight: 700, fill: "#e2e8f0" });
     if (earlier) label(node, 0, above ? -r - 10 : r + 33, `${fmtCompact(p.amount_all)} over all years`, { anchor: "middle", size: 10, fill: "#94a3b8" });
   });
 }

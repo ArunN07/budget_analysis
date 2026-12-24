@@ -53,7 +53,9 @@ class SeparationTests(unittest.TestCase):
     def test_one_large_payment_is_not_called_a_lasting_change(self):
         rows = [*household(), ("2025-03-03", "Card", "Ornaments", "Necklace", -300000, "Jeweller")]
         d = build_separation(make_engine(self, rows, profile=life()))
-        self.assertEqual(next(a for a in d["areas"] if a["key"] == "Gold & ornaments")["reading"], "Mostly one payment")
+        self.assertNotIn("Gold & ornaments", [a["key"] for a in d["areas"]])  # One necklace is not a monthly cost of gold.
+        self.assertGreater(next(a for a in d["areas"] if a["key"] == "One-time purchases")["after"], 0)
+        self.assertEqual(d["living"], build_separation(make_engine(self, household(), profile=life()))["living"])
         self.assertLess(_rank_p([1.0] * 12 + [2.0], [5.0] * 12), 0.05)
         self.assertGreater(_rank_p([1.0, 2.0, 3.0, 4.0], [1.0, 2.0, 3.0, 4.0]), 0.9)
 
@@ -64,6 +66,16 @@ class SeparationTests(unittest.TestCase):
         others = json.dumps({k: v for k, v in found.items() if "sep" not in k.split("-")}).lower()
         self.assertNotRegex(others, r"divorce|separation|lawyer")
         self.assertNotRegex(json.dumps(build_investing(e)).lower(), r"divorce|separation|your case")
+
+    def test_people_are_shown_by_relation_unless_names_are_wanted(self):
+        family = [{"name": "Asha", "relation": "wife", "keywords": ["asha"], "is_primary": True}]
+        rows = [*household(), *[(f"2026-0{m}-06", "Card", "Family Needs", "Asha", -14000, "Asha") for m in range(1, 7)]]
+        for show in (False, True):
+            e = make_engine(self, rows, profile=life(person="", family_members=family, show_names=show))  # No relation chosen: the wife is the partner.
+            d, text = build_separation(e), json.dumps(notes(e))
+            self.assertEqual(next(a["name"] for a in d["areas"] if a["key"] == "Support for {person}"), "Support for Asha" if show else "Support for your wife")
+            self.assertEqual("for Asha" in text, show)
+        self.assertEqual(life(kind="divorce").life_event["kind"], "divorce")
 
     def test_no_date_and_short_histories_explain_themselves(self):
         self.assertIn("date", build_separation(make_engine(self, household()))["reason"])

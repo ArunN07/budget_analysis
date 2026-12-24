@@ -1,6 +1,7 @@
 """Life before and after a separation: what changed in the ledger, how sure that is, and what may help.
 
-The date lives in the private profile (`life_event`), never in the code. This is the only page that may speak about
+The date, the kind (divorce or separation), and who it is about ("your wife") live in the private profile (`life_event`),
+never in the code. A name is shown only when the user wants names. This is the only page that may speak about
 quiet topics. It compares two periods. It must never say that the event caused a change, blame a person, or guess at
 feelings or reasons. Details of the user's own medical payments are not listed, only how many there were. Treatment is
 named only when the user marked it in the profile (`meanings` with `care`).
@@ -17,18 +18,16 @@ from typing import Any
 from app.analytics import BudgetEngine, Transaction
 from app.family_insights import _compile_member_patterns, classify_family_member
 from app.predictive import build_emi_outlook
-from app.profile import matches_any
+from app.profile import RELATIONS, matches_any
+from app.assets import label_of, link_loans
 from app.purpose import _operating, meaning_of, value_of
+from app.recurring import ONE_TIME
 
-PRICE_RISE = 0.05  # A year. An assumption that is stated on the page.
-LEGAL = ("divorce", "legal", "lawyer", "alimony", "advocate")
 AREAS = {
     "Divorce costs": "#f43f5e", "Support for {person}": "#fb7185", "Your own health": "#10b981", "Care for your mind": "#2dd4bf", "Family's health": "#22d3ee", "Family support": "#38bdf8",
     "Home & daily life": "#94a3b8", "Faith & pilgrimage": "#a78bfa", "Shopping & leisure": "#f472b6", "Gold & ornaments": "#eab308", "Gifts & giving": "#f59e0b",
-    "Yourself": "#84cc16", "Insurance": "#6366f1", "Loan EMIs": "#ef4444",
+    "Yourself": "#84cc16", "Insurance": "#6366f1", ONE_TIME: "#f97316", "Loan EMIs": "#ef4444",
 }
-# City travel. Buses and trains to other towns belong to a journey, not to daily life.
-CITY_TRAVEL = ("transport", "commut", "taxi")
 THEMES = {
     "Moving your body": ("yoga", "gym", "fitness", "swim", "badminton", "trek", "cycling", "sports"),
     "Other trips": ("trip", "travel", "holiday"),
@@ -80,34 +79,44 @@ def build_separation(engine: BudgetEngine) -> dict[str, Any]:
 
 
 def _separation(engine: BudgetEngine) -> dict[str, Any]:
-    event = engine.profile.life_event
+    event, profile = engine.profile.life_event, engine.profile
     base = {"available": False, "event": event}
     if not event:
-        return {**base, "reason": "Enter the date above to compare life before and after it."}
+        return {**base, "reason": "Enter the date in Settings, under You and Your Family, to compare life before and after it."}
     day = date.fromisoformat(event["date"])
-    month, person = event["date"][:7], event["person"] or "your partner"
+    # Who it is about: the family member the user chose, or the one with this relation.
+    couple = [m for m in profile.family_members if m.get("relation") in RELATIONS[:3]]
+    same = [m for m in couple if m["relation"] == event["relation"]] or (couple if event["relation"] == "partner" else [])
+    member = event["person"] or (same[0]["name"] if same else "")
+    if same and not event["person"]:
+        event = {**event, "relation": same[0]["relation"]}
+    month, person = event["date"][:7], profile.in_words(member) if member and profile.show_names else f"your {event['relation']}"
+    event = {**event, "person": member}
+    legal_words, gold_words, city_travel = (profile.rule(k) for k in ("legal_words", "gold_words", "city_travel_words"))
     complete = engine.complete_months()
     before = [m for m in complete if _shift(month, -24) <= m < month]
     after = [m for m in complete if m > month]
     if len(before) < 6 or len(after) < 3:
         return {**base, "reason": "At least 6 complete months before the date and 3 after it are needed."}
     year1, now = after[:12], after[-12:]
-    names = {k: k.format(person=person) for k in AREAS}
+    names = {k: k.format(person=person).replace("Divorce costs", f"Costs of the {event['kind']}") for k in AREAS}
     patterns = _compile_member_patterns(engine.profile.family_members)
     as_of = engine.transactions[-1].date.date()
-    prices = (1 + PRICE_RISE) ** ((len(before) + len(after)) / 2 / 12)
+    prices = (1 + profile.rule("past_price_pct") / 100) ** ((len(before) + len(after)) / 2 / 12)
 
     def area(t: Transaction, who: str | None) -> str:
         value = meaning_of(engine, t)
         if t.care:
             return "Care for your mind"
-        if matches_any(t.category, LEGAL):
+        if matches_any(t.category, legal_words):
             return "Divorce costs"
         if who and who == event["person"]:
             return "Support for {person}"
         if value == "Health":
             return "Family's health" if who or "family" in t.category.lower() else "Your own health"
-        if matches_any(t.category, ("ornament", "jewel")):
+        if t.once:
+            return ONE_TIME
+        if matches_any(t.category, gold_words):
             return "Gold & ornaments"
         return {
             "Responsibility": "Loan EMIs", "Home & Living": "Home & daily life", "Family & People": "Family support", "Faith & Devotion": "Faith & pilgrimage",
@@ -143,7 +152,7 @@ def _separation(engine: BudgetEngine) -> dict[str, Any]:
         earned[t.ym] += t.earned
         if t.kind == "capital" and t.pillar == "Savings":
             withdrawn[t.ym] += t.amount
-            if matches_any(f"{t.category} {t.description}", ("gold",)):
+            if matches_any(f"{t.category} {t.description}", gold_words):
                 gold_plan[t.date_str] += t.amount
         if t.spend == 0:
             continue
@@ -155,7 +164,7 @@ def _separation(engine: BudgetEngine) -> dict[str, Any]:
         who, _ = classify_family_member(t, patterns)
         name = area(t, who)
         by_area[name][t.ym] += t.spend
-        shown = f"{t.category} (care for your mind)" if t.care else f"{t.category} (pilgrimage)" if t.meaning == "Faith & Devotion" and value_of(engine, t.category) != t.meaning else t.category
+        shown = ONE_TIME if name == ONE_TIME else f"{t.category} (care for your mind)" if t.care else f"{t.category} (pilgrimage)" if t.meaning == "Faith & Devotion" and value_of(engine, t.category) != t.meaning else t.category
         by_cat[shown][t.ym] += t.spend
         if t.care and value_of(engine, t.category) == "Health":
             clinic[t.date_str] += t.spend
@@ -166,17 +175,17 @@ def _separation(engine: BudgetEngine) -> dict[str, Any]:
             big_area[name] = max(big_area[name], t.spend)
             if t.spend > big_cat.get(shown, (0.0, ""))[0]:
                 big_cat[shown] = (t.spend, t.ym if name in ("Your own health", "Care for your mind") else f"{t.description or t.category}, {t.ym}")
-            if name == "Gold & ornaments":
+            if matches_any(t.category, gold_words):
                 gold_bought[t.date_str] += t.spend
         if name in ("Your own health", "Family's health", "Care for your mind") or who == event["person"] and meaning_of(engine, t) == "Health":
-            lanes[{"Your own health": "You", "Care for your mind": "Your mind"}.get(name) or who or "Others"][t.ym] += t.spend
+            lanes[{"Your own health": "You", "Care for your mind": "Your mind"}.get(name) or profile.label_of(who or "Others")][t.ym] += t.spend
         if name == "Your own health" and t.amount < 0:
             visits[t.ym].add(t.date_str)
         if name == "Divorce costs" and t.date.date() >= day:
             legal[t.ym] += t.spend
             legal_kinds[t.description or t.category] += t.spend
             first_legal = first_legal or t.date_str
-        if t.amount < 0 and matches_any(t.category, CITY_TRAVEL):
+        if t.amount < 0 and matches_any(t.category, city_travel):
             ride = f"{t.payee} {t.description}"
             words = engine.profile.ride_words
             mode = None if matches_any(ride, words["long_distance"]) else next((k for k in ("cab", "public") if matches_any(ride, words[k])), None)
@@ -210,28 +219,29 @@ def _separation(engine: BudgetEngine) -> dict[str, Any]:
     ups = sorted((c for c in cats if c["beyond_prices"] > floor), key=lambda c: -c["beyond_prices"])[:9]
     downs = sorted((c for c in cats if c["after"] < c["before"] - floor), key=lambda c: c["after"] - c["before"])[:6]
 
-    fixed = ("Divorce costs", "Loan EMIs")
+    fixed = ("Divorce costs", "Loan EMIs", ONE_TIME)
+    her = profile.label_of(member) if member else ""
     living = Counter({m: sum(s[m] for k, s in by_area.items() if k not in fixed) for m in [*before, month, *after]})
     pace = statistics.fmean(legal[m] for m in after[-6:])
     running, curve = 0.0, []
     for m in sorted({*legal, *after}):
         running += legal[m]
         curve.append({"ym": m, "paid": round(legal[m], 2), "total": round(running, 2)})
-    emis = build_emi_outlook(engine)
+    emis, links = build_emi_outlook(engine), {k: v["asset"] for k, v in link_loans(engine).items()}
     lent, came = Counter(), Counter()
     for t in engine.transactions:
         if t.kind == "loan":
             (lent if t.amount < 0 else came)[t.ym] += abs(t.amount)
     periods = [{
         "name": name, "months": len(ms), "income": round(mean(earned, ms), 2), "living": round(mean(living, ms), 2), "emis": round(mean(by_area["Loan EMIs"], ms), 2),
-        "divorce": round(mean(by_area["Divorce costs"], ms), 2), "saved": round(mean(saved, ms) - mean(withdrawn, ms), 2), "lent": round(mean(lent, ms) - mean(came, ms), 2),
+        "divorce": round(mean(by_area["Divorce costs"], ms), 2), "once": round(mean(by_area[ONE_TIME], ms), 2), "saved": round(mean(saved, ms) - mean(withdrawn, ms), 2), "lent": round(mean(lent, ms) - mean(came, ms), 2),
     } for name, ms in (("Before", before), ("First year after", year1), ("Latest 12 months", now))]
-    lane_order = sorted(lanes, key=lambda k: (k != "You", k != "Your mind", k == event["person"], -sum(lanes[k].values())))
+    lane_order = sorted(lanes, key=lambda k: (k != "You", k != "Your mind", k == her, -sum(lanes[k].values())))
     q_last = math.floor(((as_of.year - day.year) * 12 + as_of.month - day.month) / 3)
     out = {
-        "available": True, "event": event, "person": person, "month": month, "days": (as_of - day).days, "months_after": len(after), "price_pct": round((prices - 1) * 100),
+        "available": True, "event": event, "person": person, "lane": her, "one_time": {"before": round(mean(by_area[ONE_TIME], before), 2), "now": round(mean(by_area[ONE_TIME], now), 2)}, "month": month, "days": (as_of - day).days, "months_after": len(after), "price_pct": round((prices - 1) * 100),
         "period_before": [before[0], before[-1]], "period_after": [after[0], after[-1]], "areas": areas, "ups": ups, "downs": downs,
-        "line": [{"ym": m, "living": round(living[m], 2), "divorce": round(by_area["Divorce costs"][m], 2), "emis": round(by_area["Loan EMIs"][m], 2)} for m in [*before, month, *after]],
+        "line": [{"ym": m, "living": round(living[m], 2), "divorce": round(by_area["Divorce costs"][m], 2), "once": round(by_area[ONE_TIME][m], 2), "emis": round(by_area["Loan EMIs"][m], 2)} for m in [*before, month, *after]],
         "living": {"before": round(mean(living, before), 2), "after": round(mean(living, after), 2), "now": round(mean(living, now), 2)},
         "health": {
             "lanes": [{"name": k, "before": round(mean(lanes[k], before), 2), "after": round(mean(lanes[k], after), 2), "months": [{"ym": m, "amount": round(lanes[k][m], 2)} for m in [*before, month, *after] if lanes[k][m] > 0]} for k in lane_order],
@@ -244,7 +254,7 @@ def _separation(engine: BudgetEngine) -> dict[str, Any]:
             "place": clinic_names.most_common(1)[0][0] if clinic_names else "", "days": len(clinic), "first": min(clinic, default=""), "total": round(sum(clinic.values()) + care_travel, 2), "travel": round(care_travel, 2),
             "monthly": round(mean(by_area["Care for your mind"], now), 2), "weeks": max(0, (date.fromisoformat(min(clinic)) - day).days // 7) if clinic else 0,
         },
-        "new_loans": [{"loan": x["loan"], "since": min([x["first"], *(t.date_str for t in engine.transactions if t.pillar == "Savings" and (t.description or "").lower().startswith(x["loan"].split()[0].lower()))])} for x in emis["active"] if x["first"] > event["date"]],
+        "new_loans": [{"loan": x["loan"], "since": min([x["first"], *(t.date_str for t in engine.transactions if t.pillar == "Savings" and links.get(x["loan"]) and label_of(t, profile)[0] == links[x["loan"]])])} for x in emis["active"] if x["first"] > event["date"]],
         "gold_from_plan": round(sum(min(v, gold_plan[day_]) for day_, v in gold_bought.items()), 2), "big_saving": {"amount": big_saving[0], "text": big_saving[1]},
         "care_months": sum(by_area["Family support"][m] > 0 for m in after),
         "person_accounts": sorted({t.account for t in engine.transactions if event["person"] and event["person"].lower() in t.account.lower()}),
@@ -279,7 +289,7 @@ def _letter(engine: BudgetEngine, d: dict[str, Any]) -> dict[str, Any]:
     fm = engine.profile.format_money
     own, fam, legal, emi = (_get(d, k) for k in ("Your own health", "Family's health", "Divorce costs", "Loan EMIs"))
     lanes, r = {x["name"]: x for x in d["health"]["lanes"]}, d["rides"]
-    others_b, mind = sum(x["before"] for k, x in lanes.items() if k not in ("You", "Your mind", d["event"]["person"])), d["mind"]
+    others_b, mind = sum(x["before"] for k, x in lanes.items() if k not in ("You", "Your mind", d["lane"])), d["mind"]
     soon = f", {mind['weeks']} weeks after the date" if mind["first"] > d["event"]["date"] and mind["weeks"] < 52 else ""
     changed = [
         f"Medical costs for the rest of your family went from {fm(others_b)} to {fm(fam['after'])} a month." if fam["after"] > others_b * 1.2 else "",
@@ -292,17 +302,17 @@ def _letter(engine: BudgetEngine, d: dict[str, Any]) -> dict[str, Any]:
         f"{fm(d['gold_from_plan'])} of the gold was paid with your own gold savings plan, so that part is savings in another form." if d["gold_from_plan"] else "",
     ]
     first_year, latest = d["periods"][1]["living"], d["living"]["now"]
-    loans = [f"{x['loan']} payments began after the date" + (f", but the first payment for it was in {x['since'][:7]}, before the separation" if x["since"] < d["event"]["date"] else "") for x in d["new_loans"]]
+    loans = [f"{x['loan']} payments began after the date" + (f", but the first payment for it was in {x['since'][:7]}, before the {d['event']['kind']}" if x["since"] < d["event"]["date"] else "") for x in d["new_loans"]]
     steady = [a["name"] for a in d["areas"] if a["reading"] == "No clear change" and a["after"] > engine.profile.scaled(1500)]
     active = [r["theme"].lower() for r in d["recovery"] if sum(c["count"] for c in r["cells"] if c["q"] >= max(0, r["cells"][-1]["q"] - 3)) > 0]
     held = [
-        f"Living cost, without the case and EMIs, was {fm(d['living']['before'])} a month before, {fm(first_year)} in the first year after, and {fm(latest)} in the latest 12 months." + (" The rise came later, not right after the separation." if first_year < d["living"]["before"] < latest else ""),
+        f"Living cost, without the case, EMIs, and one-time purchases, was {fm(d['living']['before'])} a month before, {fm(first_year)} in the first year after, and {fm(latest)} in the latest 12 months." + (f" The rise came later, not right after the {d['event']['kind']}." if first_year < d["living"]["before"] < latest else ""),
         "You asked for help and kept going back. That takes strength, and it is the most useful spending on this page." if mind["days"] >= 3 else "",
         f"No clear change: {', '.join(steady)}." if steady else "",
         f"In the last year your records still show: {', '.join(active)}. Many people lean on these in hard times." if active else "",
     ]
     apart = [
-        f"Loan EMIs went from {fm(emi['before'])} to {fm(emi['after'])} a month. {'. '.join(loans)}. EMIs are therefore shown apart and not counted as a cost of the separation." if loans else "",
+        f"Loan EMIs went from {fm(emi['before'])} to {fm(emi['after'])} a month. {'. '.join(loans)}. EMIs are therefore shown apart and not counted as a cost of the {d['event']['kind']}." if loans else "",
         "Parents grow older, prices rise, and salaries change in the same years. The records show what changed, not why.",
         "They also cannot show grief, sleep, or peace. If those are hard right now, that matters more than any figure here.",
     ]
@@ -361,7 +371,7 @@ class SeparationNotes:
 
     def d_sep_kpis(self) -> str | None:
         d = self._sep()
-        return d and f"Before means {d['period_before'][0]} to {d['period_before'][1]}, after means {d['period_after'][0]} to {d['period_after'][1]}. The month of the date is left out. Prices alone may explain a rise of about {d['price_pct']}%, assuming 5% a year."
+        return d and f"Before means {d['period_before'][0]} to {d['period_before'][1]}, after means {d['period_after'][0]} to {d['period_after'][1]}. The month of the date is left out. Prices alone may explain a rise of about {d['price_pct']}%, assuming {self.e.profile.rule('past_price_pct'):g}% a year."
 
     def n_sep_letter(self) -> Note | None:
         d = self._sep()
@@ -397,7 +407,7 @@ class SeparationNotes:
 
     def n_chart_sep_health(self) -> Note | None:
         d = self._sep()
-        lanes = [x for x in d["health"]["lanes"] if x["name"] not in ("You", "Your mind", d["event"]["person"])] if d else []
+        lanes = [x for x in d["health"]["lanes"] if x["name"] not in ("You", "Your mind", d["lane"])] if d else []
         up = max(lanes, key=lambda x: x["after"] - x["before"], default=None)
         return (f"The largest medical change is for {up['name']}: {self.fm(up['before'])} a month before, {self.fm(up['after'])} after.", "Check the health cover for this person first, then your own.") if up and up["after"] > up["before"] else None
 
@@ -430,7 +440,7 @@ class SeparationNotes:
 
     def n_table_sep_cats(self) -> Note | None:
         d = self._sep()
-        clear = [c for c in d["ups"] if c["reading"] == "Clearly higher" and not matches_any(c["name"], LEGAL)] if d else []
+        clear = [c for c in d["ups"] if c["reading"] == "Clearly higher" and not matches_any(c["name"], self.e.profile.rule("legal_words"))] if d else []
         return (f"{', '.join(c['name'] for c in clear[:3])} rose in most months, so {'this is a new habit or need' if len(clear) == 1 else 'these are new habits or needs'}.", "Give each of them a monthly amount. Treat rows marked as one payment as events, not as habits.") if clear else None
 
     def d_table_sep_cats(self) -> str | None:

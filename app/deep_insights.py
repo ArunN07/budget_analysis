@@ -585,7 +585,7 @@ def _cfp_advisory(engine: BudgetEngine) -> dict[str, Any]:
         inc_sources[t.category] += t.earned
         if fixed[t.category]:
             r12_fixed += t.spend
-        if t.pillar == "Needs":
+        if t.pillar == "Needs" and not t.once:
             r12_essential += t.spend
     inc_sources = +inc_sources
     # Only money still deployed counts toward FI; withdrawn investments are not wealth any more.

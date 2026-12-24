@@ -60,6 +60,20 @@ flowchart LR
 
 The engine reads two files in the final columns and does not know where they came from. A source brings its own profile, so data sets never share categories or people.
 
+## Settings
+
+```mermaid
+flowchart LR
+    PAGE["Settings page<br/>one change"] -->|POST /api/settings/part| SEC["Section.change()<br/>on a copy of the profile"]
+    SEC -->|valid| SAVE["LedgerSession.save()"] --> RE["engine.reclassify()<br/>no file is read again"]
+    SEC -->|not valid| ERR["400, nothing changed"]
+    RE --> OUT["meta + this part only"] --> PAGE
+    RULES["app/rules.py"] --> CALC["All calculations"]
+    REC["app/recurring.py"] --> CALC
+    AST["app/assets.py"] --> CALC
+    RE --> RULES & REC & AST
+```
+
 ## Smart Sync & PDF Export Sequence
 
 ```mermaid
@@ -112,7 +126,11 @@ sequenceDiagram
 | `app/sources/` | `LedgerSource` and its optional abilities (`base.py`), BudgetPulse, uploaded data sets, and the registry |
 | `app/session.py` | `LedgerSession`: the open source with its profile and engine. The only place that switches them |
 | `app/jobs.py` | One background task at a time, used for the sync |
-| `app/setup_api.py` | Endpoints of the Data & Setup page |
+| `app/rules.py` | The list of every limit, assumption, and word list that a calculation uses, with its default, range, and explanation. Read with `profile.rule(key)` |
+| `app/recurring.py` | Decides whether a payment is one-time (`Transaction.once`) and how much a usual year of such purchases costs |
+| `app/assets.py` | Links loans to the investments they paid for, and splits every EMI into the part that is yours and the interest |
+| `app/settings_api.py` | Settings page: one `Section` class per part, each with `read()` and `change()` |
+| `app/setup_api.py` | Settings page: sources, uploads, categories, and accounts |
 | `app/loans.py` | Where a loan stands: EMIs paid and left, balance, rate, and end, from the entered terms and the ledger |
 | `app/goal.py` | Goal planner: what can be cut, the month-by-month calculation, the search for the smallest cut, steps, and the solution for every page |
 | `app/economics.py`, `app/stats.py` | Economist's View (models, reading, notes) and its small statistics toolbox |
@@ -134,7 +152,7 @@ sequenceDiagram
 | `app/family_insights.py` | Verifiable Family Care & Support Evidence (people from the settings), Week-of-Month & 24M Income Utilization Patterns, and Job Uncertainty Savings Shield |
 | `app/server.py` | FastAPI app (`budget-app`), REST endpoints, live `/api/sync`, `/api/profile`, and theme-aware headless Chrome/Edge `/api/export-pdf` |
 | `app/static/vendor/` | Offline-bundled `d3.v7.min.js` and `d3-sankey.min.js` (zero external CDN dependencies) |
-| `app/static/index.html` | 18 pages plus Data & Setup with Light/Dark theme switch, docked collapsible left sidebar, top-right `⚙` action menu, and slide-over Transaction Ledger drawer |
+| `app/static/index.html` | 18 pages plus Settings with Light/Dark theme switch, docked collapsible left sidebar, top-right `⚙` action menu, and slide-over Transaction Ledger drawer |
 | `app/static/styles.css` | Obsidian Dark & Crisp Light themes (CSS variables + Light SVG contrast remapping) |
 | `app/static/print_report.css`, `print_screen.css` | Full report sheets, and Ctrl+P / Cmd+P of the current tab |
 | `app/static/app.js` | Core state, theme persistence, dynamic currency formatting, filter sync, drawer, PDF trigger, and D3 renderers for Tabs 1–6 & Gallery |
@@ -148,10 +166,11 @@ sequenceDiagram
 | `app/static/panel_guide.js` | What each panel shows, how to read it, and why it matters |
 | `app/static/print_layout.js` | Fills A4 sheets for the full report, one page, or one panel |
 | `app/static/page_export.js` | `Export Page`: the current tab as PDF or PNG |
-| `app/static/loan_terms.js` | The form for loan terms (Loans, Goal Planner, Data & Setup) and the Loan Tracker chart |
-| `app/static/goal_tab.js` | Goal Planner with its inputs, and the goal strip on every other page |
+| `app/static/loan_terms.js` | The Loan Tracker chart |
+| `app/static/goal_tab.js` | Goal Planner, its form in Settings, and the goal strip on every other page |
 | `app/static/economics_tab.js` | Economist's View, with the category-to-payee drilldown |
-| `app/static/setup_tab.js` | Data & Setup: sources, column mapping with live preview, categories, accounts, people, pages |
+| `app/static/settings_tab.js` | Settings page: menu, saving in place, and the parts for loans, investments, payments, rules, and people |
+| `app/static/setup_tab.js` | Settings page: sources, column mapping with live preview, categories, and accounts |
 | `app/static/data_refresh.js` | Follows a sync, redraws the open page with new data, and catches up when the window comes back |
 | `app/static/panel_export.js` | Per-panel `↓ Export` menu on every `.card` (A4 PDF and PNG / SVG / CSV / formatted Excel) + automatic 3-state column sorting (`Asc ▲` → `Desc ▼` → `Initial ⇅`) on all tables |
 | `tests/` | Regression tests on synthetic data (adapter, metrics, models and advice, exports, sync against a fake server, server guards) |

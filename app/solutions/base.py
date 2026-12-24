@@ -15,6 +15,7 @@ from app.people import build_people
 from app.predictive import build_emi_outlook, build_sinking_fund
 from app.profile import matches_any
 from app.purpose import meaning_of
+from app.recurring import ONE_TIME, build_one_time
 
 if TYPE_CHECKING:
     from app.advisor import _PanelNotes
@@ -94,6 +95,8 @@ class SolutionTools(Base):
         return f" Within {names[0]}, treatment always comes first." if names else ""
 
     def _limit(self, c: dict[str, Any]) -> str:
+        if c["category"] == ONE_TIME:
+            return f"{ONE_TIME}: {self.fm(c['new'] * 12)} in a whole year instead of {self.fm(c['now'] * 12)}."
         if c["new"] < 1:
             return f"{c['category']}: nothing for now instead of {self.fm(c['now'])} a month.{self._health_first([c])}"
         return f"{c['category']}: {self.fm(c['new'])} a month instead of {self.fm(c['now'])}.{self._health_first([c])}"
@@ -119,6 +122,9 @@ class SolutionTools(Base):
 
     def _payee_step(self, category: str) -> str:
         """The one or two payees that decide about a category."""
+        if category == ONE_TIME:
+            top = sorted((e for e in build_one_time(self.e)["events"] if self._touchable(f"{e['category']} {e['what']}")), key=lambda e: -e["amount"])[:3]
+            return "Last year these were the largest: " + ", ".join(f"{e['what']} {self.fm(e['amount'])}" for e in top) + ". Save for the next one first, and wait 30 days before you buy it." if top else ""
         row = self._row(category)
         rows = [p for p in build_goal_payees(self.e, category)["rows"] if p["payee"] not in row["contracts"] and self._touchable(p["payee"])] if row and row["group"] != "Family support" else []
         free = row["now"] - row["fixed"] if row else 0.0
@@ -200,7 +206,7 @@ class SolutionTools(Base):
             return ["You have no running EMI. Keep it that way while you save."], 0.0
         big = loans[0]
         if big["left"] is None:
-            steps.append(f"Enter the tenure and the interest of {big['loan']} in the Loan Tracker. Without them nobody can tell what a better rate would save.")
+            steps.append(f"Enter the tenure and the interest of {big['loan']} in Settings, under Loans. Without them nobody can tell what a better rate would save.")
         elif (c := self._cheaper(big)) and big["to_go"] > 12:
             steps.append(f"Ask the lender of {big['loan']} for a lower rate than {big['rate']:g}%, and get one offer from another bank. One point less saves {self.fm(c[0])} a month and {self.fm(c[1])} in all, before fees.")
             gain = c[0]

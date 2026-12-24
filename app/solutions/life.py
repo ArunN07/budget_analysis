@@ -11,7 +11,6 @@ from app.predictive import build_emi_outlook, build_lending_outlook
 from app.purpose import build_family_outlook, build_hundred, build_life_chapters, build_money_eq, build_purpose, build_values
 from app.solutions.base import Solution, SolutionTools, good
 
-EMI_LIMIT = 30  # Share of income for EMIs that still leaves room to save, in %.
 JOY = ("Joy & Experiences", "Everyday Self")
 
 
@@ -24,10 +23,10 @@ class LifeSolutions(SolutionTools):
     def s_loan_kpis(self) -> Solution | None:
         if not self._active():
             return good("You have no running EMI.", self._save_step())
-        share = self.d["emi_now"] / self.d["income_now"] * 100
-        if share <= EMI_LIMIT:
+        share, limit = self.d["emi_now"] / self.d["income_now"] * 100, self.e.profile.rule("emi_limit_pct")
+        if share <= limit:
             return good(f"EMIs take {share:.0f}% of your income, which leaves room to save.", self._loan_steps()[0][0])
-        return self._loan_fix(f"The EMIs that still run take {self.fm(self.d['emi_now'])} a month, {share:.0f}% of your income. Up to {EMI_LIMIT}% leaves room to save.")
+        return self._loan_fix(f"The EMIs that still run take {self.fm(self.d['emi_now'])} a month, {share:.0f}% of your income. Up to {limit}% leaves room to save.")
 
     def s_chart_loan_emi(self) -> Solution | None:
         loans = self._active()
@@ -45,19 +44,19 @@ class LifeSolutions(SolutionTools):
                         "Use bonuses, refunds, and repaid money for this, never the money for the month.", result=f"{self.fm(small['left'])} once, and then {self.fm(small['emi'])} a month is yours." if same else f"Every {self.fm(self.e.profile.scaled(100000))} paid early on {dear['loan']} saves {self.fm(self.e.profile.scaled(100000) * dear['rate'] / 100)} of interest a year.")
 
     def s_chart_loan_dti(self) -> Solution | None:
-        income, loans = self.d["income_now"], self._active()
+        income, loans, limit = self.d["income_now"], self._active(), self.e.profile.rule("emi_limit_pct")
         share = self.d["emi_now"] / income * 100
-        if share <= EMI_LIMIT:
+        if share <= limit:
             return good(f"EMIs take {share:.0f}% of income.", "Keep it below this line before you agree to a new loan.")
         left, path = self.d["emi_now"], []
         for x in sorted((x for x in loans if x["latest_end"]), key=lambda x: x["latest_end"]):
             left -= x["emi"]
             path.append(f"{left / income * 100:.0f}% after {x['loan']} ends ({month_label(x['latest_end'])})")
-            if left / income * 100 <= EMI_LIMIT:
+            if left / income * 100 <= limit:
                 break
-        over = self.d["emi_now"] - income * EMI_LIMIT / 100
-        return self.bad(f"The EMIs that still run take {share:.0f}% of your income, without loans that have ended. For {EMI_LIMIT}% they would have to be {self.fm(over)} a month lower.", "Take no new loan. Time alone then brings it down: " + ", ".join(path) + "." if path else "Take no new loan, and enter the tenure of each loan to see when this improves.",
-                        self._loan_steps()[0][0], f"Or raise income: with {self.fm(self.d['emi_now'] / EMI_LIMIT * 100)} a month the same EMIs would be {EMI_LIMIT}%.", gain=self._loan_steps()[1], result="" if self._loan_steps()[1] else "The share falls with every loan that ends.")
+        over = self.d["emi_now"] - income * limit / 100
+        return self.bad(f"The EMIs that still run take {share:.0f}% of your income, without loans that have ended. For {limit}% they would have to be {self.fm(over)} a month lower.", "Take no new loan. Time alone then brings it down: " + ", ".join(path) + "." if path else "Take no new loan, and enter the tenure of each loan to see when this improves.",
+                        self._loan_steps()[0][0], f"Or raise income: with {self.fm(self.d['emi_now'] / limit * 100)} a month the same EMIs would be {limit}%.", gain=self._loan_steps()[1], result="" if self._loan_steps()[1] else "The share falls with every loan that ends.")
 
     def s_chart_loan_util(self) -> Solution | None:
         u = self._loans()["utilization"]
@@ -83,7 +82,7 @@ class LifeSolutions(SolutionTools):
         if x["lent_12m"] < self.e.profile.scaled(5000) and not late:
             return good("You lend little, and nobody without a plan owes you a large amount.", "Keep it that way.")
         return self.bad(f"{100 - c[365]:.0f} of every 100 you lend is not back after a year. You lent {self.fm(x['lent_12m'])} in the last 12 months.", "Write to these people this week: " + ", ".join(f"{p['person']} ({self.fm(p['balance'])})" for p in late[:3]) + "." if late else "", "For every new loan agree on a date and an instalment before you send the money, and ask after 60 days.",
-                        f"Set a limit for the year, for example {self.fm(self.d['income_now'] / 4)} in all.", result=f"By your own record, about {self.fm(lost)} of last year's loans would otherwise still be out after a year.")
+                        f"Set a limit for the year, for example {self.fm(self.d['income_now'] * self.e.profile.rule('lend_limit_pct') / 100)} in all.", result=f"By your own record, about {self.fm(lost)} of last year's loans would otherwise still be out after a year.")
 
     def s_chart_loan_tracker(self) -> Solution | None:
         loans = self._active()
@@ -91,10 +90,10 @@ class LifeSolutions(SolutionTools):
             return good("You have no running EMI.", self._save_step())
         warned = next((x for x in loans if x["warning"]), None)
         if warned:
-            return self.bad(f"The figures of {warned['loan']} do not fit together.", warned["warning"], "Take the loan letter and correct the tenure, the first EMI, or the interest below.", result="Every plan in this app becomes right again.")
+            return self.bad(f"The figures of {warned['loan']} do not fit together.", warned["warning"], "Take the loan letter and correct the tenure, the first EMI, or the interest in Settings, under Loans.", result="Every plan in this app becomes right again.")
         open_ = [x for x in loans if x["source"] != "you"]
         if open_:
-            return self.bad(f"{join([x['loan'] for x in open_])} {'has' if len(open_) == 1 else 'have'} no terms from you, so {'its' if len(open_) == 1 else 'their'} end is only an estimate.", f"Find the loan letter of {open_[0]['loan']}. Enter the total tenure, the first EMI, and the interest below.", *self._loan_steps()[0][:2], gain=self._loan_steps()[1])
+            return self.bad(f"{join([x['loan'] for x in open_])} {'has' if len(open_) == 1 else 'have'} no terms from you, so {'its' if len(open_) == 1 else 'their'} end is only an estimate.", f"Find the loan letter of {open_[0]['loan']}. Enter the total tenure, the first EMI, and the interest in Settings, under Loans.", *self._loan_steps()[0][:2], gain=self._loan_steps()[1])
         far = max(loans, key=lambda x: x["to_go"] or 0)
         s = self._sooner(far)
         return self.bad(f"{far['loan']} runs until {month_label(far['latest_end'])}, {far['to_go']} more EMIs.", f"One extra EMI a year ends it {s[0]} months sooner." if s else "", *self._loan_steps()[0][:1], gain=self._loan_steps()[1]) if far["latest_end"] and (far["to_go"] or 0) > 60 else good("All loans have a known end within five years.", *self._loan_steps()[0][-2:])
@@ -173,12 +172,12 @@ class LifeSolutions(SolutionTools):
 
     def s_chart_fam_donut(self) -> Solution | None:
         o = self._family()
-        now = sorted((m for m in self._people_supported(o) if m["amount_12m"] > 0), key=lambda m: -m["amount_12m"]) if o else []
+        now = sorted((m for m in self._people_supported(o) if m["usual_month"] > 0), key=lambda m: -m["usual_month"]) if o else []
         if not now:
             return good("No family member received support in the last 12 months.")
-        whole = sum(m["amount_12m"] for m in now)
+        whole = sum(m["usual_month"] for m in now)
         top = now[0]
-        return self.bad(f"{top['name']} receives {top['amount_12m'] / whole * 100:.0f}% of today's support. Without a fixed sum, neither of you can plan.", f"Agree on a fixed sum near {self.fm(top['amount_12m'] / 12)} a month for {top['name']}.", *[f"{m['name']}: {self.fm(m['amount_12m'] / 12)} a month." for m in now[1:3]], "Pay large bills, such as medicine, directly and outside of this sum.", result="Support becomes a plan and no longer depends on the state of your account.")
+        return self.bad(f"{top['label']} receives {top['usual_month'] / whole * 100:.0f}% of today's regular support. Without a fixed sum, neither of you can plan.", f"Agree on a fixed sum near {self.fm(top['usual_month'])} a month for {self.e.profile.in_words(top['name'])}.", *[f"{m['label']}: {self.fm(m['usual_month'])} a month." for m in now[1:3]], "Pay large bills, such as medicine, directly and outside of this sum.", result="Support becomes a plan and no longer depends on the state of your account.")
 
     def s_chart_fam_yearly(self) -> Solution | None:
         o = self._family()
@@ -199,13 +198,13 @@ class LifeSolutions(SolutionTools):
     def _focus(self, say: str) -> Solution | None:
         tl = self.family()["primary_timeline"]
         if not tl:
-            return good(f"No support is recorded for {self._primary()} here.", "Look at the other family panels, or choose another main person in your profile.")
+            return good(f"No support is recorded for {self._primary()} here.", "Look at the other family panels, or choose another main person in Settings.")
         end = self._no_longer()
         if end:
             return good(f"Nothing is open here. The last support for {self._primary()} was in {month_label(end)}.", say)
         o = self._family()
-        m = next((m for m in o["members"] if m["name"] == self._primary()), None) if o else None
-        return self.bad(f"Support for {self._primary()} has no fixed amount.", f"Agree on about {self.fm(m['amount_12m'] / 12)} a month." if m else "Agree on a fixed amount.", say, result="Both sides know what to expect.")
+        m = next((m for m in o["members"] if m["name"] == self.family()["primary_member"]), None) if o else None
+        return self.bad(f"Support for {self._primary()} has no fixed amount.", f"Agree on about {self.fm(m['usual_month'])} a month." if m else "Agree on a fixed amount.", say, result="Both sides know what to expect.")
 
     def s_chart_fam_focus_cats(self) -> Solution | None:
         return self._focus("Keep these records as they are; they show what you gave.")
@@ -249,7 +248,7 @@ class LifeSolutions(SolutionTools):
         if not gaps:
             return good("Everyone you support now can count on you every month.", "Add one call or visit a month. It costs nothing.")
         g = min(gaps, key=lambda m: m["months"])
-        return self.bad(f"{g['name']} was supported in only {g['months']} of {o['window']} months.", f"Send {self.fm(g['amount_12m'] / 12)} every month and not {self.fm(g['amount_12m'] / g['months'])} now and then.", "If it was for one occasion only, nothing has to change.", result="The same money helps more, because it can be planned.")
+        return self.bad(f"{g['label']} was supported in only {g['months']} of {o['window']} months.", f"Send {self.fm(g['amount_12m'] / 12)} every month and not {self.fm(g['amount_12m'] / g['months'])} now and then.", "If it was for one occasion only, nothing has to change.", result="The same money helps more, because it can be planned.")
 
     def s_chart_care_outlook(self) -> Solution | None:
         o = self._family()
@@ -282,7 +281,7 @@ class LifeSolutions(SolutionTools):
         return self._skill_fix()
 
     def s_chart_eq_radar(self) -> Solution | None:
-        return self._skill_fix(f"Set the limit now: {self.fm(self.d['income_now'] / 4)} a year for loans to others. When it is used up, the answer is no.")
+        return self._skill_fix(f"Set the limit now: {self.fm(self.d['income_now'] * self.e.profile.rule('lend_limit_pct') / 100)} a year for loans to others. When it is used up, the answer is no.")
 
     def s_table_eq_skills(self) -> Solution | None:
         q = build_money_eq(self.e)
@@ -296,7 +295,7 @@ class LifeSolutions(SolutionTools):
         if not p.get("available"):
             return None
         if not p["alignment"]:
-            return self.bad("The app cannot say whether your money serves your values, because you have not chosen them.", "Choose your three values on this page. It takes one minute.", "Then compare the list with your three largest cuts, and protect what matters most to you.", result="Cuts then hit what you do not mind losing.")
+            return self.bad("The app cannot say whether your money serves your values, because you have not chosen them.", "Choose your three values in Settings, under You and Your Family. It takes one minute.", "Then compare the list with your three largest cuts, and protect what matters most to you.", result="Cuts then hit what you do not mind losing.")
         gap = p["alignment"]["gap_value"]
         return self.bad(f"{gap} matters to you, but your money hardly shows it.", f"Give it {self.fm(self.d['income_now'] * 0.01)} a month, 1% of your income, or one hour a week.", *self._limits(self._value_levers(*JOY)[:1]), result="Your money moves towards what you call important.")
 
@@ -329,7 +328,7 @@ class LifeSolutions(SolutionTools):
             return good(f"Faith and giving take {share:.0f}% of your income.", f"Keep them at this share, about {self.fm(give / 12)} a month.")
         now = sum(c["now"] for c in self.d["cuts"] if c["group"] == "Faith and giving")
         cut = sum(c["cut"] for c in self.d["cuts"] if c["group"] == "Faith and giving")
-        return self.bad(f"Faith and giving take {share:.0f}% of your income while the month does not balance.", f"Put the whole amount for the month, {self.fm(now - cut)}, into one envelope on salary day. It is {self.fm(now)} now.", f"The largest parts: {self._list(rows)}.", "If this hurts, enter 0 for it on the Goal Planner. Another category then gives more.", gain=cut or self._sum(rows))
+        return self.bad(f"Faith and giving take {share:.0f}% of your income while the month does not balance.", f"Put the whole amount for the month, {self.fm(now - cut)}, into one envelope on salary day. It is {self.fm(now)} now.", f"The largest parts: {self._list(rows)}.", "If this hurts, protect it with 0 in Settings, under Categories. Another category then gives more.", gain=cut or self._sum(rows))
 
     def s_chart_eq_yearly(self) -> Solution | None:
         v = list(self._values().values())
@@ -440,13 +439,26 @@ class LifeSolutions(SolutionTools):
         x = self.d["flow_plan"]
         return self.bad("You invested in jumps and took money out again when a bill came.", *self._cushion(d), f"Then invest the same amount every month: {self.fm(x)} once the cuts are in place." if x >= 1 else "Then begin with a small amount that every month can carry.", "Sell only for a goal that you wrote down before.", result=f"{self.fm(x)} a month is {self.fm(x * 12)} a year, without a jump." if x >= 1 else "Even bars, and no forced sales.")
 
+    def s_chart_inv_built(self) -> Solution | None:
+        d = self._inv()
+        run = [b for b in d["built"] if b["emi"]] if d else []
+        if not run:
+            return d and good("No running loan builds an investment.", "If one does, say which in Settings, under Loans.")
+        steps, gain = self._loan_steps()
+        known = [b for b in run if b["known"]]
+        if not known:
+            return self.bad("What your EMIs build is unknown.", "Enter the tenure and the interest of each loan in Settings, under Loans.", result="Every month shows how much of an EMI is yours.")
+        top = max(known, key=lambda b: b["interest"])
+        share = top["builds"] / top["emi"] * 100
+        return self.bad(f"Of every 100 you pay for {top['name']}, only {share:.0f} are yours and {100 - share:.0f} go to the bank as interest.", *steps[:2], "Do not sell it or pay it off in a hurry: ask first what it is worth today, and enter that in Settings.", gain=gain, result="" if gain else "A larger part of each EMI becomes yours.")
+
     def s_chart_inv_returns(self) -> Solution | None:
         d = self._inv()
         known = sorted((h for h in d["holdings"] if h["rate"] is not None and not h["check"]), key=lambda h: -h["rate"]) if d else []
         unknown = sorted((h for h in d["holdings"] if h["rate"] is None and h["inside"] > 0), key=lambda h: -h["inside"]) if d else []
         if len(known) < 2:
             return None
-        return self.bad(f"The largest amounts have no known return: {join([h['name'] for h in unknown[:3]])}." if unknown else f"{known[-1]['name']} earned only {known[-1]['rate']:.0f}% a year.", f"Ask for today's value of {unknown[0]['name']} and enter it in the table below." if unknown else "", f"Send new money to what worked, such as {known[0]['name']} with {known[0]['rate']:.0f}%, and not to {known[-1]['name']} with {known[-1]['rate']:.0f}%.", "Past returns are no promise, so spread it over time.",
+        return self.bad(f"The largest amounts have no known return: {join([h['name'] for h in unknown[:3]])}." if unknown else f"{known[-1]['name']} earned only {known[-1]['rate']:.0f}% a year.", f"Ask for today's value of {unknown[0]['name']} and enter it in Settings, under Investments." if unknown else "", f"Send new money to what worked, such as {known[0]['name']} with {known[0]['rate']:.0f}%, and not to {known[-1]['name']} with {known[-1]['rate']:.0f}%.", "Past returns are no promise, so spread it over time.",
                         result=f"On {self.fm(self.e.profile.scaled(100000))} the difference is {self.fm(self.e.profile.scaled(100000) * (known[0]['rate'] - known[-1]['rate']) / 100)} a year.")
 
     def s_chart_inv_mix(self) -> Solution | None:
@@ -455,10 +467,10 @@ class LifeSolutions(SolutionTools):
         if not top:
             return None
         share = top["amount"] / d["total_inside"] * 100
-        if share <= 40:
-            return good(f"No kind holds more than {share:.0f}% of your money.", "Keep every kind below 40%.")
-        more = top["amount"] / 0.4 - d["total_inside"]
-        return self.bad(f"{share:.0f}% of your money is in {top['kind'].lower()}. You cannot sell a part of it when you need cash.", f"Buy no more {top['kind'].lower()}. About {self.fm(more)} in other kinds brings it to 40%.", f"Do it in this order: one month of needs in the bank, then broad funds with {self.fm(max(0.0, self.d['flow_plan']))} a month." if self.d["flow_plan"] >= 1 else "Begin with cash in the bank, and then add broad funds.", self._step(d, "land on one page"), result=self._months_to(more) if self.d["flow_plan"] >= 1 else "Money becomes available when you need it.")
+        if share <= d["spread"]:
+            return good(f"No kind holds more than {share:.0f}% of your money.", f"Keep every kind below {d['spread']:g}%.")
+        more = top["amount"] / (d["spread"] / 100) - d["total_inside"]
+        return self.bad(f"{share:.0f}% of your money is in {top['kind'].lower()}. You cannot sell a part of it when you need cash.", f"Buy no more {top['kind'].lower()}. About {self.fm(more)} in other kinds brings it to {d['spread']:g}%.", f"Do it in this order: one month of needs in the bank, then broad funds with {self.fm(max(0.0, self.d['flow_plan']))} a month." if self.d["flow_plan"] >= 1 else "Begin with cash in the bank, and then add broad funds.", self._step(d, "land on one page"), result=self._months_to(more) if self.d["flow_plan"] >= 1 else "Money becomes available when you need it.")
 
     def s_chart_inv_pulse(self) -> Solution | None:
         d = self._inv()
@@ -516,7 +528,7 @@ class LifeSolutions(SolutionTools):
         unknown = [h for h in d["holdings"] if h["status"] == "Still inside" and h["inside"] > 0] if d else []
         if not d or not unknown:
             return d and good("The value of every investment is known.", "Update the values once a year.")
-        return self.bad(f"{len(unknown)} investments have no value from today, so you do not know what you own.", *[f"{h['name']}: " + {"Land": "ask two local agents for a price and subtract what you still owe.", "Life insurance": "ask the insurer for the surrender and the maturity value.", "Bank deposits": "call the bank and ask for the balance and the end date.", "Family business": "ask what is left of it, and agree whether it is a loan or a gift."}.get(h["kind"], "look up today's value.") for h in unknown[:3]], "Enter each value in the table.", result=f"{self.fm(sum(h['inside'] for h in unknown))} of paid money gets a true value.")
+        return self.bad(f"{len(unknown)} investments have no value from today, so you do not know what you own.", *[f"{h['name']}: " + {"Land": "ask two local agents for a price. What you still owe is taken off for you.", "Life insurance": "ask the insurer for the surrender and the maturity value.", "Bank deposits": "call the bank and ask for the balance and the end date.", "Family business": "ask what is left of it, and agree whether it is a loan or a gift."}.get(h["kind"], "look up today's value.") for h in unknown[:3]], "Enter each value in Settings, under Investments.", result=f"{self.fm(sum(h['inside'] for h in unknown))} of paid money gets a true value.")
 
     def s_chart_inv_path(self) -> Solution | None:
         d = self._inv()

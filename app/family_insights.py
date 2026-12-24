@@ -54,6 +54,7 @@ def build_family_care_report(
     patterns = _compile_member_patterns(members_cfg)
     member_names = [m["name"] for m in members_cfg]
     color_map = {m["name"]: m.get("color", "#38bdf8") for m in members_cfg}
+    labels = engine.profile.labels
     primary = next((m["name"] for m in members_cfg if m.get("is_primary")), member_names[0] if member_names else "Primary")
 
     match_cache: dict[tuple[str, str, str], tuple[str | None, list[str]]] = {}
@@ -282,10 +283,13 @@ def build_utilization_and_savings_plan(
             w[k] = round(max(0.0, w[k]), 2)
 
     by_ym: dict[str, dict[str, float]] = defaultdict(lambda: {"income": 0.0, "Needs": 0.0, "Wants": 0.0, "Luxury": 0.0, "Savings": 0.0})
+    one_time: Counter[tuple[str, str]] = Counter()  # Part of the month it happened in, but not of a normal month.
     for t in all_txns:
         r = by_ym[t.ym]
         r["income"] += t.earned
         r[t.pillar] += t.spend
+        if t.once:
+            one_time[(t.ym, t.pillar)] += t.spend
     for r in by_ym.values():
         for k in ("Needs", "Wants", "Luxury", "Savings"):
             r[k] = max(0.0, r[k])
@@ -309,9 +313,9 @@ def build_utilization_and_savings_plan(
     r12 = engine.complete_months(sorted_yms)[-12:]
     n12 = max(len(r12), 1)
     avg_inc = sum(by_ym[k]["income"] for k in r12) / n12
-    avg_needs = sum(by_ym[k]["Needs"] for k in r12) / n12
-    avg_wants = sum(by_ym[k]["Wants"] for k in r12) / n12
-    avg_lux = sum(by_ym[k]["Luxury"] for k in r12) / n12
+    avg_needs = sum(by_ym[k]["Needs"] - one_time[(k, "Needs")] for k in r12) / n12
+    avg_wants = sum(by_ym[k]["Wants"] - one_time[(k, "Wants")] for k in r12) / n12
+    avg_lux = sum(by_ym[k]["Luxury"] - one_time[(k, "Luxury")] for k in r12) / n12
     avg_sav = sum(by_ym[k]["Savings"] for k in r12) / n12
     survival_burn = max(avg_needs, 1.0)
     normal_burn = max(avg_needs + avg_wants + avg_lux, 1.0)

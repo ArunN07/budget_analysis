@@ -12,13 +12,25 @@ window.renderGoalTab = async function renderGoalTab() {
   drawGoal(await apiGet("/api/goal"));
 };
 
-function drawGoal(d) {
+/** The part "Goal" of Settings: the form and the answer to it. */
+window.renderGoalSettings = async function renderGoalSettings() {
+  goalSent = null;
+  delete document.getElementById("goal-form").dataset.ready;
+  drawGoalSettings(await apiGet("/api/goal"));
+};
+
+function drawGoalSettings(d) {
   goalData = d;
   goalForm(d);
+  document.getElementById("set-goal-answer").innerHTML = d.available ? `${verdict(d)}<div class="set-links"><button type="button" class="btn btn-ghost" id="set-goal-open">Open the whole plan</button></div>` : `<p class="card-hint">${escapeHtml(d.reason)}</p>`;
+  document.getElementById("set-goal-open")?.addEventListener("click", () => openTab("goal"));
+}
+
+function drawGoal(d) {
+  goalData = d;
   if (!d.available) {
     const text = `<p class="card-hint">${escapeHtml(d.reason)}</p>`;
     ["goal-answer", "goal-kpis", "goal-ways", "goal-steps"].forEach((id) => { document.getElementById(id).innerHTML = text; });
-    document.getElementById("goal-loan-form").innerHTML = "";
     GOAL_CHARTS.forEach((id) => vizCanvas(`chart-goal-${id}`, 0, { empty: d.reason }));
     document.querySelector("#table-goal-cuts tbody").innerHTML = `<tr><td colspan="7" class="card-hint">${escapeHtml(d.reason)}</td></tr>`;
     return;
@@ -30,7 +42,6 @@ function drawGoal(d) {
   goalTable(d);
   drawGoalBridge(d);
   drawGoalLoans(d);
-  goalLoanForm().catch(console.error);
   drawGoalFrontier(d);
   drawGoalHeat(d);
   document.getElementById("goal-ways").innerHTML = `<div class="eco-answers">${d.ways.map((w) => `<div class="eco-answer"><div class="eco-q">${escapeHtml(w.title)}</div><div class="eco-a">${goalWay(w)}</div><div class="eco-e">${escapeHtml(w.text)}</div></div>`).join("")}</div>`;
@@ -54,6 +65,7 @@ function goalForm(d) {
     ${num("goal-raise", "Income grows per year %", g.income_growth_pct, 'min="0" max="25" step="0.5"', history)}
     ${num("goal-price", "Prices rise per year %", g.price_rise_pct, 'min="0" max="20" step="0.5"')}
     <label>Already saved for this<span class="goal-two"><input id="goal-start" type="number" min="0" step="any" value="${+(g.start / startUnit).toFixed(4)}">${units("goal-start-unit", startUnit)}</span></label>
+    <label title="Purchases that do not come back, such as a phone or jewellery. Every year has some, so the plan sets money aside for them.">One-time purchases a year<input id="goal-once" type="number" min="0" step="any" value="${g.one_time_year ?? ""}" placeholder="${d.one_time ? Math.round(d.one_time.usual_year) : ""}"></label>
     <label class="goal-check"><input id="goal-keep" type="checkbox"${g.keep_value ? " checked" : ""}> The target must keep today's buying power</label>
     <label class="goal-check"><input id="goal-people" type="checkbox"${g.count_people ? " checked" : ""}> Count instalments that people pay back</label>
     <button id="goal-use" type="button" class="btn">Use this goal on every page</button><button id="goal-remove" type="button" class="btn btn-ghost">Remove the goal</button>
@@ -81,16 +93,16 @@ function readGoal() {
   const limits = [["goal-years", 1, 40, "Years"], ["goal-return", 0, 25, "The return"], ["goal-range", 0, 10, "The difference in return"], ["goal-raise", 0, 25, "Income growth"], ["goal-price", 0, 20, "The price rise"]];
   if (!(v("goal-target") > 0)) throw new Error("Enter a target above zero.");
   limits.forEach(([id, lo, hi, name]) => { if (!(v(id) >= lo && v(id) <= hi)) throw new Error(`${name} must be between ${lo} and ${hi}.`); });
+  const { limits: _limits, one_time_year: _once, ...rest } = goalData.goal, once = v("goal-once"); // The limits belong to the categories.
   return {
-    ...goalData.goal, target: v("goal-target") * Number(document.getElementById("goal-target-unit").value), years: Math.round(v("goal-years")), return_pct: v("goal-return"), return_range: v("goal-range"), income_growth_pct: v("goal-raise"), price_rise_pct: v("goal-price"),
+    ...rest, ...(once >= 0 ? { one_time_year: once } : {}), target: v("goal-target") * Number(document.getElementById("goal-target-unit").value), years: Math.round(v("goal-years")), return_pct: v("goal-return"), return_range: v("goal-range"), income_growth_pct: v("goal-raise"), price_rise_pct: v("goal-price"),
     start: (v("goal-start") || 0) * Number(document.getElementById("goal-start-unit").value), keep_value: document.getElementById("goal-keep").checked, count_people: document.getElementById("goal-people").checked,
   };
 }
 
-function saveGoal(change = null) {
+function saveGoal() {
   try {
-    const goal = readGoal();
-    return sendGoal(change ? change(goal) : goal);
+    return sendGoal(readGoal());
   } catch (err) {
     showGoalError(err);
     return null;
@@ -99,6 +111,7 @@ function saveGoal(change = null) {
 
 function showGoalError(err) {
   const msg = document.getElementById("goal-msg");
+  if (!msg || state.activeTab !== "setup") { alert(err.message); return; }
   msg.classList.add("err");
   msg.textContent = err.message;
 }
@@ -109,7 +122,8 @@ async function sendGoal(goal) {
   if (same === goalSent) return; // Typing saves after a pause, and leaving the field would save the same again.
   goalSent = same;
   const mine = ++goalTurn;
-  document.getElementById("goal-msg").textContent = "Calculating…";
+  const msg = document.getElementById("goal-msg"), here = state.activeTab === "goal";
+  if (msg) msg.textContent = "Calculating…";
   try {
     const res = await fetch("/api/goal", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(goal) });
     if (!res.ok) throw new Error(await readError(res));
@@ -117,6 +131,7 @@ async function sendGoal(goal) {
     if (mine !== goalTurn) return; // A newer change is already on its way.
     goalPagesKey = null;
     if (!Object.keys(goal).length) delete document.getElementById("goal-form").dataset.ready;
+    if (!here) { drawGoalSettings(d); return; }
     drawGoal(d);
     window.renderAdvisorNotes().catch((err) => { if (err.name !== "AbortError") console.error(err); });
   } catch (err) {
@@ -125,21 +140,18 @@ async function sendGoal(goal) {
   }
 }
 
-async function goalLoanForm() {
-  const box = document.getElementById("goal-loan-form");
-  if (box.contains(document.activeElement)) return;
-  const { emi } = await apiGet("/api/lending-emi", { signal: null });
-  window.loanTermsForm("goal-loan-form", emi.active, () => refreshActiveTab());
-}
-
 // ---------- the answer ----------
 function goalAnswer(d) {
+  document.getElementById("goal-answer").innerHTML = verdict(d);
+}
+
+function verdict(d) {
   const g = d.goal, until = MONTH_LABEL(d.end);
   const words = d.reachable
     ? d.saved >= 1 ? `Spend ${fmtINR(d.saved)} a month less than now, and ${fmtINR(d.goal_amount)} is there by ${MONTH_LABEL(d.reached || d.end)}.${d.rule === "debt" ? " A smaller cut would mean new debt in the first years." : ""}` : `You reach ${fmtINR(d.goal_amount)} by ${until} without any cut.`
     : !d.no_debt ? "Even with every possible cut, some months would end with new debt. The loans have to change first." : `Even with every possible cut you reach ${fmtINR(Math.max(0, d.final_most))} of ${fmtINR(d.goal_amount)} by ${until}.`;
-  document.getElementById("goal-answer").innerHTML = `<div class="goal-verdict ${d.reachable ? "yes" : "no"}"><span class="goal-word">${d.reachable ? "Yes" : "Not yet"}</span><p>${escapeHtml(words)}</p>
-    <small>${escapeHtml(`Target ${fmtINR(g.target)}${g.keep_value ? ` in today's money, ${fmtINR(d.goal_amount)} then` : ""} · ${g.years} years · return ${g.return_pct}% (${d.returns[0]}% to ${d.returns[2]}%) · raises ${g.income_growth_pct}% · prices ${g.price_rise_pct}% · already saved ${fmtINR(g.start)}`)}</small></div>`;
+  return `<div class="goal-verdict ${d.reachable ? "yes" : "no"}"><span class="goal-word">${d.reachable ? "Yes" : "Not yet"}</span><p>${escapeHtml(words)}</p>
+    <small>${escapeHtml(`Target ${fmtINR(g.target)}${g.keep_value ? ` in today's money, ${fmtINR(d.goal_amount)} then` : ""} · ${g.years} years · return ${g.return_pct}% (${d.returns[0]}% to ${d.returns[2]}%) · raises ${g.income_growth_pct}% · prices ${g.price_rise_pct}% · already saved ${fmtINR(g.start)} · one-time purchases ${fmtINR(g.one_time_year ?? d.one_time.usual_year)} a year`)}</small></div>`;
 }
 
 function goalKpis(d) {
@@ -200,6 +212,10 @@ async function openGoalCategory(category) {
     const d = await apiGet(`/api/goal/payees?category=${encodeURIComponent(category)}`);
     path.innerHTML = `<button type="button" class="btn btn-ghost">‹ All categories</button><strong>${escapeHtml(category)}</strong>`;
     path.querySelector("button").addEventListener("click", () => { goalCategory = null; drawGoalCuts(goalData); });
+    if (d.one_time) {
+      goalBars(d.rows.map((r) => ({ name: r.payee, now: r.now, fixed: 0, cut: 0, most: 0, text: `${fmtINR(r.now)} · ${MONTH_LABEL(r.date.slice(0, 7))}`, tipText: `<strong>${escapeHtml(r.payee)}</strong><br/>${fmtINR(r.now)} on ${r.date}<br/>Paid once. If it comes back, say so in Settings.`, row: r })), (r) => openDrawer({ category: r.row.real, search: r.row.what, ...ALL_TIME }, r.name));
+      return;
+    }
     goalBars(d.rows.map((r) => ({ name: r.payee, now: r.now, fixed: r.fixed ? r.now : 0, cut: r.cut, most: 0, locked: r.fixed, tip: r.fixed ? "The same amount every month: a contract or a fixed bill." : `${r.payments} payment${r.payments === 1 ? "" : "s"} in 12 months.` })),
       (r) => openDrawer({ category, counterparty: r.name, flow: "expense", ...ALL_TIME }, `${category} — ${r.name}`));
   } catch (err) {
@@ -221,23 +237,17 @@ function goalBars(rows, open) {
     bar(r.now - r.cut, r.now, GOAL.cut);
     if (r.most - r.cut > 1) g.append("line").attr("x1", x(r.now - r.most)).attr("x2", x(r.now - r.most)).attr("y1", top - 2).attr("y2", top + h + 2).attr("stroke", GOAL.ink).attr("stroke-width", 2);
     label(g, m.left - 8, top + h / 2 + 4, clip(r.name, Math.floor(m.left / 6.4)), { anchor: "end", size: 11 });
-    label(g, x(r.now) + 8, top + h / 2 + 4, r.cut >= 1 ? `−${fmtINR(r.cut)} (${Math.round((r.cut / r.now) * 100)}%)` : r.locked ? "keep" : "no cut needed", { size: 11, weight: r.cut >= 1 ? 700 : 400, fill: r.cut >= 1 ? GOAL.cut : GOAL.today });
+    label(g, x(r.now) + 8, top + h / 2 + 4, r.text || (r.cut >= 1 ? `−${fmtINR(r.cut)} (${Math.round((r.cut / r.now) * 100)}%)` : r.locked ? "keep" : "no cut needed"), { size: 11, weight: r.cut >= 1 ? 700 : 400, fill: r.cut >= 1 ? GOAL.cut : GOAL.today });
     g.append("rect").attr("x", 0).attr("width", width).attr("y", top).attr("height", h).attr("fill", "transparent");
-    g.style("cursor", "pointer").on("click", () => open(r)).on("mouseleave", hideTip).on("mousemove", (evt) => showTip(evt, `<strong>${escapeHtml(r.name)}</strong><br/>Now ${fmtINR(r.now)} a month<br/>New limit ${fmtINR(r.now - r.cut)}<br/>${escapeHtml(r.tip || "")}${r.how ? `<br/>${escapeHtml(r.how)}` : ""}`));
+    g.style("cursor", "pointer").on("click", () => open(r)).on("mouseleave", hideTip).on("mousemove", (evt) => showTip(evt, r.tipText || `<strong>${escapeHtml(r.name)}</strong><br/>Now ${fmtINR(r.now)} a month<br/>New limit ${fmtINR(r.now - r.cut)}<br/>${escapeHtml(r.tip || "")}${r.how ? `<br/>${escapeHtml(r.how)}` : ""}`));
   });
 }
 
 function goalTable(d) {
   const tbody = document.querySelector("#table-goal-cuts tbody");
-  if (tbody.contains(document.activeElement)) document.activeElement.blur();
   tbody.innerHTML = d.cuts.map((c) => `<tr class="${c.keep ? "kept" : ""}" data-category="${escapeHtml(c.category)}"><td><strong>${escapeHtml(c.category)}</strong></td><td class="num">${fmtINR(c.now)}</td><td class="num"><strong>${fmtINR(c.new)}</strong></td><td class="num ${c.cut >= 1 ? "neg" : ""}">${c.cut >= 1 ? `−${fmtINR(c.cut)}` : "—"}</td>
-    <td class="num" data-value="${c.most_pct}%"><span class="only-paper">${c.most_pct}%</span>${c.pillar === "Savings" ? "" : `<input class="goal-limit${c.own_limit === null ? "" : " own"}" type="number" min="0" max="100" step="5" value="${c.own_limit ?? ""}" placeholder="${c.most_pct}" aria-label="Limit for ${escapeHtml(c.category)} in percent">`}</td>
+    <td class="num"><span class="goal-most${c.own_limit === null ? "" : " own"}">${c.most_pct}%</span></td>
     <td>${escapeHtml(c.why)}</td><td>${escapeHtml(c.how)}</td></tr>`).join("");
-  tbody.querySelectorAll("input").forEach((el) => el.addEventListener("change", () => saveGoal((goal) => {
-    const limits = { ...goal.limits }, name = el.closest("tr").dataset.category;
-    if (el.value === "") delete limits[name]; else limits[name] = Math.max(0, Math.min(100, Number(el.value)));
-    return { ...goal, limits };
-  })));
 }
 
 function drawGoalBridge(d) {
@@ -311,7 +321,7 @@ function drawGoalHeat(d) {
     const mine = c.years === d.goal.years && c.rate === d.goal.return_pct, g = svg.append("g");
     g.append("rect").attr("x", x(c.years)).attr("width", x.bandwidth()).attr("y", y(c.rate)).attr("height", y.bandwidth()).attr("rx", 5).attr("fill", color(c.pct)).attr("fill-opacity", depth(c.pct)).attr("stroke", mine ? GOAL.ink : "none").attr("stroke-width", 3);
     label(g, x(c.years) + x.bandwidth() / 2, y(c.rate) + y.bandwidth() / 2 + 4, c.pct > 999 ? ">999%" : `${Math.max(0, Math.round(c.pct))}%`, { anchor: "middle", size: x.bandwidth() < 44 ? 10 : 12, weight: mine ? 800 : 600 });
-    g.style("cursor", "pointer").on("click", () => { hideTip(); delete document.getElementById("goal-form").dataset.ready; saveGoal((goal) => ({ ...goal, years: c.years, return_pct: c.rate })); })
+    g.style("cursor", "pointer").on("click", () => { hideTip(); const { limits: _limits, ...goal } = goalData.goal; sendGoal({ ...goal, years: c.years, return_pct: c.rate }); })
       .on("mousemove", (evt) => showTip(evt, `<strong>${c.years} years at ${c.rate}%</strong><br/>${fmtINR(c.amount)}<br/>${Math.round(c.pct)}% of the target`)).on("mouseleave", hideTip);
   });
 }
