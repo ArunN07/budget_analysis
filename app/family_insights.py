@@ -111,23 +111,21 @@ def build_family_care_report(
                 else:
                     primary_loan_from += t.amount
             continue
-        net_amt = -t.amount  # positive = paid out, negative = returned
-        if net_amt == 0:
+        if t.amount == 0:
             continue
-        m_spend[mem] += net_amt
+        m_spend[mem] += t.spend
         m_cnt[mem] += 1
-        m_cats[mem][t.category] += net_amt
+        m_cats[mem][t.category] += t.spend
         if mem == primary:
             if t.amount < 0:
                 primary_gross += abs(t.amount)
-            else:
-                primary_returned += t.amount
+                primary_returned += t.returned
             desc_lbl = t.description if t.description != "(No Description)" else (t.note or t.category)
-            primary_descs[desc_lbl] += net_amt
+            primary_descs[desc_lbl] += t.spend
         evidence.append({
             "date": t.date_str, "member": mem, "matched_in": ", ".join(hits),
             "account": t.account, "category": t.category, "description": t.description,
-            "payee": t.payee, "note": t.note, "amount": round(net_amt, 2),
+            "payee": t.payee, "note": t.note, "amount": round(-t.amount, 2),
         })
 
     evidence.sort(key=lambda r: (r["date"], abs(r["amount"])), reverse=True)
@@ -150,18 +148,16 @@ def build_family_care_report(
                 else:
                     prim_loan_ym[t.ym][1] += t.amount
             continue
-        net_amt = -t.amount
-        if net_amt == 0:
+        if t.amount == 0:
             continue
-        yr_map[t.year][mem] += net_amt
-        all_spend[mem] += net_amt
+        yr_map[t.year][mem] += t.spend
+        all_spend[mem] += t.spend
         all_cnt[mem] += 1
         if mem == primary:
-            prim_ym[t.ym] += net_amt
+            prim_ym[t.ym] += t.spend
             if t.amount < 0:
                 all_prim_gross += abs(t.amount)
-            else:
-                all_prim_ret += t.amount
+                all_prim_ret += t.returned
 
     merged_evidence = sorted(evidence, key=lambda r: (r["date"], abs(r["amount"])), reverse=True)
 
@@ -269,7 +265,7 @@ def build_utilization_and_savings_plan(
     exclude_transfers: bool = True,
     exclude_loans: bool = True,
 ) -> dict[str, Any]:
-    """Monthly money utilization pattern (Week-of-Month + 24M Allocation) & IT Job Uncertainty Savings Plan."""
+    """Monthly money utilization pattern (Week-of-Month + 24M Allocation) & Job Uncertainty Savings Plan."""
     filt_txns = engine._filter_txns(year=year, month=month, account=account, exclude_transfers=exclude_transfers, exclude_loans=exclude_loans)
     all_txns = engine._filter_txns(year=None, month=None, account=account, exclude_transfers=exclude_transfers, exclude_loans=exclude_loans)
     wk_labels = ["Week 1 (1–7)", "Week 2 (8–14)", "Week 3 (15–21)", "Week 4 (22–31)"]

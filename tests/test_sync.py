@@ -14,6 +14,8 @@ from pathlib import Path
 from unittest import mock
 from urllib.parse import parse_qs
 
+import tests  # noqa: F401  Before any app module: keeps data/ safe.
+
 import export_budgetpulse as sync
 
 HEADER = "Date, Account Name, Category, Description, Amount, Check, Payee, Note\n"

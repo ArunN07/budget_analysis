@@ -1,6 +1,6 @@
 name: budget-analysis
 version: 2.0.0
-description: Personal finance analytics, BudgetPulse Smart Sync exporter, pure-Python ML forecasting, CFP wealth advisory, and 16-tab interactive D3.js v7 drilldown dashboard with 1-click PDF export.
+description: Personal finance analytics, pluggable data sources (BudgetPulse sync or any CSV, Excel, or JSON file), pure-Python ML forecasting, CFP wealth advisory, and 18-page interactive D3.js v7 drilldown dashboard with 1-click PDF export.
 author: Arun Nagaraju
 targets:
   - copilot
@@ -15,7 +15,7 @@ scripts:
   run-app: "uv run budget-app"
   sync: "uv run budget-export"
   full-sync: "uv run budget-export --full"
-  check-py: "uv run python -m py_compile export_budgetpulse.py app/config.py app/profile.py app/adapters.py app/analytics.py app/forecasting.py app/clustering.py app/predictive.py app/purpose.py app/people.py app/separation.py app/investing.py app/advisor.py app/panel_details.py app/xlsx.py app/png.py app/ml_engine.py app/deep_insights.py app/family_insights.py app/server.py"
-  check-js: "node --check app/static/app.js && node --check app/static/deep_tabs.js && node --check app/static/family_savings_tabs.js && node --check app/static/predict_tab.js && node --check app/static/purpose_tabs.js && node --check app/static/separation_tab.js && node --check app/static/investing_tab.js && node --check app/static/advisor_notes.js && node --check app/static/panel_guide.js && node --check app/static/print_layout.js && node --check app/static/generic_import.js && node --check app/static/panel_export.js && node --check app/static/page_export.js"
+  check-py: "uv run python -m compileall -q app export_budgetpulse.py"
+  check-js: "node --check app/static/app.js && node --check app/static/deep_tabs.js && node --check app/static/family_savings_tabs.js && node --check app/static/predict_tab.js && node --check app/static/purpose_tabs.js && node --check app/static/separation_tab.js && node --check app/static/investing_tab.js && node --check app/static/advisor_notes.js && node --check app/static/panel_guide.js && node --check app/static/print_layout.js && node --check app/static/loan_terms.js && node --check app/static/goal_tab.js && node --check app/static/economics_tab.js && node --check app/static/setup_tab.js && node --check app/static/data_refresh.js && node --check app/static/panel_export.js && node --check app/static/page_export.js"
   test: "uv run python -m unittest discover -s tests -t ."
   validate-apm: "apm compile --validate"

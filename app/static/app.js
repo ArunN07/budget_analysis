@@ -22,6 +22,9 @@ const state = {
   isPrintMode: false,
   theme: "dark",
   monthsByYear: {},
+  dataVersion: null,
+  defaultPeriod: null,
+  pagesOff: [],
   canExportPdf: true,
   chartScale: 1,
   partialMonth: null,
@@ -87,15 +90,19 @@ function applyMetaState(meta) {
     locale: meta.locale || "en-IN",
     compactStyle: meta.compact_style || "indian",
   };
-  const srcTag = meta.active_source === "imported_csv" ? "Generic CSV · " : "";
+  state.dataVersion = meta.data_version || null;
+  state.pagesOff = meta.pages_off || [];
+  document.querySelectorAll(".sidebar .tab[data-tab]").forEach((t) => { t.hidden = state.pagesOff.includes(t.dataset.tab); });
+  ["btn-sync", "btn-full-sync"].forEach((id) => { document.getElementById(id).hidden = !meta.source?.can_sync; });
   document.getElementById("meta-badge").textContent =
-    `${srcTag}${(meta.total_transactions || 0).toLocaleString()} txns · ${meta.min_date || "-"} → ${meta.max_date || "-"}`;
+    `${meta.source?.label ? `${meta.source.label} · ` : ""}${(meta.total_transactions || 0).toLocaleString()} txns · ${meta.min_date || "-"} → ${meta.max_date || "-"}`;
 }
 
 function selectDefaultPeriod(meta) {
   // Open on the latest complete month: an in-progress month usually has no salary yet.
   state.year = meta.default_year ? String(meta.default_year) : "ALL";
   state.month = meta.default_month ? String(meta.default_month) : "ALL";
+  state.defaultPeriod = `${state.year}|${state.month}`;
 }
 
 function renderFilterOptions(meta) {
@@ -113,14 +120,6 @@ function renderFilterOptions(meta) {
     accounts.map((a) => `<option value="${escapeHtml(a)}">${escapeHtml(a)}</option>`).join("");
   accSel.value = state.account;
 }
-
-window.reloadDashboardFromMeta = async function reloadDashboardFromMeta(meta) {
-  applyMetaState(meta);
-  selectDefaultPeriod(meta);
-  state.account = "ALL";
-  renderFilterOptions(meta);
-  await refreshActiveTab();
-};
 
 const tooltip = d3.select("#tooltip");
 function showTip(evt, html) {
@@ -265,8 +264,8 @@ async function openDrawer(filter = {}, title = "Transactions") {
   const effective = { ...filter };
   const isAllTime = effective.year === "ALL" && effective.month === "ALL";
   if (!effective.ym && !effective.date && !isAllTime) {
-    if (state.year !== "ALL") effective.year = state.year;
-    if (state.month !== "ALL") effective.month = MONTH_NAMES[Number(state.month)] || state.month;
+    if (state.year !== "ALL" && !filter.year) effective.year = state.year;
+    if (state.month !== "ALL" && !filter.month) effective.month = MONTH_NAMES[Number(state.month)] || state.month;
   }
   const pills = Object.entries(effective)
     .filter(([, v]) => v && v !== "ALL")
@@ -308,7 +307,7 @@ async function loadDrawerTransactions({ append = false } = {}) {
       <td>${escapeHtml(t.date)}</td>
       <td>${escapeHtml(t.account)}</td>
       <td>${escapeHtml(t.category)}</td>
-      <td><strong>${escapeHtml(t.description)}</strong><br/><span style="color:#8fa1c2;font-size:11px">${escapeHtml(t.payee)}${t.note ? " · " + escapeHtml(t.note) : ""}</span></td>
+      <td><strong>${escapeHtml(t.description)}</strong><br/><span style="color:#8fa1c2;font-size:11px">${escapeHtml(t.payee)}${t.note ? " · " + escapeHtml(t.note) : ""}</span>${t.returned > 0 ? `<br/><span class="pill pill-on">${fmtINR(t.returned)} came back</span>` : t.kind === "refund" ? '<br/><span class="pill pill-on">Money back, taken off an earlier payment</span>' : ""}</td>
       <td class="num ${t.amount >= 0 ? "pos" : "neg"}">${fmtINR(t.amount)}</td>
     </tr>`
       )
@@ -316,7 +315,7 @@ async function loadDrawerTransactions({ append = false } = {}) {
     if (append) tbody.insertAdjacentHTML("beforeend", rowsHtml);
     else tbody.innerHTML = rowsHtml;
     const shown = offset + data.items.length;
-    summary.textContent = `${data.total.toLocaleString()} txns | Net ${fmtINR(data.sum)}`;
+    summary.textContent = `${data.total.toLocaleString()} txns | ` + (extra.flow === "expense" ? `Cost ${fmtINR(data.cost)}${data.returned > 0 ? ` after ${fmtINR(data.returned)} came back` : ""}` : `Net ${fmtINR(data.sum)}`);
     moreBtn.hidden = shown >= data.total;
     moreBtn.textContent = `Load more (${shown.toLocaleString()} of ${data.total.toLocaleString()} shown)`;
   } catch (err) {
@@ -405,18 +404,7 @@ async function init() {
     }
   });
 
-  document.querySelectorAll(".tab").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
-      document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
-      btn.classList.add("active");
-      state.activeTab = btn.dataset.tab;
-      document.getElementById(`tab-${state.activeTab}`).classList.add("active");
-      const pill = document.getElementById("active-tab-pill");
-      if (pill) pill.textContent = btn.textContent.replace(/^\d+\.\s*/, "");
-      refreshActiveTab();
-    });
-  });
+  document.querySelectorAll(".tab").forEach((btn) => btn.addEventListener("click", () => openTab(btn.dataset.tab)));
 
   document.querySelectorAll("#drill-viz-pills .viz-pill").forEach((pill) => {
     pill.addEventListener("click", () => {
@@ -479,34 +467,12 @@ async function init() {
     if (sp) sp.textContent = text;
     else btn.textContent = text;
   };
-  const triggerSync = async (isFull) => {
-    const smartBtn = document.getElementById("btn-sync");
-    const fullBtn = document.getElementById("btn-full-sync");
-    smartBtn.disabled = true;
-    fullBtn.disabled = true;
-    setBtnLabel(isFull ? fullBtn : smartBtn, isFull ? "Full Syncing..." : "Syncing...");
-    try {
-      const res = await fetch(`/api/sync?full=${isFull ? "true" : "false"}`, { method: "POST" });
-      if (!res.ok) throw new Error(await readError(res));
-      const info = await res.json();
-      const meta = info.meta;
-      applyMetaState(meta);
-      renderFilterOptions(meta);
-      await refreshActiveTab();
-      document.getElementById("meta-badge").textContent =
-        `${meta.total_transactions.toLocaleString()} txns · ${info.mode} sync: ${info.updated_accounts} updated (${info.elapsed_sec}s)`;
-      settingsMenu?.classList.remove("open");
-    } catch (err) {
-      alert(`Sync failed: ${err.message}`);
-    } finally {
-      smartBtn.disabled = false;
-      fullBtn.disabled = false;
-      setBtnLabel(smartBtn, "Smart Sync");
-      setBtnLabel(fullBtn, "Full Sync");
-    }
-  };
-  document.getElementById("btn-sync").addEventListener("click", () => triggerSync(false));
-  document.getElementById("btn-full-sync").addEventListener("click", () => triggerSync(true));
+  document.getElementById("btn-sync").addEventListener("click", () => window.startSync(false));
+  document.getElementById("btn-full-sync").addEventListener("click", () => window.startSync(true));
+  document.getElementById("btn-open-setup").addEventListener("click", () => {
+    settingsMenu?.classList.remove("open");
+    openTab("setup");
+  });
   document.getElementById("btn-rebuild-meta")?.addEventListener("click", async () => {
     const btn = document.getElementById("btn-rebuild-meta");
     btn.disabled = true;
@@ -515,7 +481,7 @@ async function init() {
       const res = await fetch("/api/reload", { method: "POST" });
       if (!res.ok) throw new Error(await readError(res));
       const out = await res.json();
-      await window.reloadDashboardFromMeta(out.meta);
+      await window.showNewData(out.meta);
       settingsMenu?.classList.remove("open");
     } catch (err) {
       alert(`Rebuild failed: ${err.message}`);
@@ -532,11 +498,15 @@ async function init() {
     document.getElementById("print-meta").textContent =
       `Scope: Year ${state.year} · ${mName} · Account: ${state.account} · Transfers Excluded: ${state.excludeTransfers} · Loans Excluded: ${state.excludeLoans} · Generated: ${new Date().toLocaleString()}`;
     const onlyTab = urlP.get("tab") in TAB_RENDERERS ? urlP.get("tab") : null;
+    // The setup page and hidden pages are not part of a report.
+    const left = ["setup", ...state.pagesOff].filter((tab) => tab !== onlyTab);
+    left.forEach((tab) => { document.querySelectorAll(`#tab-${tab}, .tab[data-tab="${tab}"]`).forEach((el) => el.remove()); delete TAB_RENDERERS[tab]; });
     const panel = onlyTab && document.getElementById(urlP.get("panel") || "")?.closest(".card") ? urlP.get("panel") : null;
     const isImage = urlP.get("image") === "1";
     if (panel) window.isolatePanel(panel, urlP.get("part") === "true");
     const renderAll = async () => {
-      const results = await Promise.allSettled(Object.entries(TAB_RENDERERS).filter(([tab]) => !onlyTab || tab === onlyTab).map(([, render]) => render()));
+      const tabs = Object.keys(TAB_RENDERERS).filter((tab) => !onlyTab || tab === onlyTab);
+      const results = await Promise.allSettled([...tabs.map((tab) => TAB_RENDERERS[tab]()), ...(panel ? [] : [window.renderGoalStrips(tabs)])]);
       if (onlyTab) window.applyPageView(urlP.get("view"));
       return results;
     };
@@ -565,7 +535,7 @@ async function init() {
     return;
   }
 
-  await refreshActiveTab();
+  await (meta.total_transactions ? refreshActiveTab() : openTab("setup")); // Nothing to show yet: start with the data.
 }
 
 function truncateAllTablesForFullPdf(maxRows = 20) {
@@ -602,6 +572,8 @@ const TAB_RENDERERS = {
   forecast: () => renderForecast(),
   insights: () => renderInsights(),
   gallery: () => renderGallery(),
+  setup: () => window.renderSetupTab(),
+  economics: () => window.renderEconomicsTab(),
   loans: () => window.renderLoansTab?.(),
   proscons: () => window.renderProsConsTab?.(),
   family: () => window.renderFamilyCareTab?.(),
@@ -610,14 +582,41 @@ const TAB_RENDERERS = {
   separation: () => window.renderSeparationTab(),
   coach: () => window.renderCoachTab?.(),
   cfp: () => window.renderCfpTab?.(),
+  goal: () => window.renderGoalTab(),
 };
 
+function openTab(name) {
+  const btn = document.querySelector(`.tab[data-tab="${name}"]`);
+  document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b === btn));
+  document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${name}`));
+  state.activeTab = name;
+  document.getElementById("active-tab-pill").textContent = btn.textContent;
+  document.getElementById("btn-page-export").disabled = name === "setup";
+  window.scrollTo(0, 0);
+  return refreshActiveTab();
+}
+
+/** Resolves when the panels are drawn. The notes follow on their own: if they are slow or fail, the panels are still correct. */
 async function refreshActiveTab() {
+  if (state.pagesOff.includes(state.activeTab)) return openTab("overview");
+  const section = document.getElementById(`tab-${state.activeTab}`);
+  document.querySelectorAll(".tab-panel.is-loading").forEach((el) => el.classList.remove("is-loading"));
+  section.classList.add("is-loading");
   if (window.updateScopeBadges) window.updateScopeBadges();
-  window.clearAdvisorNotes();
-  if (!(await guardedRender(TAB_RENDERERS[state.activeTab]))) return;
-  // Notes are extra: if they fail, the panels above them are still correct.
-  try { await window.renderAdvisorNotes(); } catch (err) { if (err.name !== "AbortError") console.error(err); }
+  window.holdAdvisorNotes();
+  if (!(await guardedRender(() => Promise.all([TAB_RENDERERS[state.activeTab](), window.renderGoalStrips([state.activeTab])])))) {
+    if (!document.getElementById("load-error").hidden) {
+      section.classList.remove("is-loading");
+      window.clearAdvisorNotes();
+    }
+    return;
+  }
+  section.classList.remove("is-loading");
+  window.renderAdvisorNotes().catch((err) => {
+    if (err.name === "AbortError") return; // A newer page or filter is loading its own notes.
+    window.clearAdvisorNotes();
+    console.error(err);
+  });
 }
 
 /* ---------- TAB 1: OVERVIEW, CASHFLOW TIMELINE & SANKEY ---------- */

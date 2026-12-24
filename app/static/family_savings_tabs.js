@@ -1,4 +1,4 @@
-/* Family Care & Support Evidence Tab + Monthly Utilization & IT Job Uncertainty Shield (D3.js v7) */
+/* Family Care & Support Evidence Tab + Monthly Utilization & Job Uncertainty Shield (D3.js v7) */
 (() => {
   let MEM_COLORS = {};
   const ALLOC_COLORS = { Needs: "#38bdf8", Wants: "#f59e0b", Luxury: "#a78bfa", Savings: "#10b981", Unspent: "#34d399" };
@@ -138,8 +138,8 @@
       });
   }
 
-  function drawShwethaTimeline(rows) {
-    const el = document.getElementById("chart-fam-shwetha-tl");
+  function drawFocusTimeline(rows) {
+    const el = document.getElementById("chart-fam-focus-tl");
     el.innerHTML = "";
     if (!rows.length) { el.innerHTML = "<p class='card-hint'>No timeline records found.</p>"; return; }
     const w = Math.max(el.clientWidth || 500, 340), h = chartH(320), m = { top: 20, right: 64, bottom: 38, left: 60 };
@@ -290,8 +290,8 @@
 
     const memberNames = members.map((m) => m.name);
     drawMemberDonut(data.member_share || [], k.total_family_care || 1);
-    drawHBarSimple("chart-fam-shwetha-cats", data.primary_categories || [], "category", "amount", () => primColor, (d) => openDrawer({ category: d.category, member: _primaryMember, flow: "expense" }, `${_primaryMember} · ${d.category}`));
-    drawHBarSimple("chart-fam-shwetha-descs", data.primary_descriptions || [], "description", "amount", () => primColor, (d) => {
+    drawHBarSimple("chart-fam-focus-cats", data.primary_categories || [], "category", "amount", () => primColor, (d) => openDrawer({ category: d.category, member: _primaryMember, flow: "expense" }, `${_primaryMember} · ${d.category}`));
+    drawHBarSimple("chart-fam-focus-descs", data.primary_descriptions || [], "description", "amount", () => primColor, (d) => {
       _famFilter = _primaryMember;
       document.querySelectorAll("#fam-member-pills .viz-pill").forEach((b) => b.classList.toggle("active", b.dataset.mem === _famFilter));
       const srchEl = document.getElementById("fam-evidence-search");
@@ -299,7 +299,7 @@
       renderEvidenceTable();
       document.getElementById("table-family-evidence")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
     });
-    drawShwethaTimeline(data.primary_timeline || []);
+    drawFocusTimeline(data.primary_timeline || []);
     drawStackedBars("chart-fam-yearly", data.yearly_by_member || [], "year", memberNames, MEM_COLORS, false);
     drawHBarSimple("chart-fam-parents", data.other_members_categories || [], "category", "amount", (d) => d.color || "#38bdf8", (d) => openDrawer({ category: d.raw_category, member: d.member, flow: "expense" }, d.category));
     drawPrimaryLoanChart(data.primary_loan_timeline || []);
@@ -347,11 +347,11 @@
     svg.append("g").attr("transform", `translate(${m.left},0)`).call(d3.axisLeft(y).ticks(4).tickFormat(fmtCompact)).selectAll("text").attr("fill", "#94a3b8").style("font-size", "10px");
     const g = svg.append("g").selectAll("g").data(rows).join("g").attr("transform", (d) => `translate(${x0(d.bucket)},0)`);
     g.append("rect").attr("x", x1("actual")).attr("y", (d) => y(d.actual)).attr("width", x1.bandwidth()).attr("height", (d) => Math.max(0, y(0) - y(d.actual))).attr("fill", "#f43f5e").attr("rx", 4)
-      .on("mousemove", (evt, d) => showTip(evt, `<strong>${escapeHtml(d.bucket)}</strong><br/>Actual (12M Avg): ${fmtINR(d.actual)}/mo<br/>IT-Safe Target: ${fmtINR(d.target)}/mo`)).on("mouseleave", hideTip);
+      .on("mousemove", (evt, d) => showTip(evt, `<strong>${escapeHtml(d.bucket)}</strong><br/>Actual (12M Avg): ${fmtINR(d.actual)}/mo<br/>Job-Safe Target: ${fmtINR(d.target)}/mo`)).on("mouseleave", hideTip);
     g.append("rect").attr("x", x1("target")).attr("y", (d) => y(d.target)).attr("width", x1.bandwidth()).attr("height", (d) => Math.max(0, y(0) - y(d.target))).attr("fill", "#10b981").attr("rx", 4)
-      .on("mousemove", (evt, d) => showTip(evt, `<strong>${escapeHtml(d.bucket)}</strong><br/>IT-Safe Target: ${fmtINR(d.target)}/mo<br/>Actual (12M Avg): ${fmtINR(d.actual)}/mo`)).on("mouseleave", hideTip);
+      .on("mousemove", (evt, d) => showTip(evt, `<strong>${escapeHtml(d.bucket)}</strong><br/>Job-Safe Target: ${fmtINR(d.target)}/mo<br/>Actual (12M Avg): ${fmtINR(d.actual)}/mo`)).on("mouseleave", hideTip);
     const lg = svg.append("g").attr("transform", `translate(${m.left},12)`);
-    [["Your 12M Actual", "#f43f5e"], ["IT-Safe Blueprint", "#10b981"]].forEach(([lbl, col], i) => {
+    [["Your 12M Actual", "#f43f5e"], ["Job-Safe Blueprint", "#10b981"]].forEach(([lbl, col], i) => {
       const it = lg.append("g").attr("transform", `translate(${i * 150},0)`);
       it.append("rect").attr("width", 9).attr("height", 9).attr("y", -7).attr("fill", col).attr("rx", 2);
       it.append("text").attr("x", 13).attr("y", 1).attr("fill", "#cbd5e1").style("font-size", "10.5px").text(lbl);

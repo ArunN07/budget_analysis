@@ -24,7 +24,7 @@ flowchart TB
     end
 
     subgraph Frontend["Presentation & Export Layer"]
-        SPA["16-Tab D3.js v7 SPA (Offline Vendor D3)<br/>Docked Sidebar · Scope Badges · Panel Guides"]
+        SPA["18-Page D3.js v7 SPA (Offline Vendor D3)<br/>Docked Sidebar · Scope Badges · Panel Guides"]
         PDF["Headless Chrome / Edge (--user-data-dir)<br/>Paginated A4 Landscape Report"]
     end
 
@@ -42,6 +42,24 @@ flowchart TB
     SRV -->|/?print_mode=1| PDF
 ```
 
+## Data Sources (Loosely Coupled)
+
+```mermaid
+flowchart LR
+    subgraph Sources["app/sources"]
+        BPS["BudgetPulseSource<br/>Syncable"]
+        UPS["UploadedSource<br/>Removable · EditableAccounts"]
+        NEW["Your next bank<br/>LedgerSource"]
+    end
+    FILE["CSV · Excel · JSON"] --> ING["app/ingest<br/>reader → mapping → normalize"] --> UPS
+    BPS --> REG["SourceRegistry"]
+    UPS --> REG
+    NEW -.-> REG
+    REG --> SES["LedgerSession<br/>source + profile + engine"] --> ENG["BudgetEngine"]
+```
+
+The engine reads two files in the final columns and does not know where they came from. A source brings its own profile, so data sets never share categories or people.
+
 ## Smart Sync & PDF Export Sequence
 
 ```mermaid
@@ -55,6 +73,10 @@ sequenceDiagram
 
     User->>UI: Click ⚙ → Smart Sync
     UI->>API: POST /api/sync?full=false
+    API-->>UI: 202, the sync runs in a background thread
+    loop Until it is done
+        UI->>API: GET /api/sync/status (progress text)
+    end
     API->>BP: Login + GET /accounts
     BP-->>API: Live Opening & Current Balances
     API->>API: Pick stale accounts (balance changed, recent activity, or cache > 7 days)
@@ -65,8 +87,8 @@ sequenceDiagram
         BP-->>API: Per-Account Income CSV
     end
     API->>API: Validate all files, swap them in, merge, save balances last, engine.reload()
-    API-->>UI: {updated_accounts, elapsed_sec, meta}
-    UI->>API: Refresh Active Tab + ML Models
+    API-->>UI: status done, with meta (new data_version)
+    UI->>API: Redraw the open page, then its notes
 
     User->>UI: Click ⚙ → Export Full PDF
     UI->>API: GET /api/export-pdf?theme=dark|light&year=...&month=...
@@ -84,8 +106,16 @@ sequenceDiagram
 |---|---|
 | `export_budgetpulse.py` | Smart & Full sync CLI (`budget-export`); CakePHP auth, per-account split `expense` + `income` export, Windows SSPI fallback, balance extraction, CSV merging |
 | `config.json` + `app/config.py` | Centralized path configuration (data dir, profile, imported CSV, BudgetPulse export & balances) with `.env` / environment variable overrides |
-| `app/profile.py` | Externalized `FinanceProfile` (currency/locale presets, taxonomy, family members, savings targets & isolated data-source switching) |
-| `app/adapters.py` | Pluggable Generic CSV adapter (`inspect_csv`, `normalize_csv_to_canonical`) supporting single signed or split Debit/Credit bank statements → `data/imported_ledger.csv` |
+| `app/files.py` | `replace_file()`: replaces a file in one step and waits out short Windows locks (virus scanner, search index) |
+| `app/profile.py` | `FinanceProfile`: currency, category rules, people, targets, hidden pages. Defaults are neutral; personal names live only in the private profile |
+| `app/ingest/` | Reads any file: `readers.py` (CSV, Excel, JSON), `fields.py` (final columns), `mapping.py` (suggestions), `values.py` (dates and amounts), `normalize.py` (applies a mapping). Knows nothing about the dashboard |
+| `app/sources/` | `LedgerSource` and its optional abilities (`base.py`), BudgetPulse, uploaded data sets, and the registry |
+| `app/session.py` | `LedgerSession`: the open source with its profile and engine. The only place that switches them |
+| `app/jobs.py` | One background task at a time, used for the sync |
+| `app/setup_api.py` | Endpoints of the Data & Setup page |
+| `app/loans.py` | Where a loan stands: EMIs paid and left, balance, rate, and end, from the entered terms and the ledger |
+| `app/goal.py` | Goal planner: what can be cut, the month-by-month calculation, the search for the smallest cut, steps, and the solution for every page |
+| `app/economics.py`, `app/stats.py` | Economist's View (models, reading, notes) and its small statistics toolbox |
 | `app/analytics.py` | `BudgetEngine`: CSV loader, profile-driven classification & dynamic account synthesis, global filter engine, 4-level drilldown tree, 4-pillar buckets, daily/heatmap/D3 gallery data |
 | `app/forecasting.py` | Eight competing forecasts, rolling back-tests, blending, and Monte Carlo from real forecast errors. Every panel uses this one forecast |
 | `app/predictive.py` | Month landing, bill calendar, unusual payments, spending eras, lending recovery, month risk, EMI outlook, set-aside amounts |
@@ -95,20 +125,21 @@ sequenceDiagram
 | `app/investing.py` | Investment review: returns (XIRR), habits, mistakes, repair plan, and the notes of that page |
 | `app/purpose.py` | Values, life chapters and spiral, money EQ, purpose reflection, family outlook |
 | `app/advisor.py` | A note for every panel, the ranked plan, and the gap bridge |
+| `app/solutions/` | The problem, the solution, and its effect for every panel, with amounts from the goal plan: `base.py` (shared tools), `money.py`, `future.py`, `life.py` |
 | `app/panel_details.py` | The figures behind each note ("In detail") |
 | `app/xlsx.py` | Small `.xlsx` writer for formatted tables |
 | `app/png.py` | Trims the empty space below page screenshots |
 | `app/ml_engine.py` | Month and category clusters, correlations, health diagnosis, Credit Card Health, Debt Loyalty & Luxury Audit |
 | `app/deep_insights.py` | Loan Utilization ML, Category Pros & Cons (A/B/C), EQ/Values/Purpose, Self-Improvement Coach, Time-Series Signals (Rolling 12M, Depletion Curve, Momentum), CFP Wealth Advisory |
-| `app/family_insights.py` | Verifiable Family Care & Support Evidence (Shwetha, Mother, Father, Shared Family), Week-of-Month & 24M Income Utilization Patterns, and IT Job Uncertainty Savings Shield |
-| `app/server.py` | FastAPI app (`budget-app`), REST endpoints, live `/api/sync`, generic `/api/profile` & `/api/import/*`, and theme-aware headless Chrome/Edge `/api/export-pdf` |
+| `app/family_insights.py` | Verifiable Family Care & Support Evidence (people from the settings), Week-of-Month & 24M Income Utilization Patterns, and Job Uncertainty Savings Shield |
+| `app/server.py` | FastAPI app (`budget-app`), REST endpoints, live `/api/sync`, `/api/profile`, and theme-aware headless Chrome/Edge `/api/export-pdf` |
 | `app/static/vendor/` | Offline-bundled `d3.v7.min.js` and `d3-sankey.min.js` (zero external CDN dependencies) |
-| `app/static/index.html` | 16-tab SPA with Light/Dark theme switch, docked collapsible left sidebar, top-right `⚙` action menu, Generic CSV modal, and slide-over Transaction Ledger drawer |
+| `app/static/index.html` | 18 pages plus Data & Setup with Light/Dark theme switch, docked collapsible left sidebar, top-right `⚙` action menu, and slide-over Transaction Ledger drawer |
 | `app/static/styles.css` | Obsidian Dark & Crisp Light themes (CSS variables + Light SVG contrast remapping) |
 | `app/static/print_report.css`, `print_screen.css` | Full report sheets, and Ctrl+P / Cmd+P of the current tab |
 | `app/static/app.js` | Core state, theme persistence, dynamic currency formatting, filter sync, drawer, PDF trigger, and D3 renderers for Tabs 1–6 & Gallery |
 | `app/static/deep_tabs.js` | D3 renderers for Loan ML, Pros & Cons, EQ, Self-Improvement, CFP, Time-Series, plus automatic Scope Badges |
-| `app/static/family_savings_tabs.js` | D3 renderers for Family Care & Support Evidence tab, Monthly Utilization Pattern charts (`tab-buckets`), and IT Job Uncertainty Shield charts (`tab-coach`) |
+| `app/static/family_savings_tabs.js` | D3 renderers for Family Care & Support Evidence tab, Monthly Utilization Pattern charts (`tab-buckets`), and Job Uncertainty Shield charts (`tab-coach`) |
 | `app/static/predict_tab.js` | Predictions tab, EMI and lending outlook, adviser plan, gap bridge, and shared drawing helpers |
 | `app/static/separation_tab.js` | Life Since the Separation, plus shared step cards and private profile saving |
 | `app/static/investing_tab.js` | Investment Review |
@@ -117,7 +148,11 @@ sequenceDiagram
 | `app/static/panel_guide.js` | What each panel shows, how to read it, and why it matters |
 | `app/static/print_layout.js` | Fills A4 sheets for the full report, one page, or one panel |
 | `app/static/page_export.js` | `Export Page`: the current tab as PDF or PNG |
-| `app/static/generic_import.js` | Isolated Generic CSV Import column-mapper & Data Source / Currency switcher modal controller |
+| `app/static/loan_terms.js` | The form for loan terms (Loans, Goal Planner, Data & Setup) and the Loan Tracker chart |
+| `app/static/goal_tab.js` | Goal Planner with its inputs, and the goal strip on every other page |
+| `app/static/economics_tab.js` | Economist's View, with the category-to-payee drilldown |
+| `app/static/setup_tab.js` | Data & Setup: sources, column mapping with live preview, categories, accounts, people, pages |
+| `app/static/data_refresh.js` | Follows a sync, redraws the open page with new data, and catches up when the window comes back |
 | `app/static/panel_export.js` | Per-panel `↓ Export` menu on every `.card` (A4 PDF and PNG / SVG / CSV / formatted Excel) + automatic 3-state column sorting (`Asc ▲` → `Desc ▼` → `Initial ⇅`) on all tables |
 | `tests/` | Regression tests on synthetic data (adapter, metrics, models and advice, exports, sync against a fake server, server guards) |
 | `run_app.*` | Cross-platform launchers: `run_app.ps1` / `run_app.bat` (Windows), `run_app.sh` / `run_app.command` (macOS/Linux) |

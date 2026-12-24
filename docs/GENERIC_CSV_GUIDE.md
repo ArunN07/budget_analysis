@@ -1,28 +1,34 @@
-# Generic CSV Import — Column Names & Format Guide
+# Data & Setup: Files, Columns, and New Sources
 
-Use `⚙ → Import Generic CSV` to upload **any** bank statement or personal finance CSV into an isolated ledger (`data/imported_ledger.csv`) without affecting your BudgetPulse data or sync.
+Open **Data & Setup** in the menu (or `⚙ → Data & Setup`). Every source has its own ledger, categories, people, and balances, so opening or removing one never changes another. BudgetPulse is one of the sources and keeps its live sync.
 
-Ready-to-upload example files are available in [`examples/`](../examples/):
-- [`examples/sample_generic_single_amount_usd.csv`](../examples/sample_generic_single_amount_usd.csv) — Single signed `Amount` column (USD, multi-account, 14 months)
-- [`examples/sample_bank_statement_split_debit_credit.csv`](../examples/sample_bank_statement_split_debit_credit.csv) — Split `Withdrawal` / `Deposit` bank statement (`DD/MM/YYYY`, INR)
+## How to load a file
+1. Choose or drop a CSV, TSV, Excel (.xlsx), or JSON file of up to 60 MB. It stays on this computer.
+2. Check the columns. The left side lists the columns of your file and the right side the final columns. Change a list, or click a column and then its place.
+3. Look at the preview: totals, first rows, and warnings change with every choice.
+4. Load it as a new data set, or add it to one you have. Rows that are there already are skipped; two equal payments inside one file are both kept.
+5. Correct what your categories mean, the accounts, and the people.
+
+Sample files: [`sample_generic_single_amount_usd.csv`](../examples/sample_generic_single_amount_usd.csv) and [`sample_bank_statement_split_debit_credit.csv`](../examples/sample_bank_statement_split_debit_credit.csv).
 
 ---
 
-## 1. Required vs. Optional Columns
+## 1. The Final Columns
 
-You can use **any** header names and map them in the Import modal dropdowns, or use any of the **auto-detected aliases** below so columns pre-fill automatically (case-insensitive; exact match first, then whole words; `Value Date` is never taken as an amount):
+Any header names work. These are found without help (whole words, any case). Lines above the header, such as the bank's address, are skipped.
 
-| Field | Required? | Auto-Detected Column Name Hints | Fallback if Omitted / Blank |
+| Final column | Needed? | Usual names | If it is missing |
 |---|---|---|---|
-| **Date** | **Yes** | `Date`, `Txn Date`, `Transaction Date`, `Value Date`, `Posted Date` | Row is skipped if invalid/blank |
-| **Amount** *(Single mode)* | **Yes** *(Single mode)* | `Amount`, `Amt`, `Value`, `Net Amount`, `Transaction Amount` | `0.00` |
-| **Debit** *(Split mode)* | **Yes** *(Debit or Credit)* | `Debit`, `Withdrawal`, `Outflow`, `Dr`, `Paid Out`, `Spent` | `0.00` (subtracted as expense) |
-| **Credit** *(Split mode)* | **Yes** *(Debit or Credit)* | `Credit`, `Deposit`, `Inflow`, `Cr`, `Paid In`, `Received` | `0.00` (added as income) |
-| **Category** | Optional | `Category`, `Cat`, `Type`, `Group`, `Tag` | `"Income"` (`>= 0`) or `"Uncategorized"` (`< 0`) |
-| **Description** | Optional | `Description`, `Narration`, `Particulars`, `Details`, `Memo`, `Title` | Falls back to `Category` |
-| **Account** | Optional | `Account Name`, `Account`, `Wallet`, `Bank`, `Card` | Uses **Default Account Name** (`Primary Account`) |
-| **Payee / Merchant** | Optional | `Payee`, `Merchant`, `Counterparty`, `Vendor`, `Beneficiary` | `(No Payee)` |
-| **Note** | Optional | `Note`, `Notes`, `Remarks`, `Comment` | Blank (`(No Note)` in 4-level drilldown) |
+| **Date** | **Yes** | `Date`, `Txn Date`, `Transaction Date`, `Posted Date`, `Value Date` | The row is skipped and counted |
+| **Amount** | **Yes**, in "one amount" and "Dr / Cr" files | `Amount`, `Transaction Amount`, `Net Amount`, `Amt` | The row is skipped if the text is not a number |
+| **Money out / Money in** | **One of them**, in split files | `Debit`, `Withdrawal`, `Paid Out` / `Credit`, `Deposit`, `Paid In` | `0.00` |
+| **Direction (Dr / Cr)** | **Yes**, in "Dr / Cr" files | `Dr / Cr`, `Type`, `Transaction Type` with values such as `DR`, `CR`, `Debit`, `Credit` | The row is skipped and counted |
+| **Balance after the payment** | No | `Closing Balance`, `Running Balance`, `Balance` | The balance is the sum of the rows until you enter it under "Your accounts today" |
+| **Account** | No | `Account Name`, `Account`, `Wallet`, `Bank`, `Card` | One account with the name you enter |
+| **Category** | No, but most charts use it | `Category`, `Group`, `Tag`, `Label`, `Type` | `Income` or `Uncategorized` |
+| **Description** | No | `Description`, `Narration`, `Particulars`, `Details`, `Memo` | The category |
+| **Payee** | No | `Payee`, `Merchant`, `Vendor`, `Beneficiary` | `(No Payee)` |
+| **Note**, **Reference** | No | `Note`, `Remarks`, `Comment` / `Cheque No`, `Ref No` | Blank |
 
 ---
 
@@ -44,14 +50,16 @@ ISO or space-separated timestamps (e.g. `2025-03-14T10:30:00Z` or `14/03/2025 09
 - **Currency symbols & commas** are stripped automatically (`$1,250.50`, `₹24,000.00`, `Rs. 500`, `€85.00`).
 - **European numbers** (`1.250,50`) are detected from the column, and `;`, tab, and `|` separated files are supported.
 - **`Dr` / `Cr` suffixes and trailing minus signs** set the sign (`1,200.00 Dr` → `-1200.00`).
-- **Unreadable amounts or dates** are skipped and counted in the import message; the rest of the file still imports.
+- **Unreadable amounts or dates** are skipped and counted in the preview; the rest of the file still imports.
 - **Accounting parentheses** parse as negative: `(145.50)` → `-145.50`.
-- **Single Amount mode:** Positive = **Income**, Negative = **Expense**. Check **Invert Amount Sign** if your bank exports expenses as positive numbers.
+- **Single Amount mode:** Positive = **Income**, Negative = **Expense**. Tick **turn the sign around** if your bank exports expenses as positive numbers.
 - **Split Debit / Credit mode:** Net amount is computed as `Credit − Debit` (positive numbers in `Withdrawal`/`Debit` become negative expenses).
 
 ---
 
-## 4. Special Category & Account Keywords (Automatic Analytics Mapping)
+## 4. What Automatic Means for Categories
+
+These words decide until you choose something else in step 3 of the page.
 
 - **Transfers** *(excluded when "Exclude Transfers" is enabled)*: `Transfer`, `Internal Transfer`, `Credit Card Payment`, `CC Payment`, `Self Transfer`
 - **Personal Loans** *(populates Loan Analytics & Borrower Loyalty)*: `Loan To` (money lent, negative) and `Loan From` (money returned, positive)
@@ -66,6 +74,21 @@ ISO or space-separated timestamps (e.g. `2025-03-14T10:30:00Z` or `14/03/2025 09
 
 ---
 
-## 5. Switching Back to BudgetPulse
+## 5. For Developers: Adding a Source or a Format
 
-Your BudgetPulse files (`data/budgetpulse_full_export.csv` and `data/account_initial_balances.csv`) are never modified by generic CSV imports. Open `⚙ → Data Source & Currency` anytime to switch between **BudgetPulse (Live Sync)** and **Imported Generic CSV** and select your currency preset (`INR ₹`, `USD $`, `EUR €`, `GBP £`).
+The layers know each other only through small interfaces:
+
+| Part | Role | Pattern |
+|---|---|---|
+| `app/ingest/readers.py` | One reader per file format. Add a class with `can_read()` and `read()` to `READERS` | Strategy |
+| `app/ingest/fields.py` | The list of final columns. The mapping page is built from it | Single source of truth |
+| `app/ingest/mapping.py`, `normalize.py` | Suggest a mapping; apply it | Pure functions |
+| `app/sources/base.py` | `LedgerSource` plus the optional abilities `Syncable`, `Removable`, `EditableAccounts` | Interface segregation |
+| `app/sources/budgetpulse.py`, `uploads.py` | The implementations | Adapter, Repository |
+| `app/sources/registry.py` | Lists all sources | Registry |
+| `app/session.py` | The open source, its profile, and the engine | Facade |
+| `app/jobs.py` | Runs a sync in the background | Background job |
+
+**A new live connection:** write a `LedgerSource` with `files`, `profile_path`, and `sync(full, progress)`, and add it to `FixedSources(...)` in `default_registry()`. The sync button, the progress message, and the source card appear by themselves; nothing else changes.
+
+Data set folder: `data/datasets/<id>/` with `ledger.csv`, `balances.csv`, `profile.json`, and `dataset.json` (name, files, mappings, accounts). The open source is stored in `data/active_source.json`. A `data/imported_ledger.csv` from an older version appears as "Imported CSV".

@@ -1,9 +1,11 @@
 import asyncio
 import json
+import threading
+import time
 import unittest
 from unittest import mock
 
-from fastapi import HTTPException
+import tests  # noqa: F401  Before any app module: keeps data/ safe.
 
 from app import server
 
@@ -48,19 +50,38 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(call("POST", "/api/reload", {"origin": "http://127.0.0.1:8050"})[0], 200)
         self.assertEqual(call("POST", "/api/reload")[0], 200)
 
-    def test_only_one_sync_at_a_time(self):
-        with server._sync_lock, mock.patch.object(server, "run_smart_sync") as run:
-            with self.assertRaises(HTTPException) as ctx:
-                server.api_sync()
-        self.assertEqual(ctx.exception.status_code, 409)
-        run.assert_not_called()
+    def finish_sync(self):
+        for _ in range(200):
+            state = json.loads(call("GET", "/api/sync/status")[1])
+            if state["status"] != "running":
+                return state
+            time.sleep(0.02)
+        self.fail("The sync never ended.")
 
-    def test_import_reports_warnings(self):
-        payload = {
-            "csv_text": "Date,Amount\n2026-01-05,Rs.500\n2026-01-06,oops\n",
-            "mapping": {"date": "Date", "amount": "Amount", "amount_mode": "single"}, "currency_code": "INR",
-        }
-        status, body = call("POST", "/api/import/commit", body=json.dumps(payload).encode())
-        self.assertEqual(status, 200)
-        self.assertEqual(json.loads(body)["import"]["rows_skipped"], 1)
-        self.addCleanup(server.api_update_profile, server.ProfileUpdatePayload(active_source="budgetpulse"))
+    def test_a_sync_runs_in_the_background_and_then_offers_the_new_data(self):
+        hold = threading.Event()
+        before = json.loads(call("GET", "/api/meta")[1])["data_version"]
+
+        def slow_sync(full, progress):
+            progress("Downloading…")
+            hold.wait(5)
+            return {"mode": "smart", "updated_accounts": 1}
+
+        with mock.patch.object(server.session.source, "sync", slow_sync, create=True):
+            self.assertEqual(call("POST", "/api/sync")[0], 202)
+            self.assertEqual(call("POST", "/api/sync")[0], 409)  # Only one at a time.
+            self.assertEqual(json.loads(call("GET", "/api/sync/status")[1])["status"], "running")
+            hold.set()
+            state = self.finish_sync()
+        self.assertEqual((state["status"], state["result"]["updated_accounts"]), ("done", 1))
+        self.assertNotEqual(state["meta"]["data_version"], before)
+
+    def test_a_failed_sync_says_why(self):
+        with mock.patch.object(server.session.source, "sync", side_effect=RuntimeError("Wrong password"), create=True), self.assertLogs("app.jobs", "ERROR"):
+            call("POST", "/api/sync")
+            state = self.finish_sync()
+        self.assertEqual((state["status"], state["error"]), ("failed", "Wrong password"))
+
+    def test_notes_can_be_asked_for_one_page(self):
+        some = json.loads(call("GET", "/api/advisor-notes?tab=overview")[1])
+        self.assertTrue(set(some) <= server.TAB_IDS["overview"])

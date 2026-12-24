@@ -13,7 +13,7 @@ description: "Build interactive, offline-bundled D3.js v7 visualizations with 4-
 
 ## Checklist When Adding Any New Panel
 - [ ] Add `<div class="card">` with `<div class="card-header"><h2 class="card-title">...</h2>...</div>`.
-- [ ] Give the chart or table an id and add a matching note method in `app/advisor.py` (`chart-foo` → `n_chart_foo`).
+- [ ] Give the chart or table an id and add a matching note in `app/advisor.py` (`chart-foo` → `n_chart_foo`) and a solution in `app/solutions/` (`s_chart_foo`).
 - [ ] Put the legend inside the SVG, wrap **every** height in `chartH()` (exports draw the chart at nine heights to fill A4), and avoid filters and gradients.
 - [ ] Add an entry with three parts to `PANEL_GUIDE` in `app/static/panel_guide.js`, and a `d_chart_foo` method with the figures in `app/panel_details.py`.
 - [ ] If the panel uses overall multi-year/live data (not the Year/Month dropdown), add its title prefix to `_OVERALL_PANEL_KEYS` so it gets the indigo `Overall Data` badge; otherwise it automatically receives the sky-blue `Filtered: ...` badge.

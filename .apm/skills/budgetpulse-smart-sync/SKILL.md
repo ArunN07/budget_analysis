@@ -30,3 +30,4 @@ description: "Authenticate to BudgetPulse (CakePHP), bypass the HTTP 500 all-acc
 
 ## Testing
 - `tests/test_sync.py` runs both transports against a local fake server. `BUDGETPULSE_BASE_URL` can point the CLI at a stand-in server too.
+- **Place in the app:** `BudgetPulseSource.sync()` calls `run_smart_sync(force_full, progress)` in a background task. Report each step with `progress("…")`; the page shows that text. Nothing else in the app may import this module.

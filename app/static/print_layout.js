@@ -256,7 +256,7 @@ window.composePrintPages = function composePrintPages(onlyTab = null, panel = nu
       else add(banner);
     }
     // Key figures should not be the only panel of a new chapter at the bottom of a sheet. The cover is the exception.
-    const first = outer(title) + GAP + units.slice(0, i > 0 && units[0]?.classList.contains("kpi-card") ? 2 : 1).reduce((s, u) => s + outer(u) + GAP, 0);
+    const first = outer(title) + GAP + units.slice(0, i > 0 && units[0]?.matches(".kpi-card, .goal-strip") ? 2 : 1).reduce((s, u) => s + outer(u) + GAP, 0);
     if (page.units.length && room() < first) newPage(name);
     if (onlyTab) title.remove();
     else add(title);

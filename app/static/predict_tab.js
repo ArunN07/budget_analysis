@@ -261,8 +261,10 @@ window.renderLoanOutlook = async function renderLoanOutlook() {
   const ends = (e) => (!e.latest_end ? "Not known" : e.earliest_end === e.latest_end ? MONTH_LABEL(e.latest_end) : `${MONTH_LABEL(e.earliest_end)} – ${MONTH_LABEL(e.latest_end)}`);
   const rows = emi.available ? [...emi.active.map((e) => ({ ...e, state: "Active", end: ends(e) })), ...emi.finished.map((e) => ({ ...e, state: "Finished", end: MONTH_LABEL(e.last.slice(0, 7)), basis: "This EMI has ended." }))] : [];
   body.innerHTML = rows.length
-    ? rows.map((e) => `<tr><td><strong>${escapeHtml(e.loan)}</strong><br/><span class="card-hint">${escapeHtml(e.basis)}</span></td><td>${e.state}</td><td class="num">${fmtINR(e.emi)}</td><td class="num">${e.payments}</td><td class="num">${fmtINR(e.paid)}</td><td>${e.end}</td></tr>`).join("")
-    : emptyRow(6, "No EMIs were found.");
+    ? rows.map((e) => `<tr><td><strong>${escapeHtml(e.loan)}</strong><br/><span class="card-hint">${escapeHtml(e.basis)}</span></td><td>${e.state}</td><td class="num">${fmtINR(e.emi)}</td><td class="num">${e.state === "Active" && e.to_go !== null ? `${e.made} of ${e.tenure}` : e.recorded ?? e.payments}</td><td class="num">${fmtINR(e.paid)}</td><td class="num">${e.state !== "Active" ? "—" : e.left === null ? "Not known" : `${e.source === "you" ? "" : "about "}${fmtINR(e.left)}`}</td><td>${e.end}</td></tr>`).join("")
+    : emptyRow(7, "No EMIs were found.");
+  window.drawLoanTracker(emi.active, emi.as_of);
+  window.loanTermsForm("loan-terms-form", emi.active, () => refreshActiveTab());
 
   const people = document.querySelector("#table-lending tbody");
   people.innerHTML = lending.available && lending.people.length

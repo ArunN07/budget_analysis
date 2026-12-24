@@ -450,12 +450,22 @@ class PanelDetails(Base):
         x = build_lending_outlook(self.e)
         return "Still out: " + "; ".join(f"{p['person']} {self.fm(p['outstanding'])}, oldest part {p['oldest_days']} days" for p in x["people"][:4]) + "." if x.get("available") and x["people"] else None
 
+    def d_chart_loan_tracker(self) -> str | None:
+        o = build_emi_outlook(self.e)
+        rows = []
+        for x in o["active"] if o.get("available") else []:
+            text = f"{x['loan']}: {x['made']} of {x['tenure']} EMIs paid" if x["to_go"] is not None else f"{x['loan']}: {x['recorded']} EMIs in your records"
+            text += f", {'' if x['source'] == 'you' else 'about '}{self.fm(x['left'])} still owed" if x["left"] is not None else ""
+            text += f", {self.fm(x['interest_to_come'])} of interest still to come" if x["interest_to_come"] else ""
+            rows.append(text + (f", {len(x['gaps'])} month(s) without an EMI" if x["gaps"] else ""))
+        return "; ".join(rows) + "." if rows else None
+
     def d_table_emi(self) -> str | None:
         o = build_emi_outlook(self.e)
         known = [x for x in o["active"] if x["latest_end"]] if o.get("available") else []
         unknown = [x["loan"] for x in o["active"] if not x["latest_end"]] if o.get("available") else []
         text = "Next to end: " + "; ".join(f"{x['loan']} around {month_name(x['latest_end'])}, freeing {self.fm(x['emi'])} a month" for x in sorted(known, key=lambda x: x["latest_end"])) + "." if known else ""
-        return (text + (f" The end of {join(unknown)} is not known because the borrowed amount is not in your records." if unknown else "")).strip() or None
+        return (text + (f" The end of {join(unknown)} is not known. Enter the tenure to see it." if unknown else "")).strip() or None
 
     def d_chart_lending(self) -> str | None:
         x = build_lending_outlook(self.e)
@@ -496,7 +506,7 @@ class PanelDetails(Base):
         total = sum(x["amount"] for x in s)
         return "; ".join(f"{x['member']} {self.fm(x['amount'])} ({self.pct(x['amount'], total)})" for x in s) + "." if s else None
 
-    def d_chart_fam_shwetha_cats(self) -> str | None:
+    def d_chart_fam_focus_cats(self) -> str | None:
         f = self.family()
         c = [x for x in f["primary_categories"] if self.loud(x["category"])][:4]
         if c:
@@ -504,11 +514,11 @@ class PanelDetails(Base):
         tl = f["primary_timeline"]
         return f"The all-time total is {self.fm(tl[-1]['cumulative'])}, with the latest entry in {month_name(tl[-1]['ym'])}. Choose All Years at the top to see the full breakdown." if tl else None
 
-    def d_chart_fam_shwetha_descs(self) -> str | None:
+    def d_chart_fam_focus_descs(self) -> str | None:
         c = [x for x in self.family()["primary_descriptions"] if self.loud(x["description"])][:4]
         return "; ".join(f"{x['description']} {self.fm(x['amount'])}" for x in c) + "." if c else None
 
-    def d_chart_fam_shwetha_tl(self) -> str | None:
+    def d_chart_fam_focus_tl(self) -> str | None:
         tl = self.family()["primary_timeline"]
         by: Counter[str] = Counter()
         for r in tl:

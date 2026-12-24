@@ -56,7 +56,7 @@ flowchart LR
 uv run python -m unittest discover -s tests -t .
 
 # Python syntax check
-uv run python -m py_compile export_budgetpulse.py app/config.py app/profile.py app/adapters.py app/analytics.py app/forecasting.py app/clustering.py app/predictive.py app/purpose.py app/people.py app/separation.py app/investing.py app/advisor.py app/panel_details.py app/xlsx.py app/png.py app/ml_engine.py app/deep_insights.py app/family_insights.py app/server.py
+uv run python -m compileall -q app export_budgetpulse.py
 
 # JavaScript syntax check
 for f in app/static/*.js; do node --check "$f"; done
@@ -68,6 +68,6 @@ apm compile --validate
 ## 4. Security & Privacy
 - `.env` (credentials) and `data/` (real personal finances) are gitignored. Never commit, force-add, or push either one.
 - `data/` was tracked before December 2026. Untracking it does not remove it from earlier commits, so keep the GitHub repository private and purge the history (for example with `git filter-repo --invert-paths --path data`).
-- **Moving to another machine:** `data/` no longer arrives with `git clone`. Run `uv run budget-export --full`, or copy the folder privately. Before the first `git pull` that includes the untracking commit, back up `data/` on machines with an older clone, because Git deletes files that became untracked.
+- **Moving to another machine:** `data/` no longer arrives with `git clone`. Run `uv run budget-export --full`, or copy the folder privately. Before the first `git pull` that includes the untracking commit, back up `data/` on machines with an older clone, because Git deletes files that became untracked. The same happens when you switch to an older branch that still tracks `data/` and back again, including `profile.json` and your settings. To recover the last tracked copy: `git archive -o data.zip <commit> data`, unzip it, then sync.
 - To try imports or profile changes safely, point the app at a copy with `BUDGET_DATA_DIR`, `BUDGET_PROFILE_PATH`, `BUDGET_IMPORTED_CSV_PATH`, `BUDGET_EXPORT_CSV_PATH`, and `BUDGET_BALANCES_CSV_PATH`.
 - The server answers only to `127.0.0.1`, `localhost`, and the `--host` value, and rejects writes from other websites. There is no login, so do not expose it with `--host 0.0.0.0` on a network you do not trust.

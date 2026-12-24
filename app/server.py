@@ -24,8 +24,6 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from app.advisor import build_advisor_plan, build_gap_bridge, build_panel_notes
-from app.adapters import inspect_csv, normalize_csv_to_canonical
-from app.analytics import BudgetEngine
 from app.clustering import build_payee_segments
 from app.config import settings
 from app.deep_insights import (
@@ -36,8 +34,10 @@ from app.deep_insights import (
     build_self_improvement_plan,
     build_timeseries_management,
 )
+from app.economics import build_economics, build_mover_payees
 from app.family_insights import build_family_care_report, build_utilization_and_savings_plan
 from app.forecasting import build_forecast, simulate
+from app.goal import build_goal, build_goal_payees
 from app.investing import build_investing
 from app.ml_engine import (
     build_behavioral_intelligence,
@@ -64,30 +64,22 @@ from app.purpose import (
     build_purpose,
     build_values,
 )
-from app.profile import (
-    CURRENCY_PRESETS,
-    FinanceProfile,
-    load_profile,
-    save_profile,
-)
+from app.jobs import BackgroundJob
+from app.profile import CURRENCY_PRESETS, FinanceProfile, clean_goal, clean_loan_terms
 from app.separation import build_separation
+from app.session import ActiveSourceStore, LedgerSession
+from app.setup_api import build_setup_router
+from app.sources import Syncable, default_registry
 from app.xlsx import build_xlsx
-from export_budgetpulse import run_smart_sync
 
+STARTED = int(time.time())
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 app = FastAPI(title="BudgetPulse Analytics & Forecasting", version="1.0.0")
-profile: FinanceProfile = load_profile()
-
-
-def _resolve_source_paths(prof: FinanceProfile) -> tuple[Path, Path | None]:
-    if prof.active_source == "imported_csv" and settings.imported_ledger_path.exists():
-        return settings.imported_ledger_path, None
-    return settings.budgetpulse_export_path, settings.budgetpulse_balances_path
-
-
-_tx_path, _bal_path = _resolve_source_paths(profile)
-engine = BudgetEngine(_tx_path, _bal_path, profile=profile)
+registry, uploads = default_registry()
+session = LedgerSession(registry, ActiveSourceStore(settings.data_dir / "active_source.json"))
+engine = session.engine  # One object for the whole run; a switch of the source changes its content.
+sync_job = BackgroundJob()
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
@@ -102,7 +94,6 @@ async def _no_cache_static(request: Request, call_next):
 
 # Host names this server answers to. main() adds the --host value; "*" (from --host 0.0.0.0) allows any.
 ALLOWED_HOSTS = {"127.0.0.1", "localhost", "::1"}
-_sync_lock = threading.Lock()
 
 
 @app.middleware("http")
@@ -118,19 +109,7 @@ async def _same_origin_only(request: Request, call_next):
     return await call_next(request)
 
 
-class CsvPreviewPayload(BaseModel):
-    csv_text: str
-
-
-class CsvCommitPayload(BaseModel):
-    csv_text: str
-    mapping: dict[str, Any]
-    currency_code: str | None = None
-    profile_name: str | None = None
-
-
 class ProfileUpdatePayload(BaseModel):
-    active_source: str | None = None
     currency_code: str | None = None
     profile_name: str | None = None
     transfer_categories: list[str] | None = None
@@ -144,6 +123,12 @@ class ProfileUpdatePayload(BaseModel):
     life_event: dict[str, str] | None = None
     investment_values: dict[str, float] | None = None
     undelivered: list[str] | None = None
+    pages_off: list[str] | None = None
+
+
+class LoanTermsPayload(BaseModel):
+    loan: str = Field(max_length=300)
+    terms: dict[str, Any]
 
 
 class TablePayload(BaseModel):
@@ -179,7 +164,11 @@ def index() -> FileResponse:
 
 def _meta() -> dict[str, Any]:
     # Without a Chrome-family browser the frontend falls back to the browser's own print window.
-    return {**engine.get_metadata(), "can_export_pdf": _find_browser_exe() is not None}
+    source = session.source
+    return {
+        **engine.get_metadata(), "can_export_pdf": _find_browser_exe() is not None, "data_version": f"{STARTED}-{engine.version}",
+        "source": {"id": source.id, "label": source.label, "can_sync": isinstance(source, Syncable)},
+    }
 
 
 @app.get("/api/meta")
@@ -514,6 +503,47 @@ def api_investing() -> dict[str, Any]:
     return build_investing(engine)
 
 
+@app.get("/api/economics")
+def api_economics() -> dict[str, Any]:
+    return build_economics(engine)
+
+
+@app.get("/api/economics/movers")
+def api_economics_movers(category: str = Query(max_length=300)) -> dict[str, Any]:
+    return build_mover_payees(engine, category)
+
+
+@app.get("/api/goal")
+def api_goal() -> dict[str, Any]:
+    return build_goal(engine)
+
+
+@app.post("/api/goal")
+def api_save_goal(payload: dict[str, Any]) -> dict[str, Any]:
+    """Save the goal and return the plan for it. An empty object removes the goal."""
+    goal = clean_goal(payload)
+    if payload and not goal:
+        raise HTTPException(status_code=400, detail="Enter a target above zero.")
+    profile = FinanceProfile.from_dict(session.profile.to_dict())
+    profile.goal = goal
+    session.save(profile, recompute=False)
+    return build_goal(engine)
+
+
+@app.get("/api/goal/pages")
+def api_goal_pages() -> dict[str, Any]:
+    """What the saved goal means on every other page; empty while no goal is set."""
+    d = build_goal(engine)
+    if not d["is_set"] or not d["available"]:
+        return {"pages": {}}
+    return {"pages": d["pages"], "amount": d["goal_amount"], "end": d["end"], "reachable": d["reachable"]}
+
+
+@app.get("/api/goal/payees")
+def api_goal_payees(category: str = Query(max_length=300)) -> dict[str, Any]:
+    return build_goal_payees(engine, category)
+
+
 @app.get("/api/family-outlook")
 def api_family_outlook() -> dict[str, Any]:
     return build_family_outlook(engine)
@@ -522,6 +552,30 @@ def api_family_outlook() -> dict[str, Any]:
 @app.get("/api/lending-emi")
 def api_lending_emi() -> dict[str, Any]:
     return {"lending": build_lending_outlook(engine), "emi": build_emi_outlook(engine)}
+
+
+@app.post("/api/loans/terms")
+def api_loan_terms(payload: LoanTermsPayload) -> dict[str, Any]:
+    """Tenure, first EMI, rate, amount, and balance of one loan. Empty terms return to the estimate."""
+    outlook = build_emi_outlook(engine)
+    loan = next((x for x in outlook["active"] if x["loan"] == payload.loan), None)
+    if loan is None:
+        raise HTTPException(status_code=400, detail="This loan has no running EMI.")
+    terms = clean_loan_terms({payload.loan: payload.terms}).get(payload.loan, {})
+    names = {"tenure": "The tenure must be 1 to 480 months.", "first_emi": "The month of the first EMI is not valid.", "rate": "The interest must be between 0 and 60%.", "amount": "The amount must be above zero.", "left": "The balance must be above zero."}
+    for key, text in names.items():
+        if payload.terms.get(key) not in (None, "") and key not in terms:
+            raise HTTPException(status_code=400, detail=text)
+    if terms.get("first_emi", "") > loan["last"][:7]:
+        raise HTTPException(status_code=400, detail="The first EMI cannot be later than the last one in your records.")
+    if "left" in terms:
+        terms.setdefault("left_on", outlook["as_of"])
+    else:
+        terms.pop("left_on", None)
+    profile = FinanceProfile.from_dict(session.profile.to_dict())
+    profile.loan_terms = {**{k: v for k, v in profile.loan_terms.items() if k != payload.loan}, **({payload.loan: terms} if terms else {})}
+    session.save(profile)
+    return {"meta": _meta(), "loans": build_emi_outlook(engine)["active"]}
 
 
 @app.get("/api/advisor-plan")
@@ -536,8 +590,10 @@ def api_advisor_notes(
     account: str | None = Query(default="ALL"),
     exclude_transfers: bool = Query(default=True),
     exclude_loans: bool = Query(default=True),
-) -> dict[str, dict[str, str]]:
-    return build_panel_notes(engine, _parse_int_opt(year), _parse_int_opt(month), account, exclude_transfers, exclude_loans)
+    tab: str = Query(default=""),
+) -> dict[str, dict[str, Any]]:
+    """With ?tab= only the notes of that page, which is what the screen needs."""
+    return build_panel_notes(engine, _parse_int_opt(year), _parse_int_opt(month), account, exclude_transfers, exclude_loans, TAB_IDS.get(tab))
 
 
 @app.post("/api/export-table-xlsx")
@@ -723,8 +779,9 @@ async def _render_png(url: str, work_dir: Path, timeout: int, layout: tuple[int,
 
 
 _PAGE = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
-TABS = frozenset(re.findall(r'data-tab="(\w+)"', _PAGE))
+TABS = frozenset(re.findall(r'data-tab="(\w+)"', _PAGE)) - {"setup"}  # Pages with panels; the setup page has none.
 ELEMENT_IDS = frozenset(re.findall(r'\bid="([\w-]+)"', _PAGE))
+TAB_IDS = {name: frozenset(re.findall(r'\bid="([\w-]+)"', html)) for name, html in re.findall(r'<section id="tab-(\w+)"(.*?)</section>', _PAGE, re.DOTALL)}
 
 
 class ReportParams(BaseModel):
@@ -857,83 +914,59 @@ async def api_export_panel_pdf(payload: PanelPdfPayload) -> Response:
     )
 
 
-@app.post("/api/sync")
+@app.post("/api/sync", status_code=202)
 def api_sync(full: bool = Query(default=False)) -> dict[str, Any]:
-    if not _sync_lock.acquire(blocking=False):
+    """Start a sync in the background. The page asks /api/sync/status until it is done."""
+    source = session.source
+    if not isinstance(source, Syncable):
+        raise HTTPException(status_code=400, detail=f"{source.label} has no live connection. Add a new file on the Data & Setup page instead.")
+
+    def work(progress) -> dict[str, Any]:
+        result = source.sync(full, progress)
+        progress("Recalculating…")
+        if session.source.id == source.id:
+            session.reload()
+        return result
+
+    if not sync_job.start(work):
         raise HTTPException(status_code=409, detail="A sync is already running.")
-    try:
-        summary = run_smart_sync(force_full=full)
-        if profile.active_source == "budgetpulse":
-            engine.reload()
-        return {
-            "status": "ok",
-            "mode": summary["mode"],
-            "updated_accounts": summary["updated_accounts"],
-            "skipped_accounts": summary["skipped_accounts"],
-            "elapsed_sec": summary["elapsed_sec"],
-            "total_rows": summary["total_rows"],
-            "accounts": summary["balances_count"],
-            "max_date": summary["max_date"],
-            "meta": _meta(),
-        }
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
-    finally:
-        _sync_lock.release()
+    return sync_job.state
+
+
+@app.get("/api/sync/status")
+def api_sync_status() -> dict[str, Any]:
+    state = sync_job.state
+    return {**state, "meta": _meta()} if state["status"] == "done" else state
 
 
 @app.post("/api/reload")
-def api_reload(reset_profile: bool = Query(default=False)) -> dict[str, Any]:
-    """Reload profile.json (regenerating if missing/reset) and rebuild the engine. config.json is read at startup."""
-    global profile
-    if reset_profile:
-        profile = FinanceProfile()
-        save_profile(profile, settings.profile_path)
-    else:
-        profile = load_profile(settings.profile_path)
-    tx_p, bal_p = _resolve_source_paths(profile)
-    engine.switch_source(tx_p, bal_p, profile=profile)
-    return {"status": "ok", "profile": profile.to_dict(), "meta": _meta()}
+def api_reload() -> dict[str, Any]:
+    """Read the settings and the files of the open source again. config.json is read at startup."""
+    session.reload()
+    return {"status": "ok", "profile": session.profile.to_dict(), "meta": _meta()}
 
 
 @app.get("/api/profile")
 def api_get_profile() -> dict[str, Any]:
-    return {
-        "profile": profile.to_dict(),
-        "presets": CURRENCY_PRESETS,
-        "sources": {
-            "budgetpulse": {"available": settings.budgetpulse_export_path.exists(), "label": "BudgetPulse (Live Sync)"},
-            "imported_csv": {"available": settings.imported_ledger_path.exists(), "label": "Imported Generic CSV"},
-        },
-    }
+    return {"profile": session.profile.to_dict(), "presets": CURRENCY_PRESETS}
 
 
 @app.post("/api/profile")
 def api_update_profile(payload: ProfileUpdatePayload) -> dict[str, Any]:
-    if payload.active_source in {"budgetpulse", "imported_csv"}:
-        if payload.active_source == "imported_csv" and not settings.imported_ledger_path.exists():
-            raise HTTPException(status_code=400, detail="No imported CSV ledger found yet. Import a CSV first.")
-        profile.active_source = payload.active_source
+    profile = FinanceProfile.from_dict(session.profile.to_dict())  # A rejected change must not leave half of it behind.
     if payload.currency_code:
         profile.apply_currency_preset(payload.currency_code)
     if payload.profile_name is not None and payload.profile_name.strip():
         profile.profile_name = payload.profile_name.strip()
-    if payload.transfer_categories is not None:
-        profile.transfer_categories = [c.strip() for c in payload.transfer_categories if c.strip()]
-    if payload.loan_categories is not None:
-        profile.loan_categories = [c.strip() for c in payload.loan_categories if c.strip()]
-    if payload.financing_categories is not None:
-        profile.financing_categories = [c.strip() for c in payload.financing_categories if c.strip()]
-    if payload.income_categories is not None:
-        profile.income_categories = [c.strip() for c in payload.income_categories if c.strip()]
+    for name in ("transfer_categories", "loan_categories", "financing_categories", "income_categories", "undelivered"):
+        if (values := getattr(payload, name)) is not None:
+            setattr(profile, name, list(dict.fromkeys(v.strip() for v in values if v.strip())))
     if payload.category_overrides is not None:
-        profile.category_overrides = {
-            k.strip(): v.strip()
-            for k, v in payload.category_overrides.items()
-            if k.strip() and v.strip() in {"Needs", "Wants", "Luxury", "Savings"}
-        }
+        profile.category_overrides = FinanceProfile.from_dict({"category_overrides": payload.category_overrides}).category_overrides
     if payload.family_members:
         profile.family_members = FinanceProfile.from_dict({"family_members": payload.family_members}).family_members
+    if payload.pages_off is not None:
+        profile.pages_off = [p for p in dict.fromkeys(payload.pages_off) if p in TABS - {"overview"}]
     if payload.life_values is not None:
         profile.life_values = [v for v in dict.fromkeys(payload.life_values) if v in CHOICE_VALUES][:3]
     if payload.life_event is not None:
@@ -941,41 +974,15 @@ def api_update_profile(payload: ProfileUpdatePayload) -> dict[str, Any]:
         if payload.life_event.get("date") and not event:
             raise HTTPException(status_code=400, detail="Enter a valid date.")
         profile.life_event = event
-    if payload.undelivered is not None:
-        profile.undelivered = list(dict.fromkeys(x.strip() for x in payload.undelivered if x.strip()))
     if payload.investment_values is not None:
         profile.investment_values = FinanceProfile.from_dict({"investment_values": payload.investment_values}).investment_values
     if payload.savings_targets:
         profile.savings_targets = FinanceProfile.from_dict({"savings_targets": payload.savings_targets}).savings_targets
-    save_profile(profile)
-    tx_p, bal_p = _resolve_source_paths(profile)
-    engine.switch_source(tx_p, bal_p, profile=profile)
+    session.save(profile)
     return {"status": "ok", "profile": profile.to_dict(), "meta": _meta()}
 
 
-@app.post("/api/import/preview")
-def api_import_preview(payload: CsvPreviewPayload) -> dict[str, Any]:
-    try:
-        return inspect_csv(payload.csv_text)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@app.post("/api/import/commit")
-def api_import_commit(payload: CsvCommitPayload) -> dict[str, Any]:
-    try:
-        result = normalize_csv_to_canonical(payload.csv_text, payload.mapping, settings.imported_ledger_path, payload.currency_code)
-        if payload.currency_code:
-            profile.apply_currency_preset(payload.currency_code)
-        if payload.profile_name and payload.profile_name.strip():
-            profile.profile_name = payload.profile_name.strip()
-        profile.active_source = "imported_csv"
-        save_profile(profile)
-        tx_p, bal_p = _resolve_source_paths(profile)
-        engine.switch_source(tx_p, bal_p, profile=profile)
-        return {"status": "ok", "import": result, "profile": profile.to_dict(), "meta": _meta()}
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+app.include_router(build_setup_router(session, registry, uploads, _meta))
 
 
 def main() -> None:
