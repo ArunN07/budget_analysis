@@ -14,3 +14,4 @@ wheels/
 
 # Real personal finances: never commit
 data/
+.env
