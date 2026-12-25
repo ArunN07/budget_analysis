@@ -24,4 +24,6 @@ os.environ.update({
     "BUDGET_BALANCES_CSV_PATH": str(TMP_DATA / "account_initial_balances.csv"),
     "BUDGETPULSE_EMAIL": "test@example.com",
     "BUDGETPULSE_PASSWORD": "not-a-real-password",
+    "BUDGET_PASSWORD_HASH": "",  # Empty wins over a value in .env.
+    "BUDGET_PUBLIC_HOST": "",
 })

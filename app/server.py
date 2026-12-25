@@ -19,11 +19,12 @@ from urllib.parse import urlencode, urlsplit
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from app.advisor import build_advisor_plan, build_gap_bridge, build_panel_notes
+from app.auth import COOKIE, Login, build_login_router
 from app.clustering import build_payee_segments
 from app.config import settings
 from app.deep_insights import (
@@ -81,6 +82,7 @@ registry, uploads = default_registry()
 session = LedgerSession(registry, ActiveSourceStore(settings.data_dir / "active_source.json"))
 engine = session.engine  # One object for the whole run; a switch of the source changes its content.
 sync_job = BackgroundJob()
+login = Login.from_env()  # After app.config, which reads .env.
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
@@ -93,8 +95,26 @@ async def _no_cache_static(request: Request, call_next):
     return response
 
 
+@app.middleware("http")
+async def _login_required(request: Request, call_next):
+    """Everything except the sign-in page needs a session, so a new endpoint is protected without doing anything."""
+    path = request.url.path
+    if not login.enabled or path == "/login":
+        return await call_next(request)
+    ticket = request.query_params.get("ticket") if path == "/" else None
+    if not login.is_open(ticket) and not login.is_open(request.cookies.get(COOKIE)):
+        if request.method == "GET" and path == "/":
+            return RedirectResponse("/login", status_code=303)
+        return JSONResponse({"detail": "Please sign in."}, status_code=401)
+    response = await call_next(request)
+    if login.is_open(ticket):
+        login.set_cookie(request, response, ticket)
+    response.headers.setdefault("Cache-Control", "no-store")
+    return response
+
+
 # Host names this server answers to. main() adds the --host value; "*" (from --host 0.0.0.0) allows any.
-ALLOWED_HOSTS = {"127.0.0.1", "localhost", "::1"}
+ALLOWED_HOSTS = {"127.0.0.1", "localhost", "::1"} | ({login.public_host} if login.public_host else set())
 
 
 @app.middleware("http")
@@ -164,6 +184,7 @@ def _meta() -> dict[str, Any]:
     return {
         **engine.get_metadata(), "can_export_pdf": _find_browser_exe() is not None, "data_version": f"{STARTED}-{engine.version}",
         "source": {"id": source.id, "label": source.label, "can_sync": isinstance(source, Syncable)}, "labels": session.profile.labels,
+        "login": login.enabled,
     }
 
 
@@ -759,6 +780,14 @@ ELEMENT_IDS = frozenset(re.findall(r'\bid="([\w-]+)"', _PAGE))
 TAB_IDS = {name: frozenset(re.findall(r'\bid="([\w-]+)"', html)) for name, html in re.findall(r'<section id="tab-(\w+)"(.*?)</section>', _PAGE, re.DOTALL)}
 
 
+def _own_address(request: Request) -> str:
+    """Where a browser on this computer reaches the app. The address the user typed may belong to a proxy or a mapped port."""
+    host, port = request.scope["server"]
+    if "*" not in ALLOWED_HOSTS and host not in ALLOWED_HOSTS:
+        host = "127.0.0.1"  # In a container, the server address is one that the host check refuses.
+    return f"http://[{host}]:{port}" if ":" in host else f"http://{host}:{port}"
+
+
 class ReportParams(BaseModel):
     """The dashboard's filters and settings, passed on to print mode."""
 
@@ -788,7 +817,7 @@ class ReportParams(BaseModel):
             raise HTTPException(status_code=400, detail="Unknown panel.")
         values = {k: str(v).lower() if isinstance(v, bool) else str(v) for k, v in self.model_dump().items()}
         values["theme"] = "light" if self.theme.strip().lower() == "light" else "dark"
-        return f"{str(request.base_url).rstrip('/')}/?{urlencode({'print_mode': '1', **values, **extra})}"
+        return f"{_own_address(request)}/?{urlencode({'print_mode': '1', **values, **extra})}"
 
     def download(self, content: bytes, ext: str, media_type: str) -> Response:
         name = f"budgetpulse_{self.tab or 'report'}_{date.today().isoformat()}.{ext}"
@@ -798,9 +827,8 @@ class ReportParams(BaseModel):
 @app.get("/api/export-pdf")
 async def api_export_pdf(request: Request, params: Annotated[ReportParams, Query()]) -> Response:
     """The whole report, or one page of it with ?tab=."""
-    url = params.url(request)
-    with tempfile.TemporaryDirectory(prefix="bp_pdf_", ignore_cleanup_errors=True) as tmp_dir:
-        pdf = await _render_pdf(url, Path(tmp_dir), timeout=90, label="PDF export", extra_args=("--window-size=1540,1000", VIRTUAL_TIME))
+    with login.ticket() as ticket, tempfile.TemporaryDirectory(prefix="bp_pdf_", ignore_cleanup_errors=True) as tmp_dir:
+        pdf = await _render_pdf(params.url(request, **ticket), Path(tmp_dir), timeout=90, label="PDF export", extra_args=("--window-size=1540,1000", VIRTUAL_TIME))
     return params.download(pdf, "pdf", "application/pdf")
 
 
@@ -809,9 +837,8 @@ async def api_export_page_png(request: Request, params: Annotated[ReportParams, 
     """One page as a single tall image, or one panel of it in the shape of an A4 landscape sheet."""
     if not params.tab:
         raise HTTPException(status_code=400, detail="Choose a page to export.")
-    url = params.url(request, image="1")
-    with tempfile.TemporaryDirectory(prefix="bp_png_", ignore_cleanup_errors=True) as tmp_dir:
-        png = await _render_png(url, Path(tmp_dir), timeout=60, layout=PANEL_IMAGE if params.panel else PAGE_IMAGE)
+    with login.ticket() as ticket, tempfile.TemporaryDirectory(prefix="bp_png_", ignore_cleanup_errors=True) as tmp_dir:
+        png = await _render_png(params.url(request, image="1", **ticket), Path(tmp_dir), timeout=60, layout=PANEL_IMAGE if params.panel else PAGE_IMAGE)
     return params.download(png, "png", "image/png")
 
 
@@ -957,6 +984,7 @@ def api_update_profile(payload: ProfileUpdatePayload) -> dict[str, Any]:
     return {"status": "ok", "profile": profile.to_dict(), "meta": _meta()}
 
 
+app.include_router(build_login_router(login))
 app.include_router(build_setup_router(session, registry, uploads, _meta))
 app.include_router(build_settings_router(session, _meta, lambda: TABS))
 
@@ -977,6 +1005,7 @@ def main() -> None:
         threading.Thread(target=_open, daemon=True).start()
 
     print(f"Starting Budget Analysis App at {url}")
+    print("Login: on" if login.enabled else "Login: off. To set a password: uv run python -m app.auth")
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
 
 

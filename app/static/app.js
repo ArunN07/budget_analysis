@@ -84,6 +84,7 @@ function applyMetaState(meta) {
   state.monthsByYear = meta.months_by_year || {};
   state.partialMonth = meta.partial_month || null;
   state.canExportPdf = meta.can_export_pdf !== false;
+  document.getElementById("btn-sign-out").hidden = !meta.login;
   state.currency = {
     code: meta.currency || "INR",
     symbol: meta.currency_symbol || "₹",

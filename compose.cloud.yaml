@@ -1,0 +1,30 @@
+# Public HTTPS access. Use it together with compose.yaml:
+#   docker compose -f compose.yaml -f compose.cloud.yaml up --build -d
+# See docs/DOCKER_DEPLOYMENT.md.
+services:
+  budget-analysis:
+    environment:
+      BUDGET_PUBLIC_HOST: ${BUDGET_PUBLIC_HOST:?Set BUDGET_PUBLIC_HOST in .env, such as budget.example.com}
+      BUDGET_PASSWORD_HASH: ${BUDGET_PASSWORD_HASH:?Create it with "docker compose run --rm budget-analysis python -m app.auth" and add it to .env}
+      # Only Caddy and this computer can reach the port, so the client address that Caddy reports can be trusted.
+      FORWARDED_ALLOW_IPS: "*"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      budget-analysis:
+        condition: service_healthy
+    ports:
+      - "80:80" # Certificate checks, and the redirect to HTTPS
+      - "443:443"
+    environment:
+      BUDGET_PUBLIC_HOST: ${BUDGET_PUBLIC_HOST:?Set BUDGET_PUBLIC_HOST in .env, such as budget.example.com}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data # Certificates
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

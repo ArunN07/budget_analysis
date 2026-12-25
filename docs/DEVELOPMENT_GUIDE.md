@@ -21,7 +21,7 @@ uv run budget-export     # Pulls initial balances + full transaction history
 ```
 
 ### Launching the App
-- **Windows:** Double-click `run_app.bat` (or `Launch_Budget_Analysis.bat` on Desktop), or run `.\run_app.ps1`.
+- **Windows:** Double-click `run_app.bat` (or `Launch_Budget_Analysis.bat` on Desktop, which also restarts a running app when `.env` or the code has changed), or run `.\run_app.ps1`.
 - **macOS / Linux:**
   ```bash
   chmod +x run_app.sh run_app.command
@@ -70,4 +70,4 @@ apm compile --validate
 - `data/` was tracked before December 2026. Untracking it does not remove it from earlier commits, so keep the GitHub repository private and purge the history (for example with `git filter-repo --invert-paths --path data`).
 - **Moving to another machine:** `data/` no longer arrives with `git clone`. Run `uv run budget-export --full`, or copy the folder privately. Before the first `git pull` that includes the untracking commit, back up `data/` on machines with an older clone, because Git deletes files that became untracked. The same happens when you switch to an older branch that still tracks `data/` and back again, including `profile.json` and your settings. To recover the last tracked copy: `git archive -o data.zip <commit> data`, unzip it, then sync.
 - To try imports or profile changes safely, point the app at a copy with `BUDGET_DATA_DIR`, `BUDGET_PROFILE_PATH`, `BUDGET_IMPORTED_CSV_PATH`, `BUDGET_EXPORT_CSV_PATH`, and `BUDGET_BALANCES_CSV_PATH`.
-- The server answers only to `127.0.0.1`, `localhost`, and the `--host` value, and rejects writes from other websites. There is no login, so do not expose it with `--host 0.0.0.0` on a network you do not trust.
+- The server answers only to `127.0.0.1`, `localhost`, `BUDGET_PUBLIC_HOST`, and the `--host` value, and rejects writes from other websites. The login is off until `BUDGET_PASSWORD_HASH` is set (`uv run python -m app.auth`), so do not use `--host 0.0.0.0` without it. For the internet, follow the [Docker deployment guide](DOCKER_DEPLOYMENT.md).

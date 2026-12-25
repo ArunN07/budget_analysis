@@ -88,6 +88,8 @@ applyTo: "**/*.py"
 
 ## Server Safety (`app/server.py`)
 - Keep `_same_origin_only`: unknown `Host` headers and cross-site writes get HTTP 403. New write endpoints must be `POST`, never `GET`.
+- **Login (`app/auth.py`):** `_login_required` protects every path except `/login`, so a new endpoint needs nothing extra. Never add an exception to it. The login is on when `BUDGET_PASSWORD_HASH` is set, and `BUDGET_PUBLIC_HOST` without it must stop the start. Sessions are in memory, so run one worker only.
+- **Export browser:** build its address with `_own_address()`, never with `request.base_url`, which can be the address of a proxy. Give it access with `login.ticket()`, which ends with the export.
 - Render PDFs only through `_render_pdf()`. It kills the browser on timeout and treats a finished file as done, because Chrome on macOS can keep running after writing it. Without a browser it returns HTTP 501 and the UI prints instead. Keep the Content-Security-Policy in the panel PDF template.
 - `/api/sync` answers 202 and works in the background; `/api/sync/status` ends with `meta`. `engine.version` changes on every reload, and `data_version` in `meta` tells open pages to redraw.
 

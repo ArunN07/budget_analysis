@@ -126,6 +126,7 @@ sequenceDiagram
 | `app/sources/` | `LedgerSource` and its optional abilities (`base.py`), BudgetPulse, uploaded data sets, and the registry |
 | `app/session.py` | `LedgerSession`: the open source with its profile and engine. The only place that switches them |
 | `app/jobs.py` | One background task at a time, used for the sync |
+| `app/auth.py` | Optional login: password hash, sessions in memory, limit on wrong attempts, and tickets for the export browser. `python -m app.auth` sets the password |
 | `app/rules.py` | The list of every limit, assumption, and word list that a calculation uses, with its default, range, and explanation. Read with `profile.rule(key)` |
 | `app/recurring.py` | Decides whether a payment is one-time (`Transaction.once`) and how much a usual year of such purchases costs |
 | `app/assets.py` | Links loans to the investments they paid for, and splits every EMI into the part that is yours and the interest |
@@ -171,9 +172,11 @@ sequenceDiagram
 | `app/static/economics_tab.js` | Economist's View, with the category-to-payee drilldown |
 | `app/static/settings_tab.js` | Settings page: menu, saving in place, and the parts for loans, investments, payments, rules, and people |
 | `app/static/setup_tab.js` | Settings page: sources, column mapping with live preview, categories, and accounts |
+| `app/static/login.html`, `session.js` | The sign-in page (everything in one file), and the way back to it when a session has ended |
 | `app/static/data_refresh.js` | Follows a sync, redraws the open page with new data, and catches up when the window comes back |
 | `app/static/panel_export.js` | Per-panel `↓ Export` menu on every `.card` (A4 PDF and PNG / SVG / CSV / formatted Excel) + automatic 3-state column sorting (`Asc ▲` → `Desc ▼` → `Initial ⇅`) on all tables |
 | `tests/` | Regression tests on synthetic data (adapter, metrics, models and advice, exports, sync against a fake server, server guards) |
+| `Dockerfile`, `compose.yaml`, `compose.cloud.yaml`, `Caddyfile` | Container image, local use, and public HTTPS access. See the [deployment guide](DOCKER_DEPLOYMENT.md) |
 | `run_app.*` | Cross-platform launchers: `run_app.ps1` / `run_app.bat` (Windows), `run_app.sh` / `run_app.command` (macOS/Linux) |
 | `apm.yml` + `.apm/` | Agent Package Manager manifest, coding instructions, 4 sub-agents, 4 skills, and scaffolding prompts |
 
