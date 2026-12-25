@@ -12,12 +12,18 @@ from app import server
 
 def call(method, path, headers=None, body=b""):
     """Send one request straight to the ASGI app and return (status, body)."""
+    status, _, content = request(method, path, headers, body)
+    return status, content
+
+
+def request(method, path, headers=None, body=b"", client="127.0.0.1", address=("127.0.0.1", 8050)):
+    """The same, but returns (status, headers, body)."""
     raw = {"host": "127.0.0.1:8050", "content-type": "application/json", **(headers or {})}
     path, _, query = path.partition("?")
     scope = {
         "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": method, "scheme": "http",
         "path": path, "raw_path": path.encode(), "query_string": query.encode(), "root_path": "",
-        "headers": [(k.encode(), v.encode()) for k, v in raw.items()], "client": ("127.0.0.1", 1), "server": ("127.0.0.1", 8050),
+        "headers": [(k.encode(), v.encode()) for k, v in raw.items()], "client": (client, 1), "server": address,
     }
     sent = []
 
@@ -36,7 +42,7 @@ def call(method, path, headers=None, body=b""):
         await server.app(scope, receive, send)
 
     asyncio.run(run())
-    return sent[0]["status"], b"".join(m.get("body", b"") for m in sent)
+    return sent[0]["status"], {k.decode(): v.decode() for k, v in sent[0]["headers"]}, b"".join(m.get("body", b"") for m in sent)
 
 
 class ServerTests(unittest.TestCase):

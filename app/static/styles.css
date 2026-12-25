@@ -201,6 +201,8 @@ body.sidebar-open .container { margin-left: 260px; max-width: calc(100% - 260px)
   display: none; flex-direction: column; gap: 4px;
 }
 .settings-menu.open { display: flex; }
+/* Small screens: the open sidebar must not cover the menu, and the menu must not start outside the screen. */
+@media (max-width: 900px) { .topbar { z-index: 71; } .settings-wrap { position: static; } .settings-menu { right: 12px; } }
 .menu-item {
   width: 100%; text-align: left; display: flex; flex-direction: column; gap: 2px;
   background: transparent; color: var(--text); border: none; border-radius: 7px;

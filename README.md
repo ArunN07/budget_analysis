@@ -28,6 +28,7 @@ flowchart LR
 - [Settings, Files, Columns, and New Sources](docs/GENERIC_CSV_GUIDE.md)
 - [REST API Reference](docs/API_REFERENCE.md)
 - [Development & APM Agent Guide](docs/DEVELOPMENT_GUIDE.md)
+- [Docker on a Mac](docs/DOCKER_MAC.md) and [Docker in the Cloud](docs/DOCKER_DEPLOYMENT.md)
 
 ## Key Features
 
@@ -103,6 +104,39 @@ flowchart LR
    ```
 
    PDF export needs Chrome, Edge, Brave, or Chromium. On a Mac with only Safari, the app opens the same pages in a print window instead: choose A4, Landscape, and **Print backgrounds**, then **Save as PDF**. If your browser is in an unusual place, set `BUDGET_BROWSER_PATH`.
+
+## Running with Docker
+
+Docker is optional; the normal launchers still work without it. To use these files, copy or clone the project to a machine with a running Docker Engine and Docker Compose **2.24 or newer**. Docker cannot run on this laptop until a container engine is enabled or a remote Docker host is configured. **Step by step: [on a Mac](docs/DOCKER_MAC.md) (Apple Silicon and Intel) and [in the cloud](docs/DOCKER_DEPLOYMENT.md).** The APM development workflow is unchanged: Docker packages the app, not the APM tools. Agent guidance is maintained in [the APM Docker instructions](.apm/instructions/budget-analysis-docker.instructions.md).
+
+1. Copy your `data` directory privately to the project directory on that machine if you want to keep existing ledgers and settings. Otherwise create an empty `data` directory. Back it up first; the container reads and writes the same files as a local run.
+2. Only for BudgetPulse sync, copy `.env.example` to `.env` and add your credentials. No `.env` is needed for file imports. Never commit or share `.env` or `data`.
+3. From the project directory:
+   ```bash
+   docker compose up --build -d
+   docker compose ps
+   docker compose logs -f
+   ```
+   Open **http://127.0.0.1:8050** on the Docker host. Stop the log view with Ctrl+C; stop the app with `docker compose down`. On Windows PowerShell, use the same commands.
+
+The image uses the locked `uv` dependencies and includes Chromium for full-report and panel PDF, and page PNG exports. SVG, CSV, and Excel exports remain available. Exports are downloaded by your browser; ledger files, imports, settings, and sync caches persist in `./data` outside the container. `docker compose down` does not delete that directory. The image excludes `.env`, `data`, APM files, and other non-runtime files from its build context.
+
+The app loads the ledger into memory, and Chromium adds a variable peak during PDF/PNG exports. Compose starts with a **2 GiB limit and 512 MiB shared memory**. Measured on Windows with 23,000 invented payments, the app needed about 70 MB when idle, 1.4 GB during one full PDF export, and 2.7 GB during two at once. So export one full report at a time, or raise the limit. Linux can differ a little. Observe usage while opening pages and exporting:
+```bash
+docker stats
+```
+If exports fail or the container is killed for exceeding memory, increase the limit and recreate the container. For example, in PowerShell:
+```powershell
+$env:BUDGET_DOCKER_MEMORY_LIMIT = "4g"
+docker compose up -d
+```
+On macOS/Linux, use `export BUDGET_DOCKER_MEMORY_LIMIT=4g` before the same command. Also ensure Docker Desktop or the Docker host has enough memory available.
+
+**Security and portability:** Compose publishes the port only on the Docker host itself. To reach the app over the internet, use `compose.cloud.yaml`, which adds HTTPS and requires a login; the [deployment guide](docs/DOCKER_DEPLOYMENT.md) has the steps. Never publish port 8050 directly. The container runs as UID 10001. On Linux, this user must be able to read and write the mounted `data` directory and its files; Docker Desktop handles this differently. `BUDGET_*` paths in `.env` must be paths inside the container, preferably under `/app/data`. Set `BUDGET_DOCKER_TIMEZONE` (such as `Asia/Kolkata`), because the container otherwise uses UTC to decide which month is the current one. Chromium runs with the application's existing `--no-sandbox` flag, so only use trusted data and a trusted host.
+
+**Login:** optional on your own computer. Run `uv run python -m app.auth` and choose a password. It is saved as a hash in `.env` (if that file does not exist, the line to add is printed). Then restart the app. At the start, the app says whether the login is on.
+
+For BudgetPulse sync, the container needs network access to BudgetPulse. The Windows-only PowerShell/SSPI proxy fallback is unavailable in a Linux container; corporate proxies may require separate container proxy and CA configuration.
 
 > The predictions and advice are calculated from your own records. They are guidance, not licensed financial advice.
 

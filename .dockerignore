@@ -1,0 +1,11 @@
+*
+!pyproject.toml
+!uv.lock
+!config.json
+!export_budgetpulse.py
+!app/
+!app/**
+**/__pycache__/
+**/*.py[cod]
+**/.env
+**/.env.*

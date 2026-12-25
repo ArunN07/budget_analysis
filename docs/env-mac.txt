@@ -1,0 +1,23 @@
+# SETTINGS FOR THE MAC
+#
+# This is only a template. Do NOT type real passwords into this file: it goes to GitHub.
+# In Terminal, in the project folder:
+#
+#   1. Copy it to the real settings file (an existing .env is not overwritten):
+#        cp -n docs/env-mac.txt .env
+#   2. Open the real file and fill it in:
+#        nano .env          (save: Ctrl+O, Enter.  close: Ctrl+X)
+#   3. Set the login password. This fills in BUDGET_PASSWORD_HASH for you:
+#        uv run python -m app.auth
+#
+# Lines that start with # are only notes.
+
+# Your BudgetPulse sign-in. Needed for sync only. Keep the single quotes.
+BUDGETPULSE_EMAIL='you@example.com'
+BUDGETPULSE_PASSWORD='your BudgetPulse password'
+
+# Do not type your password here. Step 3 replaces this line.
+BUDGET_PASSWORD_HASH=REPLACED_BY_STEP_3
+
+# Used by Docker, so that the current month is right.
+BUDGET_DOCKER_TIMEZONE=Asia/Kolkata

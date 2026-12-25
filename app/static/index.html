@@ -16,6 +16,7 @@
   <link id="css-print-screen" rel="stylesheet" media="print" href="/static/print_screen.css?v=20270125" />
   <link rel="stylesheet" href="/static/print_report.css?v=20270125" />
   <script>if (new URLSearchParams(location.search).get("print_mode") === "1") document.getElementById("css-print-screen").remove();</script>
+  <script src="/static/session.js?v=20270125"></script>
   <script src="/static/vendor/d3.v7.min.js"></script>
   <script src="/static/vendor/d3-sankey.min.js"></script>
 </head>
@@ -92,6 +93,10 @@
           <button id="btn-open-setup" class="menu-item">
             <span>Settings</span>
             <span class="menu-sub">Data, goal, loans, categories, people, and rules on one page</span>
+          </button>
+          <button id="btn-sign-out" class="menu-item" hidden>
+            <span>Sign Out</span>
+            <span class="menu-sub">End the session on this device</span>
           </button>
         </div>
       </div>

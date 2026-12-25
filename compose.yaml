@@ -1,0 +1,24 @@
+services:
+  budget-analysis:
+    build: .
+    init: true # Cleans up the helper processes that Chromium leaves behind
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8050:8050"
+    volumes:
+      - ./data:/app/data
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      TZ: ${BUDGET_DOCKER_TIMEZONE:-UTC} # Decides which month is the current one
+    mem_limit: ${BUDGET_DOCKER_MEMORY_LIMIT:-2g}
+    shm_size: 512m
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8050/', timeout=5).close()"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      retries: 3

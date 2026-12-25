@@ -11,10 +11,13 @@ Common query parameters supported by filtered endpoints:
 
 Requests with an unknown `Host` header, and writes sent by another website, return `403`. Errors use `{"detail": "..."}`.
 
+With `BUDGET_PASSWORD_HASH` set, every address except `/login` needs the session cookie. Without it, `GET /` redirects to `/login` and everything else returns `401`.
+
 | Method & Path | Module | Purpose |
 |---|---|---|
 | `GET /` | `server.py` | Serves `app/static/index.html` (supports `?print_mode=1&theme=dark|light&...` for PDF capture) |
-| `GET /api/meta` | `analytics.py` | Available `years`, `months_by_year`, `accounts`, date range, total transaction count, `partial_month`, `default_year` / `default_month` (latest complete month), active `currency`/`locale`/`compact_style`, `source` (`id`, `label`, `can_sync`), `pages_off`, `data_version` (changes with every reload), and `can_export_pdf` |
+| `GET /login`, `POST /login`, `POST /logout` | `auth.py` | Sign-in page, sign in with `{password}` (`401` if wrong, `429` with `Retry-After` after five wrong ones), and sign out |
+| `GET /api/meta` | `analytics.py` | Available `years`, `months_by_year`, `accounts`, date range, total transaction count, `partial_month`, `default_year` / `default_month` (latest complete month), active `currency`/`locale`/`compact_style`, `source` (`id`, `label`, `can_sync`), `pages_off`, `data_version` (changes with every reload), `can_export_pdf`, and `login` (whether a login is set up) |
 | `GET /api/overview` | `analytics.py` | Filtered KPIs (incl. `invested`, `capital_inflow`; net worth follows `account`), monthly `cashflow` (income, expense, 3M avg, running Net Worth), 14-year `yearly` evolution, and `trend` (up to 24 months ending at a selected month, each with `selected`) |
 | `GET /api/accounts` | `analytics.py` | All 20 accounts (`signed_initial_balance`, `transactions_net`, `computed_balance`, `budgetpulse_balance`, `reconciliation_diff`), live totals, and 48M `assets_vs_debt` |
 | `GET /api/drilldown` | `analytics.py` | 4-level `Category → Description → Payee → Note` hierarchy (`flow=expense|income`) + top-6 multi-year `trends` |
