@@ -8,8 +8,7 @@ services:
     volumes:
       - ./data:/app/data
     env_file:
-      - path: .env
-        required: false
+      - .env
     environment:
       TZ: ${BUDGET_DOCKER_TIMEZONE:-UTC} # Decides which month is the current one
     mem_limit: ${BUDGET_DOCKER_MEMORY_LIMIT:-2g}
