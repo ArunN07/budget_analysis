@@ -13,6 +13,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
+from app.assets import match_loans
 from app.profile import DEVOTION_WORDS, FinanceProfile, matches_any
 from app.recurring import mark_one_time
 
@@ -51,6 +52,7 @@ class Transaction:
     care: bool = False  # Treatment, shown on its own on Life Since the Separation.
     once: bool = False  # A one-time purchase, not part of a normal month (see app/recurring.py).
     returned: float = 0.0  # Part of this payment that came back later (see _match_refunds).
+    financed: float = 0.0  # Part that a bank loan paid (see app/assets.py). On the loan itself: the part used for its investment.
 
     @property
     def earned(self) -> float:
@@ -59,8 +61,13 @@ class Transaction:
 
     @property
     def spend(self) -> float:
-        """What a payment really cost: the amount paid, minus what came back. Never negative; a refund row itself costs 0."""
-        return round(-self.amount - self.returned, 2) if self.amount < 0 else 0.0
+        """What a payment really cost you: the amount paid, minus what came back and what a loan paid. Never negative; a refund row itself costs 0."""
+        return round(-self.amount - self.returned - self.financed, 2) if self.amount < 0 else 0.0
+
+    @property
+    def own_paid(self) -> float:
+        """What left your own pocket on that day, for statistics about single payments and days."""
+        return round(-self.amount - self.financed, 2) if self.amount < 0 else 0.0
 
     @property
     def is_spending(self) -> bool:
@@ -198,6 +205,7 @@ class BudgetEngine:
                     )
         txns.sort(key=lambda t: t.date)
         self._assign_kinds_and_pillars(txns)
+        self.loan_names, self.loan_links = match_loans(txns, self.profile)
         purchases = mark_one_time(txns, self.profile)
         # Synthesize account entries for any accounts not present in balances_csv (e.g. Generic CSV mode)
         acc_sums: dict[str, float] = defaultdict(float)
@@ -229,9 +237,10 @@ class BudgetEngine:
 
     def reclassify(self, profile: FinanceProfile) -> None:
         """Apply changed settings without reading the files again. Rows are copied, so readers keep a complete ledger."""
-        txns = [replace(t, kind=profile.classify_kind(t.category, t.amount), meaning="", care=False, once=False, returned=0.0) for t in self.transactions]
+        txns = [replace(t, kind=profile.classify_kind(t.category, t.amount), meaning="", care=False, once=False, returned=0.0, financed=0.0) for t in self.transactions]
         self.profile = profile
         self._assign_kinds_and_pillars(txns)
+        self.loan_names, self.loan_links = match_loans(txns, profile)
         purchases = mark_one_time(txns, profile)
         self.transactions, self.purchases, self._memo = txns, purchases, {}
         self.version += 1
@@ -526,7 +535,7 @@ class BudgetEngine:
             if t.pillar == "Savings":
                 m["invested"] += t.spend
             if t.kind == "capital":
-                m["capital"] += t.amount
+                m["capital"] += t.amount - t.financed
         total_income = sum(m["income"] for m in monthly.values())
         total_expense = sum(m["expense"] for m in monthly.values())
         total_invested = sum(m["invested"] for m in monthly.values())
@@ -1114,7 +1123,7 @@ class BudgetEngine:
                 if z >= 1.6:
                     top_tx = sorted(
                         [t for t in txns if t.ym == ym and t.amount < 0],
-                        key=lambda t: abs(t.amount),
+                        key=lambda t: t.own_paid,
                         reverse=True,
                     )[:3]
                     anomalies.append(
@@ -1124,7 +1133,7 @@ class BudgetEngine:
                             "z_score": round(z, 2),
                             "vs_avg_pct": round((val - mean_e) / mean_e * 100.0, 1),
                             "top_drivers": [
-                                {"category": t.category, "payee": t.payee, "amount": round(abs(t.amount), 2)}
+                                {"category": t.category, "payee": t.payee, "amount": round(t.own_paid, 2)}
                                 for t in top_tx
                             ],
                         }
@@ -1134,18 +1143,18 @@ class BudgetEngine:
             day_exp: dict[str, float] = defaultdict(float)
             for t in txns:
                 if t.amount < 0:
-                    day_exp[t.date_str] += abs(t.amount)
+                    day_exp[t.date_str] += t.own_paid
             d_vals = list(day_exp.values())
             if d_vals:
                 mean_d = statistics.mean(d_vals)
                 std_d = statistics.pstdev(d_vals) or 1.0
                 for ds, val in sorted(day_exp.items(), key=lambda x: x[1], reverse=True)[:6]:
-                    top_tx = sorted([t for t in txns if t.date_str == ds and t.amount < 0], key=lambda t: abs(t.amount), reverse=True)[:2]
+                    top_tx = sorted([t for t in txns if t.date_str == ds and t.amount < 0], key=lambda t: t.own_paid, reverse=True)[:2]
                     anomalies.append({
                         "ym": ds, "is_date": True, "expense": round(val, 2),
                         "z_score": round((val - mean_d) / std_d, 2),
                         "vs_avg_pct": round((val - mean_d) / max(mean_d, 1.0) * 100.0, 1),
-                        "top_drivers": [{"category": t.category, "payee": t.payee, "amount": round(abs(t.amount), 2)} for t in top_tx],
+                        "top_drivers": [{"category": t.category, "payee": t.payee, "amount": round(t.own_paid, 2)} for t in top_tx],
                     })
 
         payee_months: dict[str, set[str]] = defaultdict(set)
@@ -1154,7 +1163,7 @@ class BudgetEngine:
         for t in txns:
             if t.amount < 0 and t.payee != "(No Payee)":
                 payee_months[t.payee].add(t.ym)
-                payee_amounts[t.payee].append(abs(t.amount))
+                payee_amounts[t.payee].append(t.own_paid)
                 payee_cat[t.payee][t.category] += 1
 
         distinct_m = len(ym_exp)
@@ -1178,7 +1187,7 @@ class BudgetEngine:
         wd_counts = [0] * 7
         for t in txns:
             if t.amount < 0:
-                wd_totals[t.weekday] += abs(t.amount)
+                wd_totals[t.weekday] += t.own_paid
                 wd_counts[t.weekday] += 1
         weekday_pattern = [
             {
@@ -1205,9 +1214,9 @@ class BudgetEngine:
         b_cnt = [0] * len(bucket_defs)
         b_tot = [0.0] * len(bucket_defs)
         for t in txns:
-            if t.amount >= 0:
+            if t.own_paid <= 0:
                 continue
-            v = abs(t.amount)
+            v = t.own_paid
             for idx, (_lbl, lo, hi) in enumerate(bucket_defs):
                 if lo <= v < hi or (idx == 0 and v <= hi):
                     b_cnt[idx] += 1
@@ -1437,7 +1446,7 @@ class BudgetEngine:
                 if rec is None:
                     rec = {"date": t.date_str, "expense": 0.0, "count": 0}
                     cal_map[t.date_str] = rec
-                rec["expense"] += abs(t.amount)
+                rec["expense"] += t.own_paid
                 rec["count"] += 1
         calendar_days = [
             {"date": r["date"], "expense": round(r["expense"], 2), "count": r["count"]}
@@ -1454,8 +1463,8 @@ class BudgetEngine:
         cat_ym_map: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
         for t in txns:
             if t.amount < 0 and t.ym in in_dumbbell:
-                scoped_cat_totals[t.category] += abs(t.amount)
-                cat_ym_map[t.category][t.ym] += abs(t.amount)
+                scoped_cat_totals[t.category] += t.own_paid
+                cat_ym_map[t.category][t.ym] += t.own_paid
         dumbbell = []
         for cat, _tot in scoped_cat_totals.most_common(12):
             mvals = list(cat_ym_map[cat].values())
@@ -1524,7 +1533,7 @@ class BudgetEngine:
         for t in txns:
             if t.amount >= 0:
                 continue
-            val = abs(t.amount)
+            val = t.own_paid
             rec = by_date.get(t.date_str)
             if rec is None:
                 rec = {
@@ -1658,6 +1667,7 @@ class BudgetEngine:
             "sum": round(sum(t.amount for t in filtered), 2),
             "cost": round(sum(t.spend for t in filtered), 2),
             "returned": round(sum(t.returned for t in filtered), 2),
+            "financed": round(sum(t.financed for t in filtered if t.amount < 0), 2),
             "items": [
                 {
                     "date": t.date_str,
@@ -1667,6 +1677,7 @@ class BudgetEngine:
                     "description": t.description,
                     "amount": round(t.amount, 2),
                     "returned": t.returned,
+                    "financed": t.financed,
                     "note": t.note,
                     "kind": t.kind,
                 }

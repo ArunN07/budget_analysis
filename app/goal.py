@@ -14,7 +14,6 @@ from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any
 
 from app.analytics import BudgetEngine
-from app.assets import build_asset_loans
 from app.loans import add_months, month_label, months_between
 from app.people import build_people
 from app.predictive import build_emi_outlook
@@ -270,7 +269,7 @@ class _Planner:
             "flow_now": round(today["monthly"][0], 2), "saved": round(saved, 2), "most_saved": round(most, 2), "flow_plan": round(plan["monthly"][0], 2), "flow_most": round(best["monthly"][0], 2), "average_plan": round(plan["put"] / n, 2),
             "final": round(plan["final"], 2), "final_low": round(worst["final"], 2), "final_high": round(lucky["final"], 2), "final_today": round(today["final"], 2), "final_most": round(best["final"], 2), "slow_raise": slow, "final_slow": round(weaker, 2), "returns": [low, g["return_pct"], high], "put": round(plan["put"], 2),
             "path": [{"ym": m, "today": round(today["points"][i], 2), "plan": round(plan["points"][i], 2), "low": round(worst["points"][i], 2), "high": round(lucky["points"][i], 2), "most": round(best["points"][i], 2)} for i, m in enumerate(months) if (i + 1) % 3 == 0 or i == 0 or i == n - 1],
-            "reached": next((m for i, m in enumerate(months) if plan["points"][i] >= goal), None), "cash": round(f["cash"], 2), "card": round(f["card"], 2), "living": round(self.living, 2), "one_time": f["one_time"], "assets": self._assets(plan), "cuts": cuts,
+            "reached": next((m for i, m in enumerate(months) if plan["points"][i] >= goal), None), "cash": round(f["cash"], 2), "card": round(f["card"], 2), "living": round(self.living, 2), "one_time": f["one_time"], "cuts": cuts,
             "groups": self._groups(cuts), "people": f["people"] if g["count_people"] else [], "emi_now": round(sum(x["emi"] for x in self.loans), 2),
         }
         out["loans"] = self._loan_rows(plan)
@@ -312,15 +311,6 @@ class _Planner:
             "loan": x["loan"], "emi": x["emi"], "left": None if x["left"] is None else round(x["left"], 2), "rate": x["rate"], "source": x["source"], "tenure": x["tenure"], "made": x["made"], "to_go": x["to_go"],
             "end": plan["ended"].get(x["loan"]), "months_free": (self.years * 12 - months_between(self.start, plan["ended"][x["loan"]]) - 1) if x["loan"] in plan["ended"] else 0,
         } for x in self.loans]
-
-    def _assets(self, plan: dict[str, Any]) -> list[dict[str, Any]]:
-        """What the EMIs of the plan build besides the savings: the part of a property that is paid off by the end."""
-        out = []
-        for name, a in build_asset_loans(self.e).items():
-            now = sum(x["left"] or 0.0 for x in self.loans if x["loan"] in a["loans"])
-            if a["known"] and now > 0:
-                out.append({"asset": name, "left_now": round(now, 2), "left_end": round(sum(plan["left"].get(x, 0.0) for x in a["loans"]), 2), "builds": round(a["builds"], 2)})
-        return out
 
     def _bridge(self, d: dict[str, Any], plan: dict[str, Any]) -> list[dict[str, Any]]:
         """From what is left today to the monthly saving, in today's money."""

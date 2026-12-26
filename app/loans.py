@@ -108,3 +108,14 @@ def loan_status(emi: float, paid: list[str], terms: dict[str, Any], guess: tuple
         "left": None if left is None else round(left, 2), "rate": rate, "rate_source": rate_source, "source": source, "earliest_end": earliest, "latest_end": latest, "gaps": gaps,
         "interest_to_come": round(max(0.0, emi * to_go - left), 2) if left is not None and to_go is not None else None, "warning": warning, "basis": " ".join(basis), "terms": terms,
     }
+
+
+def split_emis(emi: float, emis: int, paid: float, left: float, rate: float) -> dict[str, Any]:
+    """How much of the recorded EMIs paid off the loan and how much was interest, worked back from the balance of today.
+
+    emis: EMIs in the ledger. Fees and part payments are in `paid` too and count as interest and fees."""
+    r, balance = rate / 1200, left
+    for _ in range(emis):
+        balance = max(balance, (balance + emi) / (1 + r))
+    repaid = min(paid, balance - left)
+    return {"repaid": round(repaid, 2), "interest_paid": round(paid - repaid, 2), "next_repaid": round(min(left, max(0.0, emi - left * r)), 2)}

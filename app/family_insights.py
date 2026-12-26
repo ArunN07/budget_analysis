@@ -7,14 +7,14 @@ from collections import Counter, defaultdict
 from typing import Any
 
 from app.analytics import BudgetEngine, Transaction
-from app.profile import keyword_pattern
+from app.profile import keyword_pattern, member_words
 
 
 def _compile_member_patterns(members_cfg: list[dict[str, Any]]) -> list[tuple[str, re.Pattern[str]]]:
     compiled: list[tuple[str, re.Pattern[str]]] = []
     for m in members_cfg:
         name = str(m.get("name") or "").strip()
-        kws = [str(k).strip() for k in (m.get("keywords") or []) if str(k).strip()]
+        kws = member_words(m)
         if not name or not kws:
             continue
         parts = [keyword_pattern(k).pattern for k in kws]

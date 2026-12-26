@@ -2,7 +2,8 @@
 
 The ledger knows payments, not market values. Something that is still held has no return until the user enters its value
 today (`investment_values` in the private profile). Returns are money-weighted (XIRR). The text judges decisions, never
-the person, and it says what went well too. General guidance, not licensed advice: no product names, no promised returns.
+the person, and it says what went well too. A purchase counts with its full price, also when a bank paid for it; EMIs are the
+cost of the loan and are shown on the Loans page only. General guidance, not licensed advice: no product names, no promised returns.
 """
 
 from __future__ import annotations
@@ -14,16 +15,18 @@ from datetime import date
 from typing import Any
 
 from app.analytics import BudgetEngine
-from app.assets import KIND_COLORS, Flow, build_asset_loans, is_investment, kind_of, label_of, link_loans, shared_words
+from app.assets import KIND_COLORS, Flow, is_investment, kind_of, label_of, shared_words
 from app.deep_insights import build_cfp_advisory
 from app.people import build_people, quarter_of
+from app.loans import add_months, balance_for
 from app.predictive import build_emi_outlook, build_lending_outlook
 from app.profile import matches_any
 
 TOO_GOOD = 40.0  # A higher yearly return usually means that a payment is missing in the records.
 WAITING = "Paid, not received"
-REPAID = "Loan paid off"  # The part of the EMIs that belongs to the owner.
-COLORS = {**KIND_COLORS, REPAID: "#d97706", "Other": "#cbd5e1", WAITING: "#dc2626"}
+BANK = "Paid by a bank loan"
+NO_PRICE = "Loan payment missing"  # The bank paid, but the ledger does not show the purchase.
+COLORS = {**KIND_COLORS, BANK: "#64748b", "Other": "#cbd5e1", WAITING: "#dc2626"}
 Note = tuple[str, str]
 
 
@@ -52,48 +55,70 @@ def build_investing(engine: BudgetEngine) -> dict[str, Any]:
     return engine.memo("investing", lambda: _investing(engine))
 
 
-def _holdings(engine: BudgetEngine, flows: dict[str, list[Flow]], kinds: dict[str, str], as_of: date) -> list[dict[str, Any]]:
-    """Every investment. What a loan paid for grows with each EMI: yours is the price minus what is still owed."""
-    out, benchmark, loans = [], engine.profile.rule("benchmark_pct"), build_asset_loans(engine)
+def _loans_on(engine: BudgetEngine) -> dict[str, dict[str, Any]]:
+    """{investment: the loans that paid for it}. `missing`: what a bank paid although the records do not show it (0 = amount unknown), else None."""
+    active = {x["loan"]: x for x in build_emi_outlook(engine)["active"]}
+    rows: dict[str, list[Any]] = defaultdict(list)
+    for t in engine.transactions:
+        if engine.profile.is_financing(t.category):
+            rows[engine.loan_names[t.description]].append(t)
+    out: dict[str, dict[str, Any]] = {}
+    for loan, link in engine.loan_links.items():
+        if not link["asset"]:
+            continue
+        a = out.setdefault(link["asset"], {"loans": [], "left": 0.0, "known": True, "emi": 0.0, "emis_paid": 0.0, "emis": 0, "missing": None, "since": "9999"})
+        x, paid = active.get(loan), -sum(t.amount for t in rows[loan] if t.amount < 0)
+        first = min(rows[loan][0].ym, x["first_emi"] if x else "9999")
+        a["loans"].append(loan)
+        a["emis"] += sum(t.amount < 0 for t in rows[loan])
+        a["emis_paid"], a["since"] = round(a["emis_paid"] + paid, 2), min(a["since"], first)
+        if x:
+            a["left"], a["known"], a["emi"] = round(a["left"] + (x["left"] or 0.0), 2), a["known"] and x["left"] is not None, round(a["emi"] + x["emi"], 2)
+        if not any(t.amount > 0 for t in rows[loan]):
+            whole = (x["terms"].get("amount") or (balance_for(x["emi"], x["rate"], x["tenure"]) if x["tenure"] else 0.0)) if x else 0.0
+            since = add_months(first, -6)
+            bought = -sum(t.amount for t in engine.transactions if t.amount < 0 and t.ym >= since and is_investment(t) and label_of(t, engine.profile)[0] == link["asset"])
+            if bought < (whole or paid) / 2:  # Otherwise the purchase is there, and only the loan itself was not entered.
+                a["missing"] = round((a["missing"] or 0.0) + whole, 2)
+    return out
+
+
+def _holdings(engine: BudgetEngine, flows: dict[str, list[Flow]], kinds: dict[str, str], financed: Counter[str], loans: dict[str, dict[str, Any]], as_of: date) -> list[dict[str, Any]]:
+    out, benchmark = [], engine.profile.rule("benchmark_pct")
     for name, fl in flows.items():
         loan = loans.get(name)
-        direct = [*fl]
         put, back = -sum(v for _, v in fl if v < 0), sum(v for _, v in fl if v > 0)
         last_in, last_out = max((d for d, v in fl if v < 0), default=None), max((d for d, v in fl if v > 0), default=None)
         now = engine.profile.investment_values.get(name)
         # Funds and policies are never assumed to be finished: units or cover may remain after a payout.
-        done = back >= put and last_out is not None and (last_in is None or last_out >= last_in) and kinds[name] not in ("Market funds", "Life insurance")
-        market = now
-        if now is not None:
-            if loan:  # The user enters the full market value. The loan is taken off, and the EMIs count as money put in.
-                now, fl = max(0.0, now - loan["left"]), sorted([*fl, *loan["flows"]])
-            status, rate, end = "Your value, EMIs counted" if loan else "Your value", xirr([*fl, (as_of, now)] if now > 0 else fl), as_of
-        elif name in engine.profile.undelivered and back < put:
+        done = put > 0 and back >= put and last_out is not None and (last_in is None or last_out >= last_in) and kinds[name] not in ("Market funds", "Life insurance")
+        if now is None and name in engine.profile.undelivered and back < put:
             status, rate, end = "Not received yet", None, None
+        elif loan and loan["missing"] is not None:  # Without the price, any return would look far too high.
+            status, rate, end = NO_PRICE, None, None
+        elif now is not None:
+            status, rate, end = "Your value", xirr([*fl, (as_of, now)] if now > 0 else fl), as_of
         elif back >= put:
             status, rate, end = "Finished" if done else "At least", xirr(fl), last_out
         else:
             status, rate, end = "Still inside", None, None
         deposit = sum(v * (1 + benchmark / 100) ** ((end - d).days / 365.25) for d, v in fl) + (now or 0) if rate is not None and end else None
         inside = now if now is not None else 0.0 if done else max(0.0, put - back)
-        if loan and loan["known"] and now is None and not done and status != "Not received yet":
-            inside = max(0.0, put - back + loan["direct"] - loan["left"])  # At cost: what was paid for it, minus what the bank still owns.
         kind = WAITING if status == "Not received yet" else kinds[name]
         out.append({
-            "name": name, "has_loan": bool(loan), "loan": None if not loan else {k: loan[k] for k in ("loans", "paid", "principal", "interest", "left", "known", "direct", "received", "emi", "builds", "count")},
-            "paid": round(put + (max(0.0, loan["paid"] - loan["received"]) if loan else 0.0), 2), "kind": kind, "color": COLORS[kind], "put": round(put, 2), "back": round(back, 2), "gain": round(sum(v for _, v in fl) + (now or 0), 2), "value_now": market,
-            "check": rate is not None and rate > TOO_GOOD, "first": min(d for d, _ in direct or fl).isoformat(), "last": max(d for d, _ in direct or fl).isoformat(), "rate": rate, "status": status, "against_deposit": round(deposit, 2) if deposit is not None else None, "inside": round(inside, 2),
+            "name": name, "loan": loan, "financed": round(financed[name], 2), "kind": kind, "color": COLORS[kind], "put": round(put, 2), "back": round(back, 2), "gain": round(sum(v for _, v in fl) + (now or 0), 2), "value_now": now,
+            "check": rate is not None and rate > TOO_GOOD, "first": min(d for d, _ in fl).isoformat(), "last": max(d for d, _ in fl).isoformat(), "rate": rate, "status": status, "against_deposit": round(deposit, 2) if deposit is not None else None, "inside": round(inside, 2),
         })
-    return sorted(out, key=lambda h: -h["paid"])
+    return sorted(out, key=lambda h: -h["put"])
 
 
 def _investing(engine: BudgetEngine) -> dict[str, Any]:
     txns = [t for t in engine.transactions if is_investment(t)]
     benchmark, spread = engine.profile.rule("benchmark_pct"), engine.profile.rule("spread_pct")
     months = engine.complete_months()
-    asset_loans = build_asset_loans(engine)
-    if len(txns) + sum(a["count"] for a in asset_loans.values()) < 6 or len(months) < 12:
-        return {"available": False, "reason": "At least 12 complete months and 6 investment records or loan payments are needed."}
+    loans, financed = _loans_on(engine), Counter()
+    if len(txns) + sum(a["emis"] for a in loans.values()) < 6 or len(months) < 12:
+        return {"available": False, "reason": "At least 12 complete months and 6 investment records or EMIs are needed."}
     fm, as_of = engine.profile.format_money, engine.transactions[-1].date.date()
     flows: dict[str, list[Flow]] = defaultdict(list)
     kinds: dict[str, str] = {}
@@ -104,17 +129,18 @@ def _investing(engine: BudgetEngine) -> dict[str, Any]:
         name, kind = label_of(t, engine.profile)
         kinds[name] = kind
         flows[name].append((t.date.date(), t.amount))
-        by_year[t.year]["in" if t.amount < 0 else "out"][kind] += abs(t.amount)
+        by_year[t.year]["in" if t.amount < 0 else "out"][kind] += abs(t.amount) - (t.financed if t.amount < 0 else 0.0)
+        if t.amount < 0 and t.financed:
+            by_year[t.year]["in"][BANK] += t.financed
+            financed[name] += t.financed
         if kind == "Market funds":
             fund_day[t.date_str][t.amount > 0] += abs(t.amount)
             if t.amount < 0 and t.payee:
                 funds.add(re.sub(r"[^a-z]", "", t.payee.lower()))
-    for name, a in asset_loans.items():
-        if name not in flows:  # Something that only the bank paid for, such as a flat.
-            flows[name], kinds[name] = [(min(d for d, _ in a["flows"]), 0.0)], kind_of(name, engine.profile)
-        for y, v in a["by_year"].items():
-            by_year[y]["in"][REPAID] += v
-    holdings = _holdings(engine, flows, kinds, as_of)
+    for name, a in loans.items():
+        if name not in flows and a["emi"] and a["missing"] is not None and (kind := kind_of(name, engine.profile)) != "Other":  # A flat that only the bank paid for.
+            flows[name], kinds[name] = [(date.fromisoformat(a["since"] + "-01"), 0.0)], kind
+    holdings = _holdings(engine, flows, kinds, financed, loans, as_of)
 
     # A fund bought and sold on the same day is a switch, not new money and not a withdrawal.
     buys: Counter[str] = Counter()
@@ -144,10 +170,11 @@ def _investing(engine: BudgetEngine) -> dict[str, Any]:
             income_year[t.year] += t.earned
         if engine.profile.is_financing(t.category):
             if t.amount > 0:
-                borrowed[t.description] += t.amount
+                borrowed[engine.loan_names[t.description]] += t.amount
             else:
-                paid[t.description] -= t.amount
-                last_paid[t.description] = t.date.date()
+                loan = engine.loan_names[t.description]
+                paid[loan] -= t.amount
+                last_paid[loan] = t.date.date()
                 emi_year[t.year] -= t.amount
     sold_q: Counter[str] = Counter()
     for m, v in sells.items():
@@ -157,8 +184,8 @@ def _investing(engine: BudgetEngine) -> dict[str, Any]:
 
     emis, lending, cfp = build_emi_outlook(engine), build_lending_outlook(engine), build_cfp_advisory(engine)["kpis"]
     land = [h for h in holdings if h["kind"] == "Land" and h["inside"] > 0]
-    links = {k: v["asset"] for k, v in link_loans(engine).items()}
-    land_emi = sum(x["emi"] for x in emis["active"] if kinds.get(links.get(x["loan"]) or "") == "Land")
+    land_loans = [x for x in emis["active"] if kinds.get(x["asset"] or "") == "Land"]
+    land_emi = sum(x["emi"] for x in land_loans)
     inside: Counter[str] = Counter()
     for h in holdings:
         inside[h["kind"]] += h["inside"]
@@ -166,17 +193,17 @@ def _investing(engine: BudgetEngine) -> dict[str, Any]:
     waiting = []
     for h in holdings:
         if h["kind"] == WAITING:
-            rows, a = [t for t in txns if label_of(t, engine.profile)[0] == h["name"] and t.amount < 0], asset_loans.get(h["name"], {})
+            rows, a = [t for t in txns if label_of(t, engine.profile)[0] == h["name"] and t.amount < 0], loans.get(h["name"], {})
             waiting.append({
                 "name": h["name"], "to": Counter(t.payee for t in rows).most_common(1)[0][0], "put": h["put"], "payments": len(rows), "first": h["first"], "last": h["last"],
-                "emi": a.get("emi", 0.0), "emis_paid": a.get("paid", 0.0),
+                "emi": a.get("emi", 0.0), "emis_paid": a.get("emis_paid", 0.0),
                 "shared_by": [p["person"] for p in folk["people"] if any(shared_words(x["what"], h["name"], engine.profile) for x in p["passed"])],
             })
     floor = engine.profile.scaled(5000)
     people = [p for p in folk["people"] if abs(p["balance"]) >= floor or p["plan"] or any(x["last"][:7] >= months[-12] for x in p["passed"])]
     income, emi_share = cfp["avg_mo_income"], emis.get("share_of_income_pct", 0.0)
     known = [h for h in holdings if h["rate"] is not None and not h["check"]]
-    pooled = xirr([f for h in known for f in [*flows[h["name"]], *(asset_loans[h["name"]]["flows"] if h["has_loan"] and h["value_now"] is not None else [])]] + [(as_of, h["inside"]) for h in known if h["value_now"]])
+    pooled = xirr([f for h in known for f in flows[h["name"]]] + [(as_of, h["inside"]) for h in known if h["value_now"]])
     fund_put = sum(h["put"] for h in holdings if h["kind"] == "Market funds")
     sold_recent = sum(sells[m] for m in window)
     # For the spread, something that was never handed over still counts as what it was meant to be.
@@ -200,18 +227,18 @@ def _investing(engine: BudgetEngine) -> dict[str, Any]:
     years = range(int(months[0][:4]), as_of.year + 1)
     d: dict[str, Any] = {
         "available": True, "as_of": as_of.isoformat(), "holdings": holdings, "colors": COLORS, "benchmark": benchmark, "spread": spread, "habits": habits, "pooled_rate": pooled,
-        "put": round(sum(h["paid"] for h in holdings), 2), "by_emi": round(sum(max(0.0, h["loan"]["paid"] - h["loan"]["received"]) for h in holdings if h["loan"]), 2), "back": round(sum(h["back"] for h in holdings), 2), "total_inside": round(total_inside, 2),
+        "put": round(sum(h["put"] for h in holdings), 2), "financed": round(sum(financed.values()), 2), "owed": round(sum(h["loan"]["left"] for h in holdings if h["loan"]), 2),
+        "missing": [{"name": h["name"], "loans": h["loan"]["loans"], "amount": h["loan"]["missing"]} for h in holdings if h["loan"] and h["loan"]["missing"] is not None], "back": round(sum(h["back"] for h in holdings), 2), "total_inside": round(total_inside, 2),
         "inside": [{"kind": k, "amount": round(v, 2), "color": COLORS[k]} for k, v in inside.most_common() if v > 0],
         "years": [{"year": y, "in": {k: round(v, 2) for k, v in by_year[y]["in"].items()}, "out": {k: round(v, 2) for k, v in by_year[y]["out"].items()}} for y in years],
         "pulse": [{"ym": m, "bought": round(buys[m], 2), "sold": round(sells[m], 2)} for m in fund_months], "sales": sales,
         "sip": {"now": round(current, 2), "peak": round(yearly.get(best_year, 0.0), 2), "peak_year": best_year, "regular": regular, "window": len(window)},
-        "built": [{**h["loan"], "name": h["name"], "kind": h["kind"], "direct_paid": h["put"], "direct": h["put"], "back": h["back"], "own": round(max(0.0, h["put"] - h["back"] + h["loan"]["direct"] - h["loan"]["left"]), 2)} for h in holdings if h["loan"]],
-        "shares": [{"year": y, "emis": round((emi_year[y] - by_year[y]["in"][REPAID]) / income_year[y] * 100, 1), "invested": round(sum(by_year[y]["in"].values()) / income_year[y] * 100, 1)} for y in years if income_year[y] > 0],
+        "shares": [{"year": y, "emis": round(emi_year[y] / income_year[y] * 100, 1), "invested": round((sum(by_year[y]["in"].values()) - by_year[y]["in"][BANK]) / income_year[y] * 100, 1)} for y in years if income_year[y] > 0],
         "people": [{**p, "passed": [x for x in p["passed"] if x["last"][:7] >= months[-12]]} for p in people[:12]],
         "waiting": waiting,
         "lending": {"outstanding": lending.get("outstanding", 0.0), "expected": lending.get("expected_12m", 0.0), "top": (lending.get("people") or [None])[0]},
         "interest": {"total": round(sum(interest.values()), 2), "loans": [{"name": k, "amount": v} for k, v in sorted(interest.items(), key=lambda x: -x[1])]},
-        "land": {"inside": round(sum(h["inside"] for h in land), 2), "emi": round(land_emi, 2), "share": round(land_emi / income * 100, 1) if income else 0.0, "names": [h["name"] for h in land]},
+        "land": {"inside": round(sum(h["inside"] for h in land), 2), "emi": round(land_emi, 2), "share": round(land_emi / income * 100, 1) if income else 0.0, "names": [h["name"] for h in land], "loans": land_loans},
         "funds": len(funds), "cash": cfp["liquid_cash"], "card": cfp["cc_debt"], "needs": cfp["avg_mo_essential"], "active_loans": emis["active"], "emi_share": emi_share,
     }
     d["mistakes"], d["wins"], d["steps"], d["path"] = _mistakes(engine, d), _wins(engine, d), _steps(engine, d), _path(d, as_of)
@@ -294,7 +321,7 @@ def _mistakes(engine: BudgetEngine, d: dict[str, Any]) -> list[dict[str, str]]:
     if loose:
         add("Medium", "Money lent without a repayment plan", "; ".join(f"{p['person']} {fm(p['balance'])}" for p in loose[:3]) + " by your records." + "".join(f" {x['person']}'s entries also name {p['person']}, so one instalment may be meant for both." for p in loose[:3] for x in _planned(d) if p["person"] in x["linked"]), f"About {fm(sum(p['balance'] for p in loose) * d['benchmark'] / 100)} a year in lost deposit interest, and part may never return.", "Agree a small monthly amount, as you did with others." if _planned(d) else "Agree written monthly repayments. Lend nothing new until the cushion is full.")
     if d["land"]["share"] > 15:
-        add("High", "Land bought on loans", f"EMIs for land take {fm(d['land']['emi'])} a month, {d['land']['share']:.0f}% of income." + "".join(f" {b['name']}: of {fm(b['paid'])} in EMIs so far, {fm(b['interest'])} was interest and {fm(b['principal'])} is yours." for b in d["built"] if b["known"] and b["left"] > 0 and b["kind"] == "Land")[:260],
+        add("High", "Land bought on loans", f"EMIs for land take {fm(d['land']['emi'])} a month, {d['land']['share']:.0f}% of income." + "".join(f" {x['loan']}: of {fm(x['paid'])} in EMIs so far, {fm(x['interest_paid'])} was interest." for x in d["land"]["loans"][:2] if x["interest_paid"] is not None),
             "Land pays no income, and the EMI leaves little room for anything else.", "Get today's value, loan balance, and interest rate for each. If one does not beat its loan rate, plan to sell it and close the loan.")
     business = next((h for h in d["holdings"] if h["kind"] == "Family business" and h["status"] == "Still inside" and h["inside"] > scaled(100000)), None)
     if business:
@@ -410,7 +437,7 @@ class InvestingNotes:
 
     def d_inv_kpis(self) -> str | None:
         d = self._inv()
-        return d and f"{self.fm(d['put'])} went in over the years and {self.fm(d['back'])} came back. {self.fm(d['total_inside'])} is still inside, counted at what you paid unless you entered today's value." + (f" Of what went in, {self.fm(d['by_emi'])} were EMIs." if d["by_emi"] else "")
+        return d and f"{self.fm(d['put'])} went in over the years and {self.fm(d['back'])} came back. {self.fm(d['total_inside'])} is still inside, counted at the price you paid unless you entered today's value." + (f" Bank loans paid {self.fm(d['financed'])} of what went in." if d["financed"] else "") + (f" {self.fm(d['owed'])} is still owed on loans for it; the EMIs are on the Loans page." if d["owed"] else "")
 
     def n_inv_verdict(self) -> Note | None:
         d = self._inv()
@@ -432,23 +459,6 @@ class InvestingNotes:
         d = self._inv()
         return d and "Put in and taken out: " + "; ".join(f"{y['year']} {self.fm(sum(y['in'].values()))} and {self.fm(sum(y['out'].values()))}" for y in d["years"][-3:]) + "."
 
-    def n_chart_inv_built(self) -> Note | None:
-        d = self._inv()
-        run = [b for b in d["built"] if b["emi"]] if d else []
-        if not run:
-            return None
-        unknown = next((b for b in run if not b["known"]), None)
-        if unknown:
-            return f"{unknown['name']} grows with every EMI, but nobody can tell by how much: what is still owed on {join_words(unknown['loans'])} is unknown.", "Enter the tenure and the interest in Settings, under Loans."
-        top = max(run, key=lambda b: b["emi"])
-        return (f"Each month {self.fm(sum(b['builds'] for b in run))} of your EMIs becomes yours. For {top['name']} you paid {self.fm(top['direct'] + top['paid'])} so far, and {self.fm(top['own'])} of its price is yours.",
-                "Count an EMI as two payments: one to the bank, one to yourself. The second one grows with every month.")
-
-    def d_chart_inv_built(self) -> str | None:
-        d = self._inv()
-        rows = [b for b in d["built"] if b["known"]] if d else []
-        return "; ".join(f"{b['name']}: {b['count']} EMIs of {self.fm(b['paid'])}, {self.fm(b['principal'])} repaid the loan, {self.fm(b['interest'])} was interest" + (f", {self.fm(b['left'])} is still owed" if b["left"] else ", paid off") for b in rows) + ". At cost, because only you know what it is worth today." if rows else None
-
     def n_chart_inv_returns(self) -> Note | None:
         d = self._inv()
         known = sorted((h for h in d["holdings"] if h["rate"] is not None and not h["check"]), key=lambda h: -h["rate"]) if d else []
@@ -466,7 +476,7 @@ class InvestingNotes:
 
     def d_chart_inv_mix(self) -> str | None:
         d = self._inv()
-        return "Still inside: " + "; ".join(f"{x['kind']} {self.fm(x['amount'])}" for x in d["inside"][:5]) + ". What you still owe on them is subtracted, and funds you still hold count only after you enter their value." if d and d["inside"] else None
+        return "Still inside: " + "; ".join(f"{x['kind']} {self.fm(x['amount'])}" for x in d["inside"][:5]) + ". Funds you still hold count only after you enter their value." + (f" On loans for them you still owe {self.fm(d['owed'])}, which is not subtracted here." if d["owed"] else "") if d and d["inside"] else None
 
     def n_chart_inv_pulse(self) -> Note | None:
         d = self._inv()
@@ -539,10 +549,13 @@ class InvestingNotes:
     def n_table_inv_holdings(self) -> Note | None:
         d = self._inv()
         unknown = [h for h in d["holdings"] if h["status"] == "Still inside" and h["inside"] > 0] if d else []
+        if d and d["missing"]:
+            m = d["missing"][0]
+            return f"The price of {m['name']} is not complete: what the bank paid{' (about ' + self.fm(m['amount']) + ')' if m['amount'] else ''} is not in your records.", f"Add two entries for the day of the purchase, in the same account: the money received from {join_words(m['loans'])}, and the same amount paid for {m['name']}. No balance changes."
         if d and d["waiting"]:
             w = d["waiting"][0]
             return f"{w['name']} is not yours yet: {self.fm(w['put'])} is paid and nothing was handed over.", "Remove the tick in Settings, under Investments, on the day it is registered in your name. Then enter its value."
-        return (f"{len(unknown)} investments have no known value today. The largest is {unknown[0]['name']} with {self.fm(unknown[0]['inside'])} paid.", "Ask for the current value of the three largest and enter them in Settings, under Investments. The loan is taken off for you.") if unknown else None
+        return (f"{len(unknown)} investments have no known value today. The largest is {unknown[0]['name']} with {self.fm(unknown[0]['inside'])} paid.", "Ask for the current value of the three largest and enter the full price in Settings, under Investments.") if unknown else None
 
     def d_table_inv_holdings(self) -> str | None:
         d = self._inv()

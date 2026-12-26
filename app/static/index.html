@@ -12,11 +12,11 @@
       document.documentElement.dataset.theme = t === "light" ? "light" : "dark";
     })();
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=20270125" />
-  <link id="css-print-screen" rel="stylesheet" media="print" href="/static/print_screen.css?v=20270125" />
-  <link rel="stylesheet" href="/static/print_report.css?v=20270125" />
+  <link rel="stylesheet" href="/static/styles.css?v=20270201" />
+  <link id="css-print-screen" rel="stylesheet" media="print" href="/static/print_screen.css?v=20270201" />
+  <link rel="stylesheet" href="/static/print_report.css?v=20270201" />
   <script>if (new URLSearchParams(location.search).get("print_mode") === "1") document.getElementById("css-print-screen").remove();</script>
-  <script src="/static/session.js?v=20270125"></script>
+  <script src="/static/session.js?v=20270201"></script>
   <script src="/static/vendor/d3.v7.min.js"></script>
   <script src="/static/vendor/d3-sankey.min.js"></script>
 </head>
@@ -842,6 +842,7 @@
         </div>
       </div>
       <div class="card"><div class="card-header"><h2 class="card-title">Loan Tracker: EMIs Paid and Still to Go</h2><span class="card-hint">Click a loan to see its payments</span><button type="button" class="set-link" data-settings="loans">Enter tenure and interest</button></div><div id="chart-loan-tracker" class="chart-box"></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Where Your EMIs Go: Loan or Interest</h2><span class="card-hint">Only the green part makes a loan smaller · click a loan to see its payments</span><button type="button" class="set-link" data-settings="loans">Enter tenure and interest</button></div><div id="chart-loan-split" class="chart-box"></div></div>
       <div class="grid-2">
         <div class="card">
           <div class="card-header">
@@ -1286,7 +1287,6 @@
       <div class="card kpi-card"><div class="card-header"><h2 class="card-title">Key Figures: Investment Review</h2></div><div id="inv-kpis" class="kpi-grid"></div></div>
       <div class="card"><div class="card-header"><h2 class="card-title">An Honest Look at Your Investments</h2><span class="card-hint">Decisions are judged here, not you</span></div><div id="inv-verdict"></div></div>
       <div class="card"><div class="card-header"><h2 class="card-title">In and Out: Every Year of Investing</h2><span class="card-hint">Above the line: put in · below the line: taken out</span></div><div id="chart-inv-years" class="chart-box" style="min-height:340px;"></div></div>
-      <div class="card"><div class="card-header"><h2 class="card-title">What Your EMIs Build</h2><span class="card-hint">Every EMI pays the bank and buys a part of the property · click one to see its EMIs</span><button type="button" class="set-link" data-settings="loans">Which loan bought what</button></div><div id="chart-inv-built" class="chart-box" style="min-height:220px;"></div></div>
       <div class="grid-2">
         <div class="card"><div class="card-header"><h2 class="card-title">Race Against a Deposit: Yearly Returns</h2><span class="card-hint">Only what can be measured</span></div><div id="chart-inv-returns" class="chart-box" style="min-height:340px;"></div></div>
         <div class="card"><div class="card-header"><h2 class="card-title">Where the Money Sits</h2><span class="card-hint">What is still inside, at what you paid or the value you entered</span></div><div id="chart-inv-mix" class="chart-box" style="min-height:340px;"></div></div>
@@ -1302,7 +1302,7 @@
         <div class="card"><div class="card-header"><h2 class="card-title">Investor Habit Rings</h2><span class="card-hint">A full ring is 100</span></div><div id="chart-inv-habits" class="chart-box" style="min-height:340px;"></div></div>
         <div class="card"><div class="card-header"><h2 class="card-title">Ten Years, Two Habits</h2><span class="card-hint">An illustration, not a promise</span></div><div id="chart-inv-path" class="chart-box" style="min-height:330px;"></div></div>
       </div>
-      <div class="card"><div class="card-header"><h2 class="card-title">Every Investment and Its Result</h2><span class="card-hint">EMIs count as money you put in; what you still owe is taken off</span><button type="button" class="set-link" data-settings="investments">Enter today&#39;s values</button></div><div class="table-wrap"><table id="table-inv-holdings"><thead><tr><th>Investment</th><th class="num">You paid</th><th class="num">Came back</th><th class="num">Still owed</th><th class="num">Yours now</th><th class="num">Return a year</th><th class="num">Against a deposit</th><th>Status</th></tr></thead><tbody></tbody></table></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Every Investment and Its Result</h2><span class="card-hint">The full price, also when a bank paid it. EMIs are on the Loans page</span><button type="button" class="set-link" data-settings="investments">Enter today&#39;s values</button></div><div class="table-wrap"><table id="table-inv-holdings"><thead><tr><th>Investment</th><th class="num">You paid</th><th class="num">Came back</th><th class="num">Loan still owed</th><th class="num">Inside now</th><th class="num">Return a year</th><th class="num">Against a deposit</th><th>Status</th></tr></thead><tbody></tbody></table></div></div>
       <div class="card"><div class="card-header"><h2 class="card-title">Mistakes and How to Fix Them</h2></div><div class="table-wrap"><table id="table-inv-mistakes"><thead><tr><th>What happened</th><th>Weight</th><th>What your records show</th><th>What it costs</th><th>The rule from now on</th></tr></thead><tbody></tbody></table></div></div>
       <div class="card"><div class="card-header"><h2 class="card-title">Your Repair Plan</h2><span class="card-hint">In this order</span></div><div id="inv-steps"></div></div>
     </section>
@@ -1442,7 +1442,7 @@
       <div id="set-loans" class="set-page" hidden>
       <div class="setup-card">
         <h2>Loans that still run</h2>
-        <p class="card-hint">Tenure, first EMI, and interest are in your loan letter. Leave a field empty to keep the estimate. If the loan paid for something that lasts, choose it: then every EMI builds that investment.</p>
+        <p class="card-hint">Tenure, first EMI, and interest are in your loan letter. Leave a field empty to keep the estimate. If the loan paid for something, choose it: then the app knows which part of the price the bank paid.</p>
         <div id="set-loan-rows"></div>
       </div>
       <div class="setup-card" id="set-earlier">
@@ -1454,8 +1454,8 @@
       <div id="set-investments" class="set-page" hidden>
       <div class="setup-card">
         <h2>What your investments are worth</h2>
-        <p class="card-hint">Enter the full price that you would get today. What you still owe on a loan is taken off for you. Without a value, the app counts what you paid.</p>
-        <div class="table-wrap setup-table"><table><thead><tr><th>Investment</th><th class="num">You paid</th><th class="num">Came back</th><th class="num">Still owed</th><th class="num">Worth today</th><th>Paid, but not received yet</th><th></th></tr></thead><tbody id="set-inv-rows"></tbody></table></div>
+        <p class="card-hint">Enter the full price that you would get today. A loan is not taken off; what you still owe stands beside it. Without a value, the app counts the price you paid.</p>
+        <div class="table-wrap setup-table"><table><thead><tr><th>Investment</th><th class="num">You paid</th><th class="num">Came back</th><th class="num">Loan still owed</th><th class="num">Full price today</th><th>Paid, but not received yet</th><th></th></tr></thead><tbody id="set-inv-rows"></tbody></table></div>
       </div>
       </div>
       <div id="set-payments" class="set-page" hidden>
@@ -1556,24 +1556,24 @@
   <div id="sync-toast" class="sync-toast" role="status" hidden><i aria-hidden="true"></i><span></span><button type="button" class="icon-btn" aria-label="Close">&times;</button></div>
 
   <div id="tooltip" class="d3-tooltip"></div>
-  <script src="/static/app.js?v=20270125"></script>
-  <script src="/static/deep_tabs.js?v=20270125"></script>
-  <script src="/static/family_savings_tabs.js?v=20270125"></script>
-  <script src="/static/predict_tab.js?v=20270125"></script>
-  <script src="/static/purpose_tabs.js?v=20270125"></script>
-<script src="/static/separation_tab.js?v=20270125"></script>
-<script src="/static/investing_tab.js?v=20270125"></script>
-  <script src="/static/economics_tab.js?v=20270125"></script>
-  <script src="/static/loan_terms.js?v=20270125"></script>
-  <script src="/static/goal_tab.js?v=20270125"></script>
-  <script src="/static/advisor_notes.js?v=20270125"></script>
-  <script src="/static/panel_guide.js?v=20270125"></script>
-  <script src="/static/print_layout.js?v=20270125"></script>
-  <script src="/static/settings_tab.js?v=20270125"></script>
-  <script src="/static/setup_tab.js?v=20270125"></script>
-  <script src="/static/data_refresh.js?v=20270125"></script>
-  <script src="/static/panel_export.js?v=20270125"></script>
-  <script src="/static/page_export.js?v=20270125"></script>
+  <script src="/static/app.js?v=20270201"></script>
+  <script src="/static/deep_tabs.js?v=20270201"></script>
+  <script src="/static/family_savings_tabs.js?v=20270201"></script>
+  <script src="/static/predict_tab.js?v=20270201"></script>
+  <script src="/static/purpose_tabs.js?v=20270201"></script>
+<script src="/static/separation_tab.js?v=20270201"></script>
+<script src="/static/investing_tab.js?v=20270201"></script>
+  <script src="/static/economics_tab.js?v=20270201"></script>
+  <script src="/static/loan_terms.js?v=20270201"></script>
+  <script src="/static/goal_tab.js?v=20270201"></script>
+  <script src="/static/advisor_notes.js?v=20270201"></script>
+  <script src="/static/panel_guide.js?v=20270201"></script>
+  <script src="/static/print_layout.js?v=20270201"></script>
+  <script src="/static/settings_tab.js?v=20270201"></script>
+  <script src="/static/setup_tab.js?v=20270201"></script>
+  <script src="/static/data_refresh.js?v=20270201"></script>
+  <script src="/static/panel_export.js?v=20270201"></script>
+  <script src="/static/page_export.js?v=20270201"></script>
 </body>
 </html>
 

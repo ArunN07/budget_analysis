@@ -460,6 +460,11 @@ class PanelDetails(Base):
             rows.append(text + (f", {len(x['gaps'])} month(s) without an EMI" if x["gaps"] else ""))
         return "; ".join(rows) + "." if rows else None
 
+    def d_chart_loan_split(self) -> str | None:
+        o = build_emi_outlook(self.e)
+        rows = [f"{x['loan']}: {x['recorded']} EMIs of {self.fm(x['paid'])}, {self.fm(x['repaid'])} paid off the loan and {self.fm(x['interest_paid'])} was interest and fees, {self.fm(x['left'])} still owed" + (f". It paid for {x['asset']}" if x["asset"] else "") for x in (o["active"] if o.get("available") else []) if x["repaid"] is not None]
+        return "; ".join(rows) + "." if rows else None
+
     def d_table_emi(self) -> str | None:
         o = build_emi_outlook(self.e)
         known = [x for x in o["active"] if x["latest_end"]] if o.get("available") else []

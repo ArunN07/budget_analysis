@@ -21,4 +21,6 @@ Invoke this sub-agent after every feature change or before finalizing a release.
 11. **Report Check:** In the full PDF, count the adviser's notes and compare them with `GET /api/advisor-notes`. Look at a page as a picture: an error during the layout leaves pages that are cut on the right.
 12. **Settings Check:** Change one value in every part. There must be one `POST`, no page load, and the same row and scroll position. A wrong value must show its reason and change nothing. Then open another page and confirm that it uses the new value.
 13. **Generic Check:** Run the app with a small ledger of an invented person: other loan names, no family, another currency. No text may mention something that this ledger does not contain. Add one large single purchase and confirm that no monthly figure or plan treats it as regular.
-14. **Sync Check:** With a fake `sync`, start a sync, change the page, and confirm that the open page and a second window show the new data without a reload. Let it fail once and read the message.
+14. **Loan Check:** Add a loan and a purchase of the same amount on one day. The investment must rise by the full price. Spending, savings, forecasts, and the goal must not change by a single unit.
+15. **People Check:** Rename a person in Settings. Every figure about that person must stay the same.
+16. **Sync Check:** With a fake `sync`, start a sync, change the page, and confirm that the open page and a second window show the new data without a reload. Let it fail once and read the message.

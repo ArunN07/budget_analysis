@@ -7,12 +7,14 @@ and one line in `build_settings_router`. The page saves in place and never reloa
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable
 from typing import Any, Protocol
 
 from fastapi import APIRouter, HTTPException
 
 from app.assets import label_of, link_loans
+from app.family_insights import _compile_member_patterns, classify_family_member
 from app.investing import build_investing
 from app.loans import add_months
 from app.predictive import build_bill_calendar, build_emi_outlook
@@ -83,7 +85,7 @@ class Investments:
 
     def read(self) -> dict[str, Any]:
         d = build_investing(self.s.engine)
-        keep = ("name", "kind", "put", "back", "paid", "inside", "value_now", "status", "loan")
+        keep = ("name", "kind", "put", "back", "financed", "inside", "value_now", "status", "loan")
         waiting = set(self.s.profile.undelivered)
         return {"available": d["available"], "reason": d.get("reason", ""), "holdings": [{**{k: h[k] for k in keep}, "waiting": h["name"] in waiting} for h in d.get("holdings", [])]}
 
@@ -154,8 +156,10 @@ class You:
 
     def read(self) -> dict[str, Any]:
         p = self.s.profile
+        patterns = _compile_member_patterns(p.family_members)
+        found = Counter(classify_family_member(t, patterns)[0] for t in self.s.engine.transactions if t.kind != "transfer")
         return {
-            "people": p.family_members, "relations": list(RELATIONS), "show_names": p.show_names, "event": p.life_event, "event_kinds": list(EVENT_KINDS), "values": p.life_values, "value_choices": CHOICE_VALUES,
+            "people": [{**m, "payments": found[m["name"]]} for m in p.family_members], "relations": list(RELATIONS), "show_names": p.show_names, "event": {**p.life_event, "person": p.event_person()} if p.life_event.get("person") else p.life_event, "event_kinds": list(EVENT_KINDS), "values": p.life_values, "value_choices": CHOICE_VALUES,
             "currency": p.currency_code, "currencies": [{"code": c, "name": v["name"]} for c, v in CURRENCY_PRESETS.items()], "pages_off": p.pages_off,
         }
 
@@ -164,7 +168,12 @@ class You:
             names = [str(p.get("name") or "").strip() for p in data["people"]]
             if len({n.lower() for n in names if n}) != len([n for n in names if n]):
                 raise ValueError("Every person needs a different name.")
+            known = {m["name"] for m in profile.family_members}
             profile.family_members = FinanceProfile.from_dict({"family_members": data["people"]}).family_members
+            for p in data["people"]:
+                old, new = str(p.get("was") or ""), str(p.get("name") or "").strip()
+                if new and old in known and old != new:
+                    profile.rename_person(old, new)
         if "show_names" in data:
             profile.show_names = bool(data["show_names"])
         if "event" in data:

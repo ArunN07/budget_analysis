@@ -1,4 +1,4 @@
-/* Loan Tracker chart. The terms are entered in Settings (settings_tab.js). */
+/* Loan Tracker and the split of EMIs. The terms are entered in Settings (settings_tab.js). */
 const LOAN = { paid: "#10b981", open: "#f43f5e", gap: "#f59e0b", unknown: "#64748b", ink: "#cbd5e1", soft: "#94a3b8" };
 
 /* Loan Tracker: from the first EMI to the last one, with today as a line. */
@@ -30,4 +30,29 @@ window.drawLoanTracker = function drawLoanTracker(loans, asOf) {
   });
   svg.append("line").attr("x1", x(at(asOf) + 1)).attr("x2", x(at(asOf) + 1)).attr("y1", m.top - 4).attr("y2", height - m.bottom).attr("stroke", LOAN.ink).attr("stroke-width", 1.6).attr("stroke-dasharray", "5,4").style("pointer-events", "none");
   label(svg, x(at(asOf) + 1) + 5, m.top + 4, "Today", { size: 10.5, weight: 700 });
+};
+
+/* Where Your EMIs Go: for each running loan, what the EMIs so far paid off and what was interest. */
+window.drawLoanSplit = function drawLoanSplit(loans) {
+  const rows = loans.filter((l) => l.repaid !== null), c = vizCanvas("chart-loan-split", chartH(40 + Math.max(1, rows.length) * 82), { minWidth: 560, empty: rows.length ? null : loans.length ? "No balance is known. Enter the tenure and the interest in Settings, under Loans." : "No running EMI was found." });
+  if (!c) return;
+  const { svg, width } = c, left = 14, x = d3.scaleLinear().domain([0, d3.max(rows, (l) => l.paid)]).range([0, width - left * 2]), fit = Math.floor((width - left * 2) / 5.9);
+  wrapLegend(svg, [{ name: "Paid off the loan", color: LOAN.paid }, { name: "Interest and fees", color: LOAN.gap }], left, 14, width - left);
+  rows.forEach((l, i) => {
+    const g = svg.append("g"), top = 58 + i * 82, h = 24;
+    let at = left;
+    label(g, left, top - 8, clip(`${l.loan} · ${l.recorded} EMIs · ${fmtCompact(l.paid)} paid`, Math.floor(fit * 0.85)), { size: 12, weight: 700 });
+    [[l.repaid, LOAN.paid], [l.interest_paid, LOAN.gap]].forEach(([v, color]) => {
+      const w = x(v);
+      if (w < 0.5) return;
+      g.append("rect").attr("x", at).attr("width", w).attr("y", top).attr("height", h).attr("fill", color).attr("fill-opacity", 0.85);
+      if (w > 96) label(g, at + 8, top + h / 2 + 4, `${fmtCompact(v)} · ${Math.round((v / l.paid) * 100)}%`, { size: 11.5, weight: 700, fill: "#0b1020" });
+      else if (w > 52) label(g, at + 6, top + h / 2 + 4, fmtCompact(v), { size: 11, weight: 700, fill: "#0b1020" });
+      at += w;
+    });
+    label(g, left, top + h + 16, clip(`Next EMI: ${fmtINR(l.next_repaid)} off the loan, ${fmtINR(Math.max(0, l.emi - l.next_repaid))} interest · ${fmtCompact(l.left)} still owed${l.asset ? ` · paid for ${l.asset}` : ""}`, fit), { size: 11, fill: LOAN.soft });
+    g.append("rect").attr("x", 0).attr("width", width).attr("y", top - 22).attr("height", 74).attr("fill", "transparent");
+    g.style("cursor", "pointer").on("click", () => openDrawer({ search: l.loan, ...ALL_TIME }, l.loan)).on("mouseleave", hideTip)
+      .on("mousemove", (evt) => showTip(evt, `<strong>${escapeHtml(l.loan)}</strong><br/>EMIs paid ${fmtINR(l.paid)}<br/>Paid off ${fmtINR(l.repaid)}<br/>Interest and fees ${fmtINR(l.interest_paid)}<br/>Still owed ${fmtINR(l.left)}${l.interest_to_come === null ? "" : `<br/>Interest still to come ${fmtINR(l.interest_to_come)}`}${l.received ? `<br/>Received ${fmtINR(l.received)} on ${l.received_on}` : ""}`));
+  });
 };

@@ -4,14 +4,14 @@ window.renderInvestingTab = async function renderInvestingTab() {
   const d = await apiGet("/api/investing");
   if (!d.available) {
     ["inv-kpis", "inv-verdict", "inv-steps"].forEach((id) => { document.getElementById(id).innerHTML = `<p class="card-hint">${escapeHtml(d.reason)}</p>`; });
-    ["chart-inv-years", "chart-inv-built", "chart-inv-returns", "chart-inv-mix", "chart-inv-pulse", "chart-inv-sales", "chart-inv-people", "chart-inv-habits", "chart-inv-lenders", "chart-inv-path"].forEach((id) => vizCanvas(id, 0, { empty: d.reason }));
+    ["chart-inv-years", "chart-inv-returns", "chart-inv-mix", "chart-inv-pulse", "chart-inv-sales", "chart-inv-people", "chart-inv-habits", "chart-inv-lenders", "chart-inv-path"].forEach((id) => vizCanvas(id, 0, { empty: d.reason }));
     ["holdings", "mistakes", "people"].forEach((t) => { document.querySelector(`#table-inv-${t} tbody`).innerHTML = `<tr><td colspan="8" class="card-hint">${escapeHtml(d.reason)}</td></tr>`; });
     return;
   }
   const planned = d.people.find((p) => p.plan);
   document.getElementById("inv-kpis").innerHTML = [
-    kpiTile("Put In Over the Years", fmtINR(d.put), "info", `${d.by_emi ? `${fmtCompact(d.by_emi)} of it through EMIs · ` : ""}${fmtCompact(d.back)} came back`),
-    kpiTile("Still Inside", fmtINR(d.total_inside), "info", "Yours after loans, at cost or at your value"),
+    kpiTile("Put In Over the Years", fmtINR(d.put), "info", `${d.financed ? `${fmtCompact(d.financed)} of it paid by bank loans · ` : ""}${fmtCompact(d.back)} came back`),
+    kpiTile("Still Inside", fmtINR(d.total_inside), "info", d.owed ? `At cost or at your value · ${fmtCompact(d.owed)} still owed on loans` : "At cost or at your value"),
     kpiTile("Measured Return a Year", d.pooled_rate === null ? "Unknown" : `${d.pooled_rate.toFixed(1)}%`, d.pooled_rate > d.benchmark ? "pos" : "warn", `A plain deposit: about ${d.benchmark}%`),
     kpiTile("Lent to People", fmtINR(d.lending.outstanding), "neg", planned ? `${planned.person} pays ${fmtCompact(planned.plan.monthly)} a month` : `${fmtCompact(d.lending.expected)} expected back in 12 months`),
     kpiTile("Interest on Finished Loans", fmtINR(d.interest.total), "neg", `${d.interest.loans.length} loans`),
@@ -20,7 +20,6 @@ window.renderInvestingTab = async function renderInvestingTab() {
   ].join("");
   renderInvVerdict(d);
   drawInvYears(d);
-  drawInvBuilt(d);
   drawInvReturns(d);
   drawInvMix(d);
   drawInvPulse(d);
@@ -67,35 +66,6 @@ function drawInvYears(d) {
   });
   svg.append("line").attr("x1", m.left).attr("x2", width - m.right).attr("y1", y(0)).attr("y2", y(0)).attr("stroke", "#94a3b8").attr("stroke-width", 1.5);
   wrapLegend(svg, kinds.map((name) => ({ name, color: d.colors[name] })), m.left, 13, width - m.left - 10);
-}
-
-/* What Your EMIs Build: the price of each property, split into what you paid at once, what the EMIs paid off, and what is still owed. */
-function drawInvBuilt(d) {
-  const rows = d.built.filter((b) => b.known), c = vizCanvas("chart-inv-built", chartH(58 + Math.max(1, rows.length) * 84), { minWidth: 560, empty: rows.length ? null : "No loan with a known balance paid for an investment. Enter the tenure in Settings, under Loans." });
-  if (!c) return;
-  const { svg, width } = c, m = { left: 14, right: 14, top: 34 }, parts = [["own", "#10b981", "Paid by you at once"], ["principal", "#38bdf8", "Paid off by EMIs"], ["left", "#475569", "Still owed"]];
-  // When the loan came through your own account, the first payment already contains it.
-  const data = rows.map((b) => { const price = Math.max(b.direct + (b.received ? 0 : b.principal + b.left), b.left + b.principal, 1), own = Math.max(0, price - b.principal - b.left); return { ...b, price, seg: { own, principal: b.principal, left: b.left } }; });
-  const x = d3.scaleLinear().domain([0, d3.max(data, (b) => b.price)]).range([m.left, width - m.right]);
-  wrapLegend(svg, parts.map(([, color, name]) => ({ name, color })), m.left, 14, width - m.left);
-  data.forEach((b, i) => {
-    const g = svg.append("g"), top = m.top + 24 + i * 84, h = 24;
-    let at = 0;
-    label(g, m.left, top - 8, `${b.name} · ${fmtCompact(b.price)}`, { size: 12.5, weight: 700 });
-    parts.forEach(([k, color]) => {
-      const v = b.seg[k];
-      if (v <= 0) return;
-      const w = x(at + v) - x(at);
-      g.append("rect").attr("x", x(at)).attr("width", Math.max(1, w)).attr("y", top).attr("height", h).attr("fill", color).attr("fill-opacity", 0.88);
-      if (w > 62) label(g, x(at) + 8, top + h / 2 + 4, fmtCompact(v), { size: 11.5, weight: 700, fill: k === "left" ? "#e2e8f0" : "#0b1020" });
-      at += v;
-    });
-    const share = Math.round((b.builds / (b.emi || 1)) * 100);
-    label(g, m.left, top + h + 17, clip(`${b.count} EMIs of ${fmtCompact(b.paid)}: ${fmtCompact(b.principal)} is yours, ${fmtCompact(b.interest)} was interest${b.emi ? ` · the next one adds ${fmtINR(b.builds)} (${share}%)` : " · paid off"}`, Math.floor((width - 28) / 5.7)), { size: 11, fill: "#94a3b8" });
-    g.append("rect").attr("x", 0).attr("width", width).attr("y", top - 22).attr("height", 74).attr("fill", "transparent");
-    g.style("cursor", "pointer").on("click", () => openDrawer({ search: b.loans[0], ...ALL_TIME }, b.loans.join(", "))).on("mouseleave", hideTip)
-      .on("mousemove", (evt) => showTip(evt, `<strong>${escapeHtml(b.name)}</strong><br/>Paid directly ${fmtINR(b.direct_paid)}<br/>${b.count} EMIs ${fmtINR(b.paid)}<br/>of which yours ${fmtINR(b.principal)}<br/>of which interest ${fmtINR(b.interest)}<br/>Still owed ${fmtINR(b.left)}<br/>Yours at cost ${fmtINR(b.own)}`));
-  });
 }
 
 /* Race Against a Deposit: yearly return of everything that can be measured. */
@@ -263,7 +233,7 @@ function drawInvPath(d) {
 
 function renderInvTables(d) {
   const rate = (h) => (h.rate === null ? "Unknown" : `${h.status === "At least" ? "≥ " : ""}${h.rate.toFixed(1)}%`);
-  document.querySelector("#table-inv-holdings tbody").innerHTML = d.holdings.map((h) => `<tr><td><strong>${escapeHtml(h.name)}</strong><br/><span class="card-hint">${escapeHtml(h.kind)} · ${h.first.slice(0, 7)} to ${h.last.slice(0, 7)}</span></td><td class="num">${fmtINR(h.paid)}${h.loan && h.paid > h.put ? `<br/><span class="card-hint">${fmtCompact(h.put)} and ${h.loan.count} EMIs</span>` : ""}</td><td class="num">${fmtINR(h.back)}</td><td class="num">${!h.loan ? "—" : h.loan.known ? fmtINR(h.loan.left) : "Not known"}</td><td class="num">${fmtINR(h.inside)}<br/><span class="card-hint">${h.value_now !== null ? `at your value of ${fmtCompact(h.value_now)}` : h.inside ? `at cost${h.loan?.builds ? `, +${fmtINR(h.loan.builds)} a month` : ""}` : ""}</span></td><td class="num ${h.rate === null || h.check ? "" : h.rate >= d.benchmark ? "pos" : "neg"}">${rate(h)}</td><td class="num">${h.against_deposit === null ? "Unknown" : fmtINR(h.against_deposit)}</td><td class="${h.status === "Not received yet" ? "neg" : ""}">${escapeHtml(h.status)}${h.check ? " · check records" : ""}</td></tr>`).join("");
+  document.querySelector("#table-inv-holdings tbody").innerHTML = d.holdings.map((h) => `<tr><td><strong>${escapeHtml(h.name)}</strong><br/><span class="card-hint">${escapeHtml(h.kind)} · ${h.first.slice(0, 7)} to ${h.last.slice(0, 7)}</span></td><td class="num">${fmtINR(h.put)}${h.financed ? `<br/><span class="card-hint">${fmtCompact(h.financed)} by a bank loan</span>` : h.loan?.missing != null ? '<br/><span class="card-hint">without the bank\'s part</span>' : ""}</td><td class="num">${fmtINR(h.back)}</td><td class="num">${!h.loan || (h.loan.known && !h.loan.left) ? "—" : h.loan.known ? fmtINR(h.loan.left) : "Not known"}</td><td class="num">${fmtINR(h.inside)}<br/><span class="card-hint">${h.value_now !== null ? "at your value" : h.inside ? "at cost" : ""}</span></td><td class="num ${h.rate === null || h.check ? "" : h.rate >= d.benchmark ? "pos" : "neg"}">${rate(h)}</td><td class="num">${h.against_deposit === null ? "Unknown" : fmtINR(h.against_deposit)}</td><td class="${h.status === "Not received yet" ? "neg" : ""}">${escapeHtml(h.status)}${h.check ? " · check records" : ""}</td></tr>`).join("");
   document.querySelector("#table-inv-mistakes tbody").innerHTML = d.mistakes.map((m) => `<tr><td><strong>${escapeHtml(m.title)}</strong></td><td class="${m.weight === "High" ? "neg" : m.weight === "Low" ? "info" : m.weight === "On track" ? "pos" : "warn"}">${escapeHtml(m.weight)}</td><td>${escapeHtml(m.evidence)}</td><td>${escapeHtml(m.cost)}</td><td>${escapeHtml(m.fix)}</td></tr>`).join("");
   document.querySelector("#table-inv-people tbody").innerHTML = d.people.map((p) => `<tr><td><strong>${escapeHtml(p.person)}</strong></td><td class="num ${p.balance > 0 ? "pos" : p.balance < 0 ? "neg" : ""}">${Math.abs(p.balance) < 1 ? "Settled" : `${p.balance > 0 ? "Owes you" : "You owe"} ${fmtINR(Math.abs(p.balance))}`}</td><td class="num">${p.plan ? `${fmtINR(p.plan.monthly)} a month` : "None"}</td><td>${p.plan ? `Around ${p.plan.clear_by}` : p.balance > 0 ? "Open" : ""}</td><td class="num">${fmtINR(p.lent_12m)}</td><td>${p.passed.length ? p.passed.map((x) => `${escapeHtml(x.what)}: ${fmtINR(x.back)} of ${fmtINR(x.paid)}`).join("<br/>") : "Nothing recent"}</td></tr>`).join("") || `<tr><td colspan="6" class="card-hint">No money between you and other people is recorded.</td></tr>`;
 }

@@ -43,6 +43,7 @@ RULES: tuple[Rule, ...] = (
     Rule("one_time_factor", PAY, "Or when it is this many times the usual payment of its kind", 3, 1.5, 50, 0.5, "times", "One large transfer to a person who usually gets a small one is not a new monthly cost."),
     Rule("one_time_months", PAY, "Paid in this many other months within a year before or after: regular", 4, 1, 12, 1, "months"),
     Rule("one_time_years", PAY, "Paid in this many years in a row: comes back every year", 3, 2, 10, 1, "years", "Twice may be chance. Insurance, taxes, and fees count from the first time."),
+    Rule("loan_use_days", PAY, "A loan pays for its investment within this many days", 180, 0, 3650, 10, "days", "Payments for it in this time count as made with the bank's money. They are part of the price, but not of your spending: your EMIs are."),
     Rule("emi_limit_pct", ADVICE, "EMIs may take this share of income", 30, 5, 80, 1, "%"),
     Rule("keep_pct", ADVICE, "A healthy share of income to keep", 20, 1, 80, 1, "%"),
     Rule("lend_limit_pct", ADVICE, "Yearly limit for loans to others, as a share of one month's income", 25, 0, 500, 5, "%"),

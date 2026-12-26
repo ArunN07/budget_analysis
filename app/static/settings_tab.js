@@ -101,8 +101,10 @@
       <label>Still owed today<input type="number" min="0" step="any" data-k="left" value="${v("left")}" placeholder="${x.left === null ? "optional" : Math.round(x.left)}"></label>
       <label>It paid for<span class="goal-two">${assetField(x, names)}</span></label>
       <button type="button" class="btn" data-act="save">Save terms</button><button type="button" class="btn btn-ghost" data-act="clear"${Object.keys(x.terms).length ? "" : " hidden"}>Clear terms</button>
-      <span class="set-state" role="status">${escapeHtml(x.warning || "")}</span></div>`;
+      <span class="set-state" role="status">${escapeHtml(x.warning || "")}</span><small class="loan-money">${loanMoney(x)}</small></div>`;
   }
+  /** Whether the records show the money of the loan. Without it, the price of what it paid for is too low. */
+  const loanMoney = (x) => x.received ? `Your records show ${fmtINR(x.received)} received from ${x.received_on}.` : `The money of this loan is not in your records. If you want it there, add two entries on the day of the purchase, in one account: the amount received with the category of your EMIs, and the same amount paid for ${escapeHtml(x.link?.asset || "what you bought")}. No balance changes.`;
   const loanState = (x) => `${x.to_go !== null ? `${x.made} of ${x.tenure} EMIs paid` : `${x.recorded} EMIs in your records`} · ${x.latest_end ? `ends ${MONTH_LABEL(x.latest_end)}${x.earliest_end === x.latest_end ? "" : " at the latest"}` : "end not known"} · ${x.left === null ? "balance not known" : `${x.source === "you" ? "" : "about "}${fmtINR(x.left)} still owed`}`;
 
   function drawLoans(d) {
@@ -144,7 +146,7 @@
 
   // ---------- investments ----------
   function drawInvestments(d) {
-    $("set-inv-rows").innerHTML = d.holdings.length ? d.holdings.map((h) => `<tr data-name="${escapeHtml(h.name)}"><td><strong>${escapeHtml(h.name)}</strong><br/><span class="card-hint">${escapeHtml(h.kind)}${h.loan ? ` · ${h.loan.count} EMIs counted` : ""}</span></td><td class="num">${fmtINR(h.paid)}</td><td class="num">${fmtINR(h.back)}</td><td class="num">${h.loan ? (h.loan.known ? fmtINR(h.loan.left) : "Not known") : "—"}</td>
+    $("set-inv-rows").innerHTML = d.holdings.length ? d.holdings.map((h) => `<tr data-name="${escapeHtml(h.name)}"><td><strong>${escapeHtml(h.name)}</strong><br/><span class="card-hint">${escapeHtml(h.kind)}${h.financed ? ` · ${fmtCompact(h.financed)} paid by a loan` : h.loan?.missing != null ? " · the bank's payment is not in your records" : ""}</span></td><td class="num">${fmtINR(h.put)}</td><td class="num">${fmtINR(h.back)}</td><td class="num">${!h.loan || (h.loan.known && !h.loan.left) ? "—" : h.loan.known ? fmtINR(h.loan.left) : "Not known"}</td>
       <td class="num"><input type="number" min="0" step="any" value="${h.value_now ?? ""}" placeholder="not entered" aria-label="Value of ${escapeHtml(h.name)} today" /></td><td><input type="checkbox"${h.waiting ? " checked" : ""} aria-label="${escapeHtml(h.name)} is paid but not received yet" /></td><td><span class="set-state" role="status"></span></td></tr>`).join("") : `<tr><td colspan="7" class="card-hint">${escapeHtml(d.reason || "No investments are recorded.")}</td></tr>`;
     $("set-inv-rows").querySelectorAll("tr[data-name]").forEach((tr) => {
       const name = tr.dataset.name, msg = tr.querySelector(".set-state");
@@ -214,17 +216,18 @@
   function addPerson(p = { name: "", keywords: [], color: "#22d3ee", is_primary: false, relation: "" }) {
     const row = document.createElement("div");
     row.className = "person-row";
+    row.dataset.was = p.name;
     row.innerHTML = `<input type="color" value="${escapeHtml(p.color)}" aria-label="Color" /><input type="text" class="p-name" placeholder="Name" maxlength="60" value="${escapeHtml(p.name)}" aria-label="Name" />
       <select class="p-relation" aria-label="Relation">${options([["", "Relation: none"], ...you.relations.map((r) => [r, `My ${r}`])], p.relation || "")}</select>
       <input type="text" class="p-words" placeholder="Words that mean this person, such as mom, mother" value="${escapeHtml(p.keywords.join(", "))}" aria-label="Words" />
-      <label class="toggle-chip" title="The Family Care page shows this person first"><input type="radio" name="p-main"${p.is_primary ? " checked" : ""} /> Main</label><button type="button" class="btn btn-ghost" aria-label="Remove this person">×</button>`;
+      <label class="toggle-chip" title="The Family Care page shows this person first"><input type="radio" name="p-main"${p.is_primary ? " checked" : ""} /> Main</label><button type="button" class="btn btn-ghost" aria-label="Remove this person">×</button>${p.payments === undefined ? "" : `<small class="p-found">${p.payments ? `${p.payments.toLocaleString()} payments found` : "No payment found. Add the words that your records use for this person."}</small>`}`;
     row.querySelector("button").addEventListener("click", () => row.remove());
     $("setup-people").appendChild(row);
   }
 
   function readPeople() {
     const people = [...document.querySelectorAll("#setup-people .person-row")].map((r) => ({
-      name: r.querySelector(".p-name").value.trim(), color: r.querySelector('[type="color"]').value, is_primary: r.querySelector('[type="radio"]').checked, relation: r.querySelector(".p-relation").value,
+      was: r.dataset.was, name: r.querySelector(".p-name").value.trim(), color: r.querySelector('[type="color"]').value, is_primary: r.querySelector('[type="radio"]').checked, relation: r.querySelector(".p-relation").value,
       keywords: r.querySelector(".p-words").value.split(",").map((w) => w.trim()).filter(Boolean),
     })).filter((p) => p.name);
     people.forEach((p) => { if (!p.keywords.length) p.keywords = [p.name]; });
@@ -267,7 +270,7 @@
     $("setup-person-add").addEventListener("click", () => addPerson());
     $("setup-people-save").addEventListener("click", async (e) => {
       const out = await act(e.currentTarget, $("setup-people-msg"), () => save("you", { people: readPeople(), show_names: $("set-names").checked }));
-      if (out) { you = out; drawEvent(); }
+      if (out) { you = out; $("setup-people").innerHTML = ""; out.people.forEach(addPerson); drawEvent(); }
     });
     $("set-names").addEventListener("change", (e) => tell($("setup-people-msg"), () => save("you", { show_names: e.target.checked })));
     $("set-event-save").addEventListener("click", (e) => act(e.currentTarget, $("set-event-msg"), () => save("you", { event: { date: $("set-event-date").value, kind: $("set-event-kind").value, relation: $("set-event-relation").value, person: $("set-event-person").value } })));

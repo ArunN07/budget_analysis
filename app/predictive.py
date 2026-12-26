@@ -17,7 +17,7 @@ from typing import Any
 from app import analytics
 from app.people import plan_of
 from app.analytics import BudgetEngine, Transaction
-from app.loans import loan_status
+from app.loans import loan_status, split_emis
 from app.forecasting import cap_spikes, monthly_components, quantile, solve
 from app.profile import FinanceProfile, matches_any
 from app.recurring import ONE_TIME, build_one_time
@@ -246,7 +246,7 @@ def build_unusual_payments(engine: BudgetEngine, limit: int = 15) -> dict[str, A
 
 
 def _unusual_payments(engine: BudgetEngine, limit: int) -> dict[str, Any]:
-    txns = [t for t in _operating(engine) if t.amount < 0]
+    txns = [t for t in _operating(engine) if t.own_paid > 0]
     if len(txns) < 100:
         return {"available": False, "items": []}
     fm = engine.profile.format_money
@@ -256,7 +256,7 @@ def _unusual_payments(engine: BudgetEngine, limit: int) -> dict[str, Any]:
     rows, recent = [], []
     for t in txns:
         past = by_cat[t.category][-200:]
-        amt = -t.amount
+        amt = t.own_paid
         typical = statistics.median(past) if len(past) >= 5 else None
         gap = (t.date - last_seen[t.counterparty]).days if t.counterparty in last_seen else 730
         if t.date >= cutoff:
@@ -270,7 +270,7 @@ def _unusual_payments(engine: BudgetEngine, limit: int) -> dict[str, Any]:
     scored = sorted(((forest.score(r), r, info) for r, info in zip(rows, recent) if -info[0].amount >= floor), key=lambda x: -x[0])
     items = []
     for score, _, (t, typical, gap, seen) in scored[:limit]:
-        amt = -t.amount
+        amt = t.own_paid
         why = []
         if typical and amt >= 3 * typical:
             why.append(f"{amt / typical:.0f}× your usual {t.category} payment ({fm(typical)})")
@@ -562,7 +562,7 @@ def _emi_outlook(engine: BudgetEngine) -> dict[str, Any]:
     groups: dict[str, list[Transaction]] = defaultdict(list)
     for t in engine.transactions:
         if engine.profile.is_financing(t.category):
-            groups[t.description].append(t)
+            groups[engine.loan_names[t.description]].append(t)
     if not groups:
         return {"available": False, "active": [], "finished": []}
     as_of = engine.transactions[-1].date.date()
@@ -607,7 +607,10 @@ def _emi_outlook(engine: BudgetEngine) -> dict[str, Any]:
         whole = sum(t.amount for t in borrowed) if borrowed and "principal part" not in basis else None
         guess = (min(ends).strftime("%Y-%m"), max(ends).strftime("%Y-%m")) if ends else None
         status = loan_status(emi, paid, engine.profile.loan_terms.get(name, {}), guess, whole, engine.profile.rule("loan_rate_pct"))
-        active.append({**base, **status, "basis": status["basis"] or basis})
+        only_principal = "principal part" in basis and not engine.profile.loan_terms.get(name)
+        split = {"repaid": base["paid"], "interest_paid": 0.0, "next_repaid": base["emi"]} if only_principal else {"repaid": None, "interest_paid": None, "next_repaid": None} if status["left"] is None else split_emis(emi, len(paid), base["paid"], status["left"], status["rate"])
+        received = sum(t.amount for t in borrowed)
+        active.append({**base, **status, **split, "basis": status["basis"] or basis, "asset": engine.loan_links[name]["asset"], "received": round(received, 2), "received_on": borrowed[0].date_str if borrowed else None})
     active.sort(key=lambda r: -r["emi"])
     finished.sort(key=lambda r: r["last"], reverse=True)
     months = engine.complete_months()[-3:]
