@@ -264,6 +264,7 @@ window.renderLoanOutlook = async function renderLoanOutlook() {
     ? rows.map((e) => `<tr><td><strong>${escapeHtml(e.loan)}</strong><br/><span class="card-hint">${escapeHtml(e.basis)}</span></td><td>${e.state}</td><td class="num">${fmtINR(e.emi)}</td><td class="num">${e.state === "Active" && e.to_go !== null ? `${e.made} of ${e.tenure}` : e.recorded ?? e.payments}</td><td class="num">${fmtINR(e.paid)}</td><td class="num">${e.state !== "Active" ? "—" : e.left === null ? "Not known" : `${e.source === "you" ? "" : "about "}${fmtINR(e.left)}`}</td><td>${e.end}</td></tr>`).join("")
     : emptyRow(7, "No EMIs were found.");
   window.drawLoanTracker(emi.active, emi.as_of);
+  window.drawLoanSplit(emi.active);
 
   const people = document.querySelector("#table-lending tbody");
   people.innerHTML = lending.available && lending.people.length

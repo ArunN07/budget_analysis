@@ -98,6 +98,20 @@ class LifeSolutions(SolutionTools):
         s = self._sooner(far)
         return self.bad(f"{far['loan']} runs until {month_label(far['latest_end'])}, {far['to_go']} more EMIs.", f"One extra EMI a year ends it {s[0]} months sooner." if s else "", *self._loan_steps()[0][:1], gain=self._loan_steps()[1]) if far["latest_end"] and (far["to_go"] or 0) > 60 else good("All loans have a known end within five years.", *self._loan_steps()[0][-2:])
 
+    def s_chart_loan_split(self) -> Solution | None:
+        loans = self._active()
+        known = [x for x in loans if x["repaid"] is not None]
+        if not loans:
+            return good("You have no running EMI.", self._save_step())
+        if not known:
+            return self.bad("How much of your EMIs is interest is unknown.", "Enter the tenure and the interest of each loan in Settings, under Loans.", result="Every month shows how much of an EMI makes the loan smaller.")
+        top = max(known, key=lambda x: x["emi"] - x["next_repaid"])
+        share = (1 - top["next_repaid"] / top["emi"]) * 100
+        steps, gain = self._loan_steps()
+        if share < 25:
+            return good(f"Interest takes at most {share:.0f} of every 100 you pay.", *steps[:1])
+        return self.bad(f"Of every 100 you pay for {top['loan']} now, {share:.0f} are interest and only {100 - share:.0f} make the loan smaller.", *steps[:3], gain=gain, result="" if gain else "A larger part of each EMI pays off the loan.")
+
     def s_table_emi(self) -> Solution | None:
         o = build_emi_outlook(self.e)
         if not o.get("available"):
@@ -439,19 +453,6 @@ class LifeSolutions(SolutionTools):
         x = self.d["flow_plan"]
         return self.bad("You invested in jumps and took money out again when a bill came.", *self._cushion(d), f"Then invest the same amount every month: {self.fm(x)} once the cuts are in place." if x >= 1 else "Then begin with a small amount that every month can carry.", "Sell only for a goal that you wrote down before.", result=f"{self.fm(x)} a month is {self.fm(x * 12)} a year, without a jump." if x >= 1 else "Even bars, and no forced sales.")
 
-    def s_chart_inv_built(self) -> Solution | None:
-        d = self._inv()
-        run = [b for b in d["built"] if b["emi"]] if d else []
-        if not run:
-            return d and good("No running loan builds an investment.", "If one does, say which in Settings, under Loans.")
-        steps, gain = self._loan_steps()
-        known = [b for b in run if b["known"]]
-        if not known:
-            return self.bad("What your EMIs build is unknown.", "Enter the tenure and the interest of each loan in Settings, under Loans.", result="Every month shows how much of an EMI is yours.")
-        top = max(known, key=lambda b: b["interest"])
-        share = top["builds"] / top["emi"] * 100
-        return self.bad(f"Of every 100 you pay for {top['name']}, only {share:.0f} are yours and {100 - share:.0f} go to the bank as interest.", *steps[:2], "Do not sell it or pay it off in a hurry: ask first what it is worth today, and enter that in Settings.", gain=gain, result="" if gain else "A larger part of each EMI becomes yours.")
-
     def s_chart_inv_returns(self) -> Solution | None:
         d = self._inv()
         known = sorted((h for h in d["holdings"] if h["rate"] is not None and not h["check"]), key=lambda h: -h["rate"]) if d else []
@@ -470,6 +471,8 @@ class LifeSolutions(SolutionTools):
         if share <= d["spread"]:
             return good(f"No kind holds more than {share:.0f}% of your money.", f"Keep every kind below {d['spread']:g}%.")
         more = top["amount"] / (d["spread"] / 100) - d["total_inside"]
+        if self.d["flow_plan"] >= 1 and more > 120 * self.d["flow_plan"]:
+            return self.bad(f"{share:.0f}% of what you own is in {top['kind'].lower()}. You cannot sell a part of it when you need cash.", f"Buy no more {top['kind'].lower()}. New savings alone would need more than ten years to balance it.", "Build one month of needs in the bank first, then broad funds.", self._step(d, "land on one page"), result="You decide which of them to keep, with its price and its loan side by side.")
         return self.bad(f"{share:.0f}% of your money is in {top['kind'].lower()}. You cannot sell a part of it when you need cash.", f"Buy no more {top['kind'].lower()}. About {self.fm(more)} in other kinds brings it to {d['spread']:g}%.", f"Do it in this order: one month of needs in the bank, then broad funds with {self.fm(max(0.0, self.d['flow_plan']))} a month." if self.d["flow_plan"] >= 1 else "Begin with cash in the bank, and then add broad funds.", self._step(d, "land on one page"), result=self._months_to(more) if self.d["flow_plan"] >= 1 else "Money becomes available when you need it.")
 
     def s_chart_inv_pulse(self) -> Solution | None:
@@ -528,7 +531,7 @@ class LifeSolutions(SolutionTools):
         unknown = [h for h in d["holdings"] if h["status"] == "Still inside" and h["inside"] > 0] if d else []
         if not d or not unknown:
             return d and good("The value of every investment is known.", "Update the values once a year.")
-        return self.bad(f"{len(unknown)} investments have no value from today, so you do not know what you own.", *[f"{h['name']}: " + {"Land": "ask two local agents for a price. What you still owe is taken off for you.", "Life insurance": "ask the insurer for the surrender and the maturity value.", "Bank deposits": "call the bank and ask for the balance and the end date.", "Family business": "ask what is left of it, and agree whether it is a loan or a gift."}.get(h["kind"], "look up today's value.") for h in unknown[:3]], "Enter each value in Settings, under Investments.", result=f"{self.fm(sum(h['inside'] for h in unknown))} of paid money gets a true value.")
+        return self.bad(f"{len(unknown)} investments have no value from today, so you do not know what you own.", *[f"{h['name']}: " + {"Land": "ask two local agents for a price, and enter the full amount.", "Life insurance": "ask the insurer for the surrender and the maturity value.", "Bank deposits": "call the bank and ask for the balance and the end date.", "Family business": "ask what is left of it, and agree whether it is a loan or a gift."}.get(h["kind"], "look up today's value.") for h in unknown[:3]], "Enter each value in Settings, under Investments.", result=f"{self.fm(sum(h['inside'] for h in unknown))} of paid money gets a true value.")
 
     def s_chart_inv_path(self) -> Solution | None:
         d = self._inv()

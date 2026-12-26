@@ -129,10 +129,10 @@ sequenceDiagram
 | `app/auth.py` | Optional login: password hash, sessions in memory, limit on wrong attempts, and tickets for the export browser. `python -m app.auth` sets the password |
 | `app/rules.py` | The list of every limit, assumption, and word list that a calculation uses, with its default, range, and explanation. Read with `profile.rule(key)` |
 | `app/recurring.py` | Decides whether a payment is one-time (`Transaction.once`) and how much a usual year of such purchases costs |
-| `app/assets.py` | Links loans to the investments they paid for, and splits every EMI into the part that is yours and the interest |
+| `app/assets.py` | Finds which entries belong to one loan and what it paid for, and marks the part of a purchase that the bank paid (`Transaction.financed`). Used by the engine |
 | `app/settings_api.py` | Settings page: one `Section` class per part, each with `read()` and `change()` |
 | `app/setup_api.py` | Settings page: sources, uploads, categories, and accounts |
-| `app/loans.py` | Where a loan stands: EMIs paid and left, balance, rate, and end, from the entered terms and the ledger |
+| `app/loans.py` | Where a loan stands: EMIs paid and left, balance, rate, and end, and the split of EMIs into loan and interest, from the entered terms and the ledger |
 | `app/goal.py` | Goal planner: what can be cut, the month-by-month calculation, the search for the smallest cut, steps, and the solution for every page |
 | `app/economics.py`, `app/stats.py` | Economist's View (models, reading, notes) and its small statistics toolbox |
 | `app/analytics.py` | `BudgetEngine`: CSV loader, profile-driven classification & dynamic account synthesis, global filter engine, 4-level drilldown tree, 4-pillar buckets, daily/heatmap/D3 gallery data |
@@ -167,7 +167,7 @@ sequenceDiagram
 | `app/static/panel_guide.js` | What each panel shows, how to read it, and why it matters |
 | `app/static/print_layout.js` | Fills A4 sheets for the full report, one page, or one panel |
 | `app/static/page_export.js` | `Export Page`: the current tab as PDF or PNG |
-| `app/static/loan_terms.js` | The Loan Tracker chart |
+| `app/static/loan_terms.js` | The Loan Tracker and the split of EMIs into loan and interest |
 | `app/static/goal_tab.js` | Goal Planner, its form in Settings, and the goal strip on every other page |
 | `app/static/economics_tab.js` | Economist's View, with the category-to-payee drilldown |
 | `app/static/settings_tab.js` | Settings page: menu, saving in place, and the parts for loans, investments, payments, rules, and people |

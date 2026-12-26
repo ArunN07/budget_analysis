@@ -510,7 +510,7 @@ def build_timeseries_management(
     dom_r12 = [0.0] * 32
     for t in txns:
         if t.amount < 0:
-            v = abs(t.amount)
+            v = t.own_paid
             dom_all[t.date.day] += v
             if t.ym in r12_set:
                 dom_r12[t.date.day] += v

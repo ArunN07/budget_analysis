@@ -13,7 +13,7 @@ from app.loans import add_months, balance_for, month_label, months_for
 from app.ml_engine import build_credit_card_health
 from app.people import build_people
 from app.predictive import build_emi_outlook, build_sinking_fund
-from app.profile import matches_any
+from app.profile import member_words, matches_any
 from app.purpose import meaning_of
 from app.recurring import ONE_TIME, build_one_time
 
@@ -109,7 +109,7 @@ class SolutionTools(Base):
         return [self._limit(rows[0])] if len(rows) == 1 else [f"New monthly limits: {self._list(rows)}.{self._health_first(rows)}"] if rows else []
 
     def _family_name(self, name: str) -> bool:
-        return any(matches_any(name, m.get("keywords", [])) for m in self.e.profile.family_members)
+        return any(matches_any(name, member_words(m)) for m in self.e.profile.family_members)
 
     def _touchable(self, payee: str) -> bool:
         """Never suggest to pay less to family, to a place of worship, or for health."""

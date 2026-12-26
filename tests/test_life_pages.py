@@ -77,6 +77,15 @@ class SeparationTests(unittest.TestCase):
             self.assertEqual("for Asha" in text, show)
         self.assertEqual(life(kind="divorce").life_event["kind"], "divorce")
 
+    def test_a_renamed_person_keeps_payments_and_the_event(self):
+        family = [{"name": "Asha", "relation": "wife", "keywords": ["spouse"], "is_primary": True}]
+        rows = [*household(), *[(f"2026-0{m}-06", "Card", "Family Needs", "Asha", -14000, "Asha") for m in range(1, 7)]]
+        shown = lambda p: [a["now"] for a in build_separation(make_engine(self, rows, profile=p))["areas"] if a["key"] == "Support for {person}"]
+        before = life(person="Asha", family_members=family)
+        self.assertEqual(shown(before), [7000])  # The name itself is a search word.
+        renamed = life(person="Asha", family_members=[{**family[0], "name": "Wife", "keywords": ["spouse", "asha"]}])
+        self.assertEqual(shown(renamed), [7000])  # Also in profiles where the event still has the old name.
+
     def test_no_date_and_short_histories_explain_themselves(self):
         self.assertIn("date", build_separation(make_engine(self, household()))["reason"])
         for profile in (life("2026-06-20"), life("2020-07-05")):
@@ -106,13 +115,15 @@ class InvestingTests(unittest.TestCase):
         self.assertGreater(site["rate"], 10)
         self.assertEqual(site["inside"], 600000)
 
-    def test_emis_count_when_land_was_bought_on_a_loan(self):
+    def test_no_return_is_claimed_when_the_price_paid_by_a_bank_is_missing(self):
         emis = [(f"{y}-{m:02d}-09", "Bank", "Loan", "Site Loan", -10000, "Lender") for y in (2023, 2024, 2025) for m in range(1, 13)]
         profile = FinanceProfile.from_dict({"investment_values": {"Site": 600000}})
-        with_loan, without = (next(h for h in build_investing(make_engine(self, rows, profile=profile))["holdings"] if h["name"] == "Site") for rows in ([*self.ledger(), *emis], self.ledger()))
-        self.assertGreater(without["rate"], 10)
-        self.assertLess(with_loan["rate"], 0)  # 300,000 and 360,000 of EMIs were paid for something worth 600,000.
-        self.assertEqual(with_loan["gain"], -60000)
+        site = lambda rows: next(h for h in build_investing(make_engine(self, rows, profile=profile))["holdings"] if h["name"] == "Site")
+        self.assertGreater(site(self.ledger())["rate"], 10)
+        self.assertEqual((site([*self.ledger(), *emis])["rate"], site([*self.ledger(), *emis])["put"]), (None, 300000))
+        both = [("2022-12-20", "Bank", "Loan", "Site Loan", 280000, "Lender"), ("2022-12-20", "Bank", "Investments", "Site", -280000, "Seller")]
+        full = site([*self.ledger(), *emis, *both])
+        self.assertEqual((full["put"], full["gain"], full["financed"]), (580000, 20000, 280000))  # The EMIs are no part of it.
 
     def test_findings_come_from_the_records(self):
         d = build_investing(make_engine(self, self.ledger()))

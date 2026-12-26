@@ -5,10 +5,11 @@ from datetime import date
 import tests  # noqa: F401  Before any app module: keeps data/ safe.
 
 from app import server
-from app.assets import build_asset_loans, link_loans
+from app.assets import link_loans
 from app.goal import build_goal
 from app.investing import build_investing
 from app.loans import balance_for
+from app.predictive import build_emi_outlook
 from app.profile import FinanceProfile
 from app.rules import RULES
 from tests.test_goal import ledger, months
@@ -31,31 +32,44 @@ class AssetTests(unittest.TestCase):
         e = self.engine(rows_with("Car EMI", "Hillside Plot"), loan_assets={"Car EMI": "Hillside Plot"})
         self.assertEqual(link_loans(e)["Car EMI"], {"asset": "Hillside Plot", "source": "you"})
 
-    def test_every_emi_builds_the_investment(self):
-        terms = {"Hillside Loan": {"tenure": 120, "rate": 12}}
-        e, before = (self.engine(rows_with("Hillside Loan", "Hillside Plot", n), loan_terms=terms) for n in (20, 19))
-        a = build_asset_loans(e)["Hillside Plot"]
+    def test_the_loan_is_found_under_another_name(self):
+        for received, emi, one in (("Hillside Plot", "Hillside Loan", True), ("Home Loan Sanction", "Home Loan", True), ("Car Loan", "Hillside Loan", False)):
+            rows = [*rows_with(emi, "Hillside Plot"), ("2024-10-01", "B", "Loan", received, 900000, "Bank")]
+            e = self.engine(rows)
+            x = next(x for x in build_emi_outlook(e)["active"] if x["loan"] == emi)
+            self.assertEqual((e.loan_names[received], x["received"]), (emi, 900000) if one else (received, 0), received)
+        linked = self.engine([*rows_with("EMI 4711", "Hillside Plot"), ("2024-10-01", "B", "Loan", "Hillside Plot", 900000, "Bank")], loan_assets={"EMI 4711": "Hillside Plot"})
+        self.assertEqual(linked.loan_names["Hillside Plot"], "EMI 4711")  # Without a shared word, the user's link decides.
+
+    def test_a_purchase_with_the_banks_money_is_a_price_but_not_spending(self):
+        plain = rows_with("Hillside Loan", "Hillside Plot")
+        bank = [("2024-10-20", "B", "Loan", "Hillside Loan", 900000, "Bank"), ("2024-10-20", "B", "Investments", "Hillside Plot", -900000, "Seller")]
+        a, b = self.engine(plain), self.engine([*plain, *bank])
+        site = next(h for h in build_investing(b)["holdings"] if h["name"] == "Hillside Plot")
+        self.assertEqual((site["put"], site["inside"], site["financed"]), (1100000, 1100000, 900000))
+        # The fee of the days before must not use up the loan: the payment of the same size does.
+        self.assertEqual([t.financed for t in b.transactions if t.description == "Hillside Plot"], [0, 900000])
+        for build in (lambda e: [y["expense"] for y in e.get_overview_and_cashflow()["yearly"]], lambda e: e.get_overview_and_cashflow()["kpis"]["invested"], lambda e: e.get_overview_and_cashflow()["kpis"]["capital_inflow"], lambda e: build_goal(e)["flow_now"], lambda e: e.get_daily_expenses()["top_dates"][0]["expense"]):
+            self.assertEqual(build(a), build(b))
+        tail = self.engine([*plain, *bank], rules={"loan_use_days": 0})
+        self.assertEqual(sum(t.financed for t in tail.transactions if t.amount < 0), 900000)
+
+    def test_emis_are_split_into_loan_and_interest(self):
+        emis = lambda **p: next(x for x in build_emi_outlook(self.engine(rows_with("Hillside Loan", "Hillside Plot"), **p))["active"] if x["loan"] == "Hillside Loan")
+        x = emis(loan_terms={"Hillside Loan": {"tenure": 120, "rate": 12}})
         whole, left = balance_for(10000, 12, 120), balance_for(10000, 12, 100)
-        self.assertAlmostEqual(a["principal"], whole - left, delta=1)
-        self.assertAlmostEqual(a["principal"] + a["interest"], 200000, delta=1)
-        self.assertAlmostEqual(sum(a["by_year"].values()), a["principal"], delta=1)
-        now, then = (next(h for h in build_investing(x)["holdings"] if h["name"] == "Hillside Plot") for x in (e, before))
-        self.assertAlmostEqual(now["inside"], 200000 + a["principal"], delta=1)
-        self.assertEqual(now["paid"], 400000)
-        self.assertGreater(now["inside"], then["inside"])
+        self.assertAlmostEqual(x["repaid"], whole - left, delta=1)
+        self.assertAlmostEqual(x["repaid"] + x["interest_paid"], 200000, delta=1)
+        self.assertAlmostEqual(x["next_repaid"], left - balance_for(10000, 12, 99), delta=1)
+        self.assertEqual(x["asset"], "Hillside Plot")
+        self.assertIsNone(emis()["repaid"])  # Unknown stays unknown.
 
-    def test_something_only_the_bank_paid_for_and_a_market_value(self):
-        profile = {"loan_terms": {"Flat Loan": {"tenure": 120, "rate": 12}}, "loan_assets": {"Flat Loan": "My flat"}}
-        rows = [r for r in rows_with("Flat Loan", "Mutual Funds")] + [(f"{m}-08", "B", "Investments", "Mutual Funds", -1000, "Fund") for m in months(6)]
-        flat = next(h for h in build_investing(self.engine(rows, **profile))["holdings"] if h["name"] == "My flat")
-        self.assertEqual((flat["put"], flat["paid"], flat["kind"]), (0, 200000, "Land"))
-        self.assertGreater(flat["inside"], 0)
-        valued = next(h for h in build_investing(self.engine(rows, **profile, investment_values={"My flat": 1000000}))["holdings"] if h["name"] == "My flat")
-        self.assertAlmostEqual(valued["inside"], 1000000 - valued["loan"]["left"], delta=1)  # The full price is entered; the loan is taken off.
-
-    def test_without_the_balance_nothing_is_invented(self):
-        h = next(h for h in build_investing(self.engine(rows_with("Hillside Loan", "Hillside Plot")))["holdings"] if h["name"] == "Hillside Plot")
-        self.assertEqual((h["inside"], h["loan"]["known"], h["loan"]["paid"]), (200000, False, 200000))
+    def test_what_a_loan_paid_for_is_only_an_investment_if_it_is_one(self):
+        rows = [*rows_with("Family Loan", "Mutual Funds"), ("2024-10-02", "B", "Loan", "Family Loan", 90000, "Bank"), *[(f"{m}-08", "B", "Investments", "Mutual Funds", -1000, "Fund") for m in months(6)]]
+        names = lambda link: [h["name"] for h in build_investing(self.engine(rows, loan_assets={"Family Loan": link}))["holdings"]]
+        self.assertNotIn("Wedding", names("Wedding"))
+        flat = next(h for h in build_investing(self.engine([r for r in rows if r[4] != 90000], loan_assets={"Family Loan": "My flat"}))["holdings"] if h["name"] == "My flat")
+        self.assertEqual((flat["put"], flat["kind"], flat["status"], flat["rate"]), (0, "Land", "Loan payment missing", None))
 
 
 class RuleTests(unittest.TestCase):
@@ -100,7 +114,7 @@ class SettingsPageTests(unittest.TestCase):
     def test_a_change_returns_its_own_part_and_reaches_every_figure(self):
         status, out = self.post("loans", {"loan": "Hillside Loan", "terms": {"tenure": 120, "rate": 12}})
         self.assertEqual((status, out["section"]["loans"][-1]["to_go"], out["section"]["loans"][-1]["link"]["asset"]), (200, 100, "Hillside Plot"))
-        self.assertGreater(next(h for h in json.loads(call("GET", "/api/investing")[1])["holdings"] if h["name"] == "Hillside Plot")["inside"], 200000)
+        self.assertEqual(next(h for h in json.loads(call("GET", "/api/investing")[1])["holdings"] if h["name"] == "Hillside Plot")["loan"]["left"], round(balance_for(10000, 12, 100), 2))
         self.assertIsNone(self.post("loans", {"loan": "Hillside Loan", "asset": ""})[1]["section"]["loans"][-1]["link"]["asset"])
         self.assertEqual(self.post("loans", {"loan": "Hillside Loan", "asset": None})[1]["section"]["loans"][-1]["link"]["source"], "words")
 
@@ -111,6 +125,13 @@ class SettingsPageTests(unittest.TestCase):
             self.assertEqual(self.post(part, change)[0], 400, change)
         self.assertEqual(server.session.profile.to_dict(), before)
         self.assertEqual(call("GET", "/api/settings/secrets")[0], 404)
+
+    def test_renaming_a_person_moves_everything_along(self):
+        people = [{"name": "Asha", "relation": "wife", "keywords": ["asha"], "is_primary": True}]
+        self.post("you", {"people": people, "event": {"date": "2025-03-01", "relation": "wife", "person": "Asha"}})
+        out = self.post("you", {"people": [{**people[0], "was": "Asha", "name": "Partner", "keywords": ["spouse"]}]})[1]["section"]
+        self.assertEqual((out["event"]["person"], out["people"][0]["keywords"]), ("Partner", ["spouse", "Asha"]))
+        self.assertEqual(out["people"][0]["payments"], 0)
 
     def test_limits_belong_to_the_categories(self):
         call("POST", "/api/setup/categories", body=json.dumps({"changes": {"Shopping": {"limit": 10}}}).encode())

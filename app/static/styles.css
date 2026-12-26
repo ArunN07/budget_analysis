@@ -656,4 +656,5 @@ button.map-item { cursor: pointer; }
 .rule.own .btn { visibility: visible; }
 .rule.own label > span:first-child { color: var(--accent); font-weight: 700; }
 .person-row .p-relation { flex: 0 1 150px; }
+.person-row .p-found, .loan-row .loan-money { flex: 1 0 100%; color: var(--text-dim, #94a3b8); font-size: 12px; }
 @media (max-width: 760px) { .rule .btn { display: none; } .rule.own .btn { display: inline-block; } .rule .set-state:empty { display: none; } #set-pay-rows td:first-child { white-space: nowrap; } }

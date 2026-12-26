@@ -323,7 +323,22 @@ class FinanceProfile:
 
     @property
     def people_words(self) -> list[str]:
-        return [k for m in self.family_members for k in m.get("keywords", [])]
+        return [k for m in self.family_members for k in member_words(m)]
+
+    def event_person(self) -> str:
+        """The family member that the divorce or separation is about: the chosen one, or else the one with this relation."""
+        couple = [m for m in self.family_members if m.get("relation") in RELATIONS[:3]]
+        same = [m for m in couple if m["relation"] == self.life_event.get("relation")] or (couple if self.life_event.get("relation") in ("", "partner") else [])
+        chosen = self.life_event.get("person", "")
+        return chosen if any(m["name"] == chosen for m in self.family_members) else same[0]["name"] if same else ""
+
+    def rename_person(self, old: str, new: str) -> None:
+        """Everything that names a person follows. Payments still carry the old name, so it stays a search word."""
+        member = next((m for m in self.family_members if m["name"] == new), None)
+        if member and old.lower() not in {k.lower() for k in member["keywords"]}:
+            member["keywords"].append(old)
+        if self.life_event.get("person") == old:
+            self.life_event["person"] = new
 
     def has_tag(self, category: str, tag: str) -> bool:
         return matches_any(category, self.category_tags.get(tag, [])) or (tag == "family" and matches_any(category, self.people_words))
@@ -454,6 +469,13 @@ class FinanceProfile:
             if isinstance(raw["savings_targets"].get("runway_months"), list) and raw["savings_targets"]["runway_months"]:
                 base.savings_targets["runway_months"] = [int(x) for x in raw["savings_targets"]["runway_months"] if int(x) > 0]
         return base
+
+
+def member_words(member: dict[str, Any]) -> list[str]:
+    """The words that mean this person. The name itself always counts, so a new name works without repeating it."""
+    words = [str(k).strip() for k in member.get("keywords") or [] if str(k).strip()]
+    name = str(member.get("name") or "").strip()
+    return words if not name or name.lower() in {w.lower() for w in words} else [*words, name]
 
 
 def _relation(member: dict[str, Any]) -> str:

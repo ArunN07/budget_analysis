@@ -784,6 +784,15 @@ class _PanelNotes(PanelDetails, SeparationNotes, InvestingNotes, EconomicsNotes,
         soon = min(o["active"], key=lambda x: x["latest_end"] or "9999")
         return f"{soon['loan']} ends first, around {ym_label(soon['latest_end'])}, and frees {self.fm(soon['emi'])} a month." if soon["latest_end"] else "No loan has a known end.", "Decide today where that EMI goes afterwards."
 
+    def n_chart_loan_split(self) -> Note | None:
+        o = build_emi_outlook(self.e)
+        run = [x for x in o["active"] if x["repaid"] is not None] if o.get("available") else []
+        if not run:
+            return ("Nobody can tell how much of your EMIs is interest, because no balance is known.", "Enter the tenure and the interest of each loan in Settings, under Loans.") if o.get("active") else None
+        paid, interest = sum(x["paid"] for x in run), sum(x["interest_paid"] for x in run)
+        return (f"Of {self.fm(paid)} paid in EMIs on your running loans, {self.fm(interest)} was interest ({interest / paid * 100:.0f}%).",
+                f"The next EMIs pay off {self.fm(sum(x['next_repaid'] for x in run))} of the loans. Only this part makes them smaller, so ask for a lower rate where interest takes the most.")
+
     def n_table_emi(self) -> Note | None:
         o = build_emi_outlook(self.e)
         if not o.get("available"):

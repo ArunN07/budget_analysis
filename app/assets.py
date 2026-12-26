@@ -1,25 +1,28 @@
-"""Which loan paid for which investment, and how every EMI builds it.
+"""Loans and what they paid for: which entries belong to one loan, what it bought, and which part of the price the bank paid.
 
-A loan and what it bought are two rows in a ledger that know nothing of each other. They are linked by the words they
-share, without words such as "loan" or "house" that say nothing (`loan_filler` in app/rules.py). The user can set or remove
-each link in Settings (`loan_assets` in the profile), also for something that has no payment of its own, like a flat that
-the bank paid for. An EMI has two parts: interest is gone, the rest pays off the loan and so belongs to the owner.
+A loan can be up to three things in a ledger: money received, EMIs, and the purchase. They are found by the words they share,
+without words such as "loan" or "house" that say nothing (`loan_filler` in app/rules.py). The user can set each link in
+Settings (`loan_assets` in the profile). An investment is worth its price; EMIs belong to the loan and never to the investment.
+
+A purchase made with the bank's money is not spending of that day: the EMIs are what it costs. `Transaction.financed` holds
+that part, so that no month, average, or forecast counts the same thing twice.
 """
 
 from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
-from datetime import date
-from typing import Any
+from datetime import date, timedelta
+from typing import TYPE_CHECKING, Any
 
-from app.analytics import BudgetEngine, Transaction
-from app.loans import balance_for
-from app.predictive import build_emi_outlook
 from app.profile import FinanceProfile, matches_any
 from app.rules import KIND_WORDS
 
+if TYPE_CHECKING:
+    from app.analytics import BudgetEngine, Transaction
+
 Flow = tuple[date, float]
+EARLY = timedelta(days=7)  # A purchase may be entered a few days before the loan that paid for it.
 KIND_COLORS = {"Gold": "#eab308", "Land": "#b45309", "Chit funds": "#f59e0b", "Market funds": "#38bdf8", "Rent deposit": "#94a3b8", "Bank deposits": "#10b981", "Life insurance": "#a78bfa", "Family business": "#f472b6"}
 
 
@@ -53,71 +56,63 @@ def shared_words(loan: str, name: str, profile: FinanceProfile) -> int:
     return len((mine - filler or mine - {"loan", "loans", "emi", "bank", "the"}) & other)
 
 
-def link_loans(engine: BudgetEngine) -> dict[str, dict[str, Any]]:
-    """{loan: {"asset": name or None, "source": "you" | "words" | "none"}} for every loan in the ledger."""
-    return engine.memo("loan_links", lambda: _link(engine))
+def loan_names(txns: list[Transaction], profile: FinanceProfile) -> dict[str, str]:
+    """{description: loan}. Money received under another name than the EMIs belongs to the loan whose EMIs begin after it."""
+    first_emi: dict[str, date] = {}
+    received: dict[str, date] = {}
+    for t in txns:
+        if profile.is_financing(t.category):
+            (first_emi if t.amount < 0 else received).setdefault(t.description, t.date.date())
+    names = {d: d for d in [*first_emi, *received]}
+    for name, day in received.items():
+        if name in first_emi:
+            continue
+        near = []
+        for loan, start in first_emi.items():
+            words = max(shared_words(name, loan, profile), shared_words(loan, name, profile))
+            if loan not in received and -31 <= (start - day).days <= 400 and (words or profile.loan_assets.get(loan) == name):
+                near.append((-words, abs((start - day).days), loan))
+        if near:
+            names[name] = min(near)[2]
+    return names
 
 
-def _link(engine: BudgetEngine) -> dict[str, dict[str, Any]]:
-    profile = engine.profile
+def match_loans(txns: list[Transaction], profile: FinanceProfile) -> tuple[dict[str, str], dict[str, dict[str, Any]]]:
+    """(loan of every description, {loan: {"asset": name or None, "source": "you" | "words" | "none"}}). Also sets `financed`."""
+    names = loan_names(txns, profile)
     put: Counter[str] = Counter()
-    for t in engine.transactions:
-        if is_investment(t) and t.amount < 0:
-            put[label_of(t, profile)[0]] -= t.amount
-    out: dict[str, dict[str, Any]] = {}
-    for loan in dict.fromkeys(t.description for t in engine.transactions if profile.is_financing(t.category)):
+    if names:
+        for t in txns:
+            if is_investment(t) and t.amount < 0:
+                put[label_of(t, profile)[0]] -= t.amount
+    links: dict[str, dict[str, Any]] = {}
+    for loan in dict.fromkeys(names.values()):
         if loan in profile.loan_assets:
-            out[loan] = {"asset": profile.loan_assets[loan] or None, "source": "you"}
+            links[loan] = {"asset": profile.loan_assets[loan] or None, "source": "you"}
             continue
         near = [(n, amount, name) for name, amount in put.items() if (n := shared_words(loan, name, profile))]
-        out[loan] = {"asset": max(near)[2], "source": "words"} if near else {"asset": None, "source": "none"}
-    return out
+        links[loan] = {"asset": max(near)[2], "source": "words"} if near else {"asset": None, "source": "none"}
+    _mark_financed(txns, profile, names, links)
+    return names, links
 
 
-def build_asset_loans(engine: BudgetEngine) -> dict[str, dict[str, Any]]:
-    """{investment: what its loans did for it}."""
-    return engine.memo("asset_loans", lambda: _asset_loans(engine))
+def _mark_financed(txns: list[Transaction], profile: FinanceProfile, names: dict[str, str], links: dict[str, dict[str, Any]]) -> None:
+    """Use the money of every loan for the payments to its investment, from the day it arrived."""
+    for t in txns:
+        t.financed = 0.0
+    bought: dict[str, list[Transaction]] = defaultdict(list)
+    assets = {x["asset"] for x in links.values() if x["asset"]}
+    for t in txns:
+        if t.amount < 0 and is_investment(t) and (name := label_of(t, profile)[0]) in assets:
+            bought[name].append(t)
+    window = timedelta(days=profile.rule("loan_use_days"))
+    for loan in (t for t in txns if t.amount > 0 and profile.is_financing(t.category)):
+        # The payment of the same size is the one the bank made; what is left of the loan goes to the others by date.
+        for t in sorted(bought.get(links[names[loan.description]]["asset"] or "", []), key=lambda t: (abs(-t.amount - loan.amount) > 0.01 * loan.amount, t.date)):
+            if loan.date - EARLY <= t.date <= loan.date + window and (part := round(min(loan.amount - loan.financed, t.spend), 2)) > 0:
+                t.financed = round(t.financed + part, 2)
+                loan.financed = round(loan.financed + part, 2)
 
 
-def _asset_loans(engine: BudgetEngine) -> dict[str, dict[str, Any]]:
-    links = {k: v["asset"] for k, v in link_loans(engine).items() if v["asset"]}
-    active = {x["loan"]: x for x in build_emi_outlook(engine)["active"]}
-    rows: dict[str, list[Transaction]] = defaultdict(list)
-    for t in engine.transactions:
-        if t.description in links and engine.profile.is_financing(t.category):
-            rows[t.description].append(t)
-    out: dict[str, dict[str, Any]] = {}
-    for loan, txns in rows.items():
-        x = _one_loan(txns, active.get(loan))
-        a = out.setdefault(links[loan], {"loans": [], "paid": 0.0, "principal": 0.0, "interest": 0.0, "left": 0.0, "known": True, "direct": 0.0, "received": 0.0, "emi": 0.0, "builds": 0.0, "count": 0, "by_year": Counter(), "flows": []})
-        a["loans"].append(loan)
-        a["known"] = a["known"] and x["known"]
-        for k in ("paid", "principal", "interest", "left", "direct", "received", "emi", "builds", "count"):
-            a[k] = round(a[k] + x[k], 2)
-        a["by_year"].update(x["by_year"])
-        a["flows"] += [(t.date.date(), t.amount) for t in txns]
-    return out
-
-
-def _one_loan(txns: list[Transaction], status: dict[str, Any] | None) -> dict[str, Any]:
-    pays = [t for t in txns if t.amount < 0]
-    paid, received = -sum(t.amount for t in pays), sum(t.amount for t in txns if t.amount > 0)
-    out = {"paid": paid, "received": received, "count": len(pays), "emi": 0.0, "left": 0.0, "known": True, "direct": 0.0, "builds": 0.0}
-    if status is None:  # Paid off. What was not borrowed was interest.
-        principal, rate = min(paid, received) if received else paid, 0.0
-    else:
-        rate, terms = status["rate"], status["terms"]
-        whole = balance_for(status["emi"], rate, terms["tenure"]) if terms.get("tenure") else terms.get("amount") or received
-        out.update(emi=status["emi"], count=status["recorded"])  # Fees and part payments are not EMIs.
-        if status["left"] is None or not whole:  # Without the balance nobody can tell interest from repayment.
-            return {**out, "known": False, "principal": 0.0, "interest": 0.0, "by_year": Counter()}
-        out["left"] = status["left"]
-        principal = max(0.0, min(paid, whole - status["left"]))
-        out["builds"] = max(0.0, status["emi"] - status["left"] * rate / 1200)
-        out["direct"] = whole if received < 0.1 * whole else 0.0  # The bank paid the seller, so the ledger never saw this money.
-    # Later EMIs repay more than early ones. Each part is scaled so that the years add up to the total.
-    weights = [(-t.amount) * (1 + rate / 1200) ** i for i, t in enumerate(pays)]
-    by_year: Counter[int] = Counter()
-    for t, w in zip(pays, weights):
-        by_year[t.year] += principal * w / (sum(weights) or 1.0)
-    return {**out, "principal": principal, "interest": max(0.0, paid - principal), "by_year": by_year}
+def link_loans(engine: BudgetEngine) -> dict[str, dict[str, Any]]:
+    return engine.loan_links

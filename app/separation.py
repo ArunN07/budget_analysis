@@ -18,8 +18,8 @@ from typing import Any
 from app.analytics import BudgetEngine, Transaction
 from app.family_insights import _compile_member_patterns, classify_family_member
 from app.predictive import build_emi_outlook
-from app.profile import RELATIONS, matches_any
-from app.assets import label_of, link_loans
+from app.profile import matches_any
+from app.assets import label_of
 from app.purpose import _operating, meaning_of, value_of
 from app.recurring import ONE_TIME
 
@@ -85,11 +85,9 @@ def _separation(engine: BudgetEngine) -> dict[str, Any]:
         return {**base, "reason": "Enter the date in Settings, under You and Your Family, to compare life before and after it."}
     day = date.fromisoformat(event["date"])
     # Who it is about: the family member the user chose, or the one with this relation.
-    couple = [m for m in profile.family_members if m.get("relation") in RELATIONS[:3]]
-    same = [m for m in couple if m["relation"] == event["relation"]] or (couple if event["relation"] == "partner" else [])
-    member = event["person"] or (same[0]["name"] if same else "")
-    if same and not event["person"]:
-        event = {**event, "relation": same[0]["relation"]}
+    member = profile.event_person()
+    relation = next((m["relation"] for m in profile.family_members if m["name"] == member and m.get("relation")), event["relation"])
+    event = {**event, "relation": relation}
     month, person = event["date"][:7], profile.in_words(member) if member and profile.show_names else f"your {event['relation']}"
     event = {**event, "person": member}
     legal_words, gold_words, city_travel = (profile.rule(k) for k in ("legal_words", "gold_words", "city_travel_words"))
@@ -227,7 +225,7 @@ def _separation(engine: BudgetEngine) -> dict[str, Any]:
     for m in sorted({*legal, *after}):
         running += legal[m]
         curve.append({"ym": m, "paid": round(legal[m], 2), "total": round(running, 2)})
-    emis, links = build_emi_outlook(engine), {k: v["asset"] for k, v in link_loans(engine).items()}
+    emis, links = build_emi_outlook(engine), {k: v["asset"] for k, v in engine.loan_links.items()}
     lent, came = Counter(), Counter()
     for t in engine.transactions:
         if t.kind == "loan":

@@ -312,7 +312,7 @@ async function loadDrawerTransactions({ append = false } = {}) {
       <td>${escapeHtml(t.date)}</td>
       <td>${escapeHtml(t.account)}</td>
       <td>${escapeHtml(t.category)}</td>
-      <td><strong>${escapeHtml(t.description)}</strong><br/><span style="color:#8fa1c2;font-size:11px">${escapeHtml(t.payee)}${t.note ? " · " + escapeHtml(t.note) : ""}</span>${t.returned > 0 ? `<br/><span class="pill pill-on">${fmtINR(t.returned)} came back</span>` : t.kind === "refund" ? '<br/><span class="pill pill-on">Money back, taken off an earlier payment</span>' : ""}</td>
+      <td><strong>${escapeHtml(t.description)}</strong><br/><span style="color:#8fa1c2;font-size:11px">${escapeHtml(t.payee)}${t.note ? " · " + escapeHtml(t.note) : ""}</span>${t.returned > 0 ? `<br/><span class="pill pill-on">${fmtINR(t.returned)} came back</span>` : t.kind === "refund" ? '<br/><span class="pill pill-on">Money back, taken off an earlier payment</span>' : ""}${t.financed > 0 ? `<br/><span class="pill pill-on">${fmtINR(t.financed)} ${t.amount < 0 ? "paid by a bank loan, so not your spending" : "used for the purchase"}</span>` : ""}</td>
       <td class="num ${t.amount >= 0 ? "pos" : "neg"}">${fmtINR(t.amount)}</td>
     </tr>`
       )
@@ -320,7 +320,7 @@ async function loadDrawerTransactions({ append = false } = {}) {
     if (append) tbody.insertAdjacentHTML("beforeend", rowsHtml);
     else tbody.innerHTML = rowsHtml;
     const shown = offset + data.items.length;
-    summary.textContent = `${data.total.toLocaleString()} txns | ` + (extra.flow === "expense" ? `Cost ${fmtINR(data.cost)}${data.returned > 0 ? ` after ${fmtINR(data.returned)} came back` : ""}` : `Net ${fmtINR(data.sum)}`);
+    summary.textContent = `${data.total.toLocaleString()} txns | ` + (extra.flow === "expense" ? `Cost ${fmtINR(data.cost)}${data.returned > 0 ? ` after ${fmtINR(data.returned)} came back` : ""}${data.financed > 0 ? `, without ${fmtINR(data.financed)} that a loan paid` : ""}` : `Net ${fmtINR(data.sum)}`);
     moreBtn.hidden = shown >= data.total;
     moreBtn.textContent = `Load more (${shown.toLocaleString()} of ${data.total.toLocaleString()} shown)`;
   } catch (err) {

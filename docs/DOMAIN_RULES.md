@@ -40,7 +40,7 @@ flowchart TD
 
 ### Totals
 - **Income** is earned money only. Override the automatic choice with `income_categories` or `financing_categories` in `data/profile.json`.
-- **Expense** is what payments really cost after refunds, and includes EMIs and money moved to savings.
+- **Expense** is what payments really cost you, after refunds and without what a bank loan paid. It includes EMIs and money moved to savings.
 - **Net Savings** = Income − (Expense − money moved to savings). **Savings Rate** = Net Savings ÷ Income.
 - **Refunds and reimbursements** lower the payment they belong to, in the month of that payment, so no month, payee, or category can cost less than zero. `_match_refunds()` looks for the same text and amount, then the same description and payee, the same description, the same payee, and at last the latest payment of the category. An advance is matched with later payments. Totals over the whole ledger do not change. A list of payments shows both rows and says what came back.
 - **Current month:** "Last 12 months", forecasts, and the default view use complete months only. Projections start from net worth at the end of the last complete month.
@@ -85,6 +85,7 @@ flowchart LR
 
 ## 8. Family Care & Support Transparency Rules
 - **Zero Double-Counting:** Internal `Transfer` rows are always excluded from Family Care totals (e.g., credit card bill settlements between accounts).
+- **A person's name is always a search word,** next to the words the user entered. After a rename the old name stays a search word, because the records still use it. Settings shows how many payments were found for each person.
 - **Strict 3-Field Matching:** Every transaction is matched strictly across **Category, Description, and Payee** using profile-configured `family_members` keywords (excluding `Account` payment instruments and free-text `Note` to prevent false positives) and tags each Evidence Ledger row with `matched_in`.
 - **Net Direct Care & Loan Separation:** Non-loan direct care is computed **net of refunds** (`Gross − Returned = Net`). A member's own income (e.g., `Father's Income`) is not a return. Bank loans for family events are shown separately (borrowed and repaid) and excluded from care in both directions, because the spending they funded is already counted. `Loan To` / `Loan From` transactions are tracked in a dedicated **Loan To vs. Loan From Timeline** chart, and strictly primary-member transactions are summarized in an exportable `(Account, Category, Kind & Insight)` Aggregated Summary table with an **Exclude Loan To / Loan From** checkbox.
 - **Evidence Ledger Filter & Export Behavior:** Defaults to **All Family** (exports all family unless a specific member pill is selected, in which case only that member is exported).
@@ -122,12 +123,14 @@ flowchart LR
 - Without terms, an end is estimated only if the amount is on record. Otherwise it stays unknown. Mark every estimate, and say when figures do not fit each other.
 - A month without an EMI between the first and the last one is shown as a gap. It can be a missed payment or a missing entry, so do not call it a default.
 
-## Loans That Build an Investment
-- An EMI has two parts. What it **repays** belongs to the thing it paid for. **Interest** builds nothing. Never count a whole EMI as invested.
-- `link_loans()` finds the investment by the telling words that both names share. General words (`loan_filler` in the rules) do not count, unless nothing else is left. The user's own link (`loan_assets`) always wins. A loan can also belong to something with no payment of its own, such as a flat.
-- If the bank paid the seller directly, the loan amount never appears in the ledger. The price is then the own payments plus the loan.
-- What is inside, at cost: own payments plus the repaid part. With a price for today: that price minus what is still owed. The user enters the full price.
-- Without terms, the repaid part is unknown. Say so and ask for tenure and rate; do not guess.
+## Loans and What They Paid For
+- **An investment is worth its price, and EMIs are the cost of the loan.** Never add EMIs, or a part of them, to an investment. They belong on the loan pages.
+- **How to record a purchase that a bank paid:** two entries on that day, in the same account. The amount received in the category of the EMIs, and the same amount paid for the investment. No balance changes.
+- **The bank's money is not your spending.** Payments to the linked investment within `loan_use_days` after the loan arrived are marked with `financed`, first the one of the same size, then by date. They count in the price, but not in spending, savings, averages, or forecasts. Your EMIs are the spending. Counting both would count the purchase twice.
+- **One loan can have two names.** Money received under another name belongs to the loan whose EMIs begin after it, if the names share a telling word or the user linked that loan to the same thing.
+- `link_loans()` finds the investment by the telling words that both names share. General words (`loan_filler` in the rules) do not count, unless nothing else is left. The user's own link (`loan_assets`) always wins. A loan for a wedding or a trip can be linked too; it does not become an investment.
+- **When the purchase is not recorded,** the price is too low. Say so, show no return, and explain the two entries. Do not invent the amount in any total.
+- `split_emis()` works back from today's balance to divide the recorded EMIs into loan and interest. Without a balance, both stay unknown.
 
 ## One-Time or Regular
 - `mark_one_time()` decides once for all pages. A payment from `one_time_min` on is one-time when it does not come back: not in enough other months around it, not at a similar size, and not in three years in a row. Payments of one event, such as a trip, count together.
@@ -162,7 +165,7 @@ flowchart LR
 - The healthy ranges of the vital signs are common rules of thumb. Notes never name quiet topics; charts and the table still list them.
 
 ## Life Since the Separation
-- The kind (divorce or separation), the relation (wife, husband, or partner), the date, and the person come from `life_event` in `data/profile.json`. Text says "your wife"; the name appears only when `show_names` is on. They must never appear in code, tests, or documents.
+- The kind (divorce or separation), the relation (wife, husband, or partner), the date, and the person come from `life_event` in `data/profile.json`. Text says "your wife"; the name appears only when `show_names` is on. If the stored name is no longer in the list of people, the person with the same relation is used. They must never appear in code, tests, or documents.
 - **Before** is the 24 complete months before the month of the date. **After** is every complete month since. The month itself is left out.
 - Living cost leaves out loan EMIs, savings, the case, and one-time purchases, which are shown apart. EMIs are shown apart, because a loan is a decision of its own.
 - "Clearly higher" needs a rank test (p < 0.05) and a rise beyond 5% inflation a year. If one payment makes up more than 40% of the amount after, it is "Mostly one payment".
@@ -173,7 +176,7 @@ flowchart LR
 
 ## Investment Review
 - Returns are money-weighted (XIRR). Without a value for today, something that is still held has no return. "At least" means that more came back than went in while a part may still be held.
-- The value of land with a loan is entered as the full price; the app takes off what is still owed. Its return also counts the money received from the lender and every EMI paid. Without this, the return of land bought on a loan looks far too high.
+- The value of land with a loan is entered as the full price, and what is still owed is shown beside it. Its return compares the price paid, including the bank's part, with that value. Interest is a cost of the loan and is not in the return.
 - A return above 40% a year is marked for checking and left out of the total, because a payment is probably missing.
 - **Paid, not received:** names in `undelivered` (a tick in Settings) are money at risk, not land. They come first in the findings and the plan until the tick is removed.
 - Advice must follow the data: a step or finding appears only while its condition is true. Add a test with changed data for every new one.
