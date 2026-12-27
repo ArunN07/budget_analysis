@@ -5,11 +5,12 @@ Amounts come from the goal plan and the ledger, never from fixed text, so they c
 """
 
 from app.solutions.future import FutureSolutions
+from app.solutions.lab import LabSolutions
 from app.solutions.life import LifeSolutions
 from app.solutions.money import MoneySolutions
 
 
-class Solutions(MoneySolutions, FutureSolutions, LifeSolutions):
+class Solutions(MoneySolutions, FutureSolutions, LifeSolutions, LabSolutions):
     """Everything together; mixed into _PanelNotes."""
 
 

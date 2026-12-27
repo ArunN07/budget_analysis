@@ -578,6 +578,7 @@ const TAB_RENDERERS = {
   insights: () => renderInsights(),
   gallery: () => renderGallery(),
   setup: () => window.renderSetupTab(),
+  mlab: () => window.renderMlLabTab(),
   economics: () => window.renderEconomicsTab(),
   loans: () => window.renderLoansTab?.(),
   proscons: () => window.renderProsConsTab?.(),

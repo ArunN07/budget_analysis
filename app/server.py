@@ -40,6 +40,7 @@ from app.family_insights import build_family_care_report, build_utilization_and_
 from app.forecasting import build_forecast, simulate
 from app.goal import build_goal, build_goal_payees
 from app.investing import build_investing
+from app.ml_lab import build_ml_lab
 from app.ml_engine import (
     build_behavioral_intelligence,
     build_credit_card_health,
@@ -523,6 +524,11 @@ def api_investing() -> dict[str, Any]:
 @app.get("/api/economics")
 def api_economics() -> dict[str, Any]:
     return build_economics(engine)
+
+
+@app.get("/api/ml-lab")
+def api_ml_lab() -> dict[str, Any]:
+    return build_ml_lab(engine)
 
 
 @app.get("/api/economics/movers")

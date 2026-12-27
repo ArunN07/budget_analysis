@@ -1,6 +1,10 @@
 /* Panel exports. PDF and PNG are A4 landscape pages drawn by the report engine (print_layout.js); CSV, Excel, and SVG are made here. */
 (() => {
-  const slugify = (s) => String(s || "panel").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 48) || "panel";
+  /** File name of a panel. The name of a part, such as "(Table 1)", is shortened on its own, or every part of a card with a long title gets the same name. */
+  const slugify = (s) => {
+    const [, title, caption, number] = String(s || "").match(/^(.*?)(?: — ([^—]*)| \(((?:Table|Chart) \d+)\))?$/s);
+    return [title, caption || number].map((t) => (t || "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_/, "").slice(0, 48).replace(/_$/, "")).filter(Boolean).join("_") || "panel";
+  };
   const paperText = (t) => t.replace(/\s*[([—–·]\s*click\b.*$/i, "").trim(); // "Click…" means nothing outside the app.
   const todayStr = () => new Date().toISOString().slice(0, 10);
 

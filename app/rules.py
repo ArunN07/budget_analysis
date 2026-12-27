@@ -50,6 +50,7 @@ RULES: tuple[Rule, ...] = (
     Rule("spread_pct", ADVICE, "No kind of investment should hold more than", 40, 10, 100, 5, "%"),
     Rule("benchmark_pct", ASSUME, "What a plain bank deposit pays a year", 7, 0, 30, 0.25, "%"),
     Rule("loan_rate_pct", ASSUME, "Interest of a loan whose rate is unknown", 12, 0, 60, 0.25, "%"),
+    Rule("short_month_cost", ASSUME, "A month without money for your needs is as bad as this many months without wants", 6, 1, 60, 1, "months", "Used by the reinforcement learning panel of the ML Lab. A higher number makes it more careful."),
     Rule("past_price_pct", ASSUME, "Price rise a year when two periods are compared", 5, 0, 30, 0.5, "%", "Used on Life Since the Separation. The goal has its own price rise."),
     *(Rule(f"cut_{g}_{end}".replace(" ", "_").lower(), CUT, f"{g}: {'at least' if i == 0 else 'at most'}", span[i], 0, 100, 5, "%") for g, span in CUT_GROUPS.items() for i, end in enumerate(("low", "high"))),
     *(Rule(f"kind_{k}".replace(" ", "_").lower(), KIND, k, words) for k, words in KIND_WORDS.items()),

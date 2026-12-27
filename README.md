@@ -17,7 +17,7 @@ flowchart LR
     SRC --> ENG[BudgetEngine + FinanceProfile<br/>Pure Python Stdlib]
     ENG --> ML[ML & CFP Advisory<br/>Forecasts · Clusters · Early warnings · Values]
     ML --> API[FastAPI Server<br/>127.0.0.1:8050]
-    API --> UI[18-Page D3.js v7 SPA + Setup<br/>Light/Dark Theme · Docked Sidebar]
+    API --> UI[19-Page D3.js v7 SPA + Setup<br/>Light/Dark Theme · Docked Sidebar]
     API --> PDF[Headless Chrome/Edge<br/>Theme-Aware Vector PDF]
 ```
 
@@ -49,7 +49,7 @@ flowchart LR
    - Say what your categories mean (transfer, personal loan, bank loan, income) and which group they belong to, name your people, set account balances, and hide pages you do not need. No code or JSON editing.
    - Every data set keeps its own settings. BudgetPulse stays as it is, with its live sync, and is one source among others.
    - Samples are in [`examples/`](examples/). See the [guide](docs/GENERIC_CSV_GUIDE.md).
-3. **18 Interactive D3.js v7 Dashboard Tabs + Light/Dark Theme (`budget-app` / `run_app.ps1` / `run_app.bat`)**
+3. **19 Interactive D3.js v7 Dashboard Tabs + Light/Dark Theme (`budget-app` / `run_app.ps1` / `run_app.bat`)**
    - **Overview & Cash Flow:** Expense & Income Donut/Bar charts, Monthly Cash Flow & Running Net Worth, Yearly Income/Expense/Savings Rate Combo, Monthly Surplus/Deficit Streak, and Cash Flow Sankey.
    - **Category Drilldown (D3):** Full 4-level **`Category → Description → Payee → Note`** drilldown across **Donut, Pie, Bar, Treemap, Sunburst, Circle Pack, and Icicle** + Top 6 Categories Multi-Year Trends.
    - **Needs · Wants · Luxury · Savings:** 4-pillar segregation (`LIC Premium` in Savings), Donut, 50/20/10/20 Benchmark Bars, Multi-Year Stacked Bars, **Week-of-Month Payday Utilization Stacked Bar**, **24-Month 100% Income Allocation Split**, and filterable Category Table.
@@ -60,6 +60,7 @@ flowchart LR
    - **EQ, Values & Purpose:** A reflection on what your money stands for, five measured money skills with evidence, Values Constellation, 100 Tiles of Your Income, Life Chapters River, Life Spiral, and value rhythm. Choose your three values to compare them with your spending.
    - **Goal Planner:** enter any target, number of years, return, raises, and price rise. It finds which categories to cut and by how much, protects what your own history says cannot be cut, counts loans that end, shows other ways to the same goal, and puts a matching solution on every other page.
    - **Economist's View:** trend, season, and surprise in your cost of living; six vital ratios with healthy ranges; a money cycle clock; your own price index; raises after prices; what moved your spending (more often or more each time, down to the payee); where extra income goes; reaction of each category to income; memory of spending; payment-size ridgeline; and a stress test. Every answer says how sure it is.
+   - **ML Lab: 20 Methods:** linear and logistic regression, k-nearest neighbours, decision tree, random forest, boosting, support vector machine, neural network, LSTM, attention, hidden Markov model, PCA, reinforcement learning, and how learning and testing work, all in plain Python on your own ledger. Nine of them compete to predict a costly month on months they have not seen, and the page says plainly when none of them beats chance.
    - **Loans:** Loan Tracker (enter tenure, first EMI, and interest once in Settings; it shows EMIs paid and to go, balance, and interest still to come), EMI Countdown and Lending Tide (how likely lent money is to come back). Where Your EMIs Go shows how much paid off each loan and how much was interest.
    - **Explanation under every panel:** an adviser's note for the current filters (insight, figures, next step) and a guide (what it shows, how to read it, why it matters).
    - **Self-Improvement & Job Uncertainty Shield:** Personalized 30d/90d/12m roadmap, **Layoff Survival Runway (3M/6M/12M)**, **Pay-Yourself-First Monthly Salary Blueprint**, and **24-Month +2%/Quarter Savings Step-Up Curve**.
@@ -69,7 +70,7 @@ flowchart LR
    - **Insights & Accounts:** Borrower **Debt Return Loyalty** (All-Time), Money Leaks, Luxury Audit, Pareto 80/20 Curve, Transaction Size Histogram, Assets vs. Debt Area, **D3 Net Worth Waterfall + Live Active Accounts Table**, and Full Account Reconciliation.
    - **D3 Gallery Insights:** Streamgraph, 12-Month Polar Seasonality Radar, Prior-12M → Recent-12M Slopegraph, 365-Day Calendar Grid, Account Transfer Chord Diagram, Avg vs. Peak Dumbbell, 100% Normalized Share-of-Wallet, and Yearly Box Plots.
 4. **1-Click Theme-Aware A4 Landscape PDF & Per-Panel Exports (`GET /api/export-pdf`, `POST /api/export-panel-pdf`, `panel_export.js`)**
-   - **Full Report PDF:** All 18 pages on A4 landscape pages, with whole panels, a contents list, and page numbers, in dark or light.
+   - **Full Report PDF:** All 19 pages on A4 landscape pages, with whole panels, a contents list, and page numbers, in dark or light.
    - **Export Page (top bar):** The page you are viewing as an A4 PDF or as one PNG image, with your current filters, drilldown level, and in-page choices.
    - **Per-Panel `↓ Export` Menu (every card):** Export any panel as an **A4 landscape PDF or PNG** with its chart and explanations, or as **SVG**. Export any table with all rows as **CSV**, **formatted Excel** (coloured header, borders, filters; also opens in Numbers), or **PDF**. The **Key Figures** at the top of a page are exported together.
 

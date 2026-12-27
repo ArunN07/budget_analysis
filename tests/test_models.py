@@ -19,6 +19,7 @@ from app import server
 from app.advisor import _PanelNotes, build_advisor_plan, build_gap_bridge, build_panel_notes
 from app.clustering import best_clusters, build_payee_segments
 from app.forecasting import build_forecast, fit_series, simulate
+from app.ml_lab import build_ml_lab
 from app.png import _chunk, trim_bottom
 from app.predictive import (
     build_bill_calendar,
@@ -40,7 +41,7 @@ TODAY = date(2026, 7, 10)
 BUILDERS = [
     build_forecast, build_month_landing, build_bill_calendar, build_unusual_payments, build_spending_eras, build_lending_outlook, build_month_risk, build_emi_outlook,
     build_sinking_fund, build_payee_segments, build_values, build_life_spiral, build_life_chapters, build_money_eq, build_purpose, build_hundred, build_family_outlook,
-    build_advisor_plan, build_gap_bridge,
+    build_advisor_plan, build_gap_bridge, build_ml_lab,
 ]
 
 
@@ -198,6 +199,20 @@ class AdvisorTests(unittest.TestCase):
                 self.assertTrue(any(hasattr(_PanelNotes, f"n_{i.replace('-', '_')}") for i in ids))
         self.assertLessEqual(set(guide), server.ELEMENT_IDS)
 
+    def test_charts_and_tables_are_not_grid_cells_themselves(self):
+        """panel_export.js puts a button before each one. Directly in a .grid-2, that button takes a column of its own."""
+        page = (Path(server.__file__).parent / "static" / "index.html").read_text(encoding="utf-8")
+        parents, bad = [], []
+        for close, attrs in re.findall(r"<(/?)div\b([^>]*)>", page):
+            if close:
+                parents.pop()
+                continue
+            names = set((re.search(r'class="([^"]*)"', attrs) or ["", ""])[1].split())
+            if parents and "grid-2" in parents[-1] and names & {"table-wrap", "chart-box"}:
+                bad.append(attrs)
+            parents.append(names)
+        self.assertEqual((parents, bad), ([], []))
+
     def test_all_models_accept_tiny_and_empty_ledgers(self):
         tiny = [("2026-06-01", "Bank", "Salary", "Pay", 1000, "Employer"), ("2026-06-02", "Bank", "Food", "Lunch", -40, "Cafe")]
         for rows in ([], tiny, household(1)):
@@ -266,7 +281,7 @@ class ExportTests(unittest.TestCase):
         self.assertIn(b"default-src 'none'", body)
 
     def test_page_export_checks_the_page_and_passes_the_view_on(self):
-        self.assertEqual(len(server.TABS), 18)
+        self.assertEqual(len(server.TABS), 19)
         self.assertEqual(call("GET", "/api/export-page-png")[0], 400)
         for path in ("export-page-png", "export-pdf"):
             for query in ("tab=../../x", "tab=eq&panel=nope", "panel=chart-cashflow"):

@@ -18,7 +18,8 @@ from app import analytics
 from app.people import plan_of
 from app.analytics import BudgetEngine, Transaction
 from app.loans import loan_status, split_emis
-from app.forecasting import cap_spikes, monthly_components, quantile, solve
+from app.forecasting import cap_spikes, monthly_components, quantile
+from app.learners import auc, dot, logit_fit, sigmoid
 from app.profile import FinanceProfile, matches_any
 from app.recurring import ONE_TIME, build_one_time
 
@@ -467,43 +468,19 @@ def _lending_outlook(engine: BudgetEngine) -> dict[str, Any]:
 
 
 # ---------- 6. Is a high-spend month coming? (logistic regression) ----------
-def _logit_fit(rows: list[list[float]], y: list[int], lam: float = 2.0) -> list[float]:
-    k = len(rows[0])
-    w = [0.0] * k
-    for _ in range(8):
-        hess = [[lam if i == j and i else 1e-6 if i == j else 0.0 for j in range(k)] for i in range(k)]
-        grad = [-lam * w[i] if i else 0.0 for i in range(k)]
-        for r, t in zip(rows, y):
-            p = 1 / (1 + math.exp(-max(-30, min(30, sum(a * b for a, b in zip(w, r))))))
-            q = p * (1 - p)
-            for i in range(k):
-                grad[i] += (t - p) * r[i]
-                for j in range(k):
-                    hess[i][j] += q * r[i] * r[j]
-        step = solve(hess, grad)
-        w = [a + b for a, b in zip(w, step)]
-        if max(map(abs, step)) < 1e-6:
-            break
-    return w
+FIRST_TEST = 48  # Months of history before the first test.
+COSTLY = 1.2  # A costly month is this many times the usual month of the year before.
 
 
-def _auc(scores: list[float], y: list[int]) -> float:
-    pos = [s for s, t in zip(scores, y) if t]
-    neg = [s for s, t in zip(scores, y) if not t]
-    if not pos or not neg:
-        return 0.5
-    return sum((p > n) + 0.5 * (p == n) for p in pos for n in neg) / (len(pos) * len(neg))
+def month_risk_data(engine: BudgetEngine) -> dict[str, Any] | None:
+    return engine.memo("month_risk_data", lambda: _month_risk_data(engine))
 
 
-def build_month_risk(engine: BudgetEngine) -> dict[str, Any]:
-    return engine.memo("month_risk", lambda: _month_risk(engine))
-
-
-def _month_risk(engine: BudgetEngine) -> dict[str, Any]:
-    """Chance that next month's living cost is 20%+ above the usual level, tested walk-forward."""
+def _month_risk_data(engine: BudgetEngine) -> dict[str, Any] | None:
+    """The question, what is known before each month, and the walk-forward answers of the logistic model. The ML Lab uses the same."""
     yms, data = monthly_components(engine, None, True, True)
     if len(yms) < 60:
-        return {"available": False}
+        return None
     living = [e - s for e, s in zip(data["expense"], data["Savings moves"])]
     n = len(living)
 
@@ -512,26 +489,38 @@ def _month_risk(engine: BudgetEngine) -> dict[str, Any]:
         month = (int(yms[0][5:]) - 1 + i) % 12
         a = 2 * math.pi * month / 12
         clip = lambda v: max(-1.5, min(1.5, v - 1))  # noqa: E731
-        return [1.0, clip(living[i - 1] / base), clip(statistics.fmean(living[i - 3:i]) / base), clip(living[i - 12] / base), math.sin(a), math.cos(a)]
+        return [1.0, clip(living[i - 1] / base), clip(statistics.fmean(living[i - 3:i]) / base), clip(living[i - 12] / base), round(math.sin(a), 6), round(math.cos(a), 6)]  # Rounded, or trees would tell September from November by the last digit.
 
     idx = list(range(12, n))
     xs = {i: features(i) for i in [*idx, n]}
-    ys = {i: int(living[i] > 1.2 * (statistics.median(living[i - 12:i]) or 1.0)) for i in idx}
+    ys = {i: int(living[i] > COSTLY * (statistics.median(living[i - 12:i]) or 1.0)) for i in idx}
     preds, truth, base_preds, w = [], [], [], None
-    for step, i in enumerate(range(48, n)):
+    for step, i in enumerate(range(FIRST_TEST, n)):
         past = [j for j in idx if j < i]
         if w is None or step % 3 == 0:
-            w = _logit_fit([xs[j] for j in past], [ys[j] for j in past])
-        preds.append(1 / (1 + math.exp(-sum(a * b for a, b in zip(w, xs[i])))))
+            w = logit_fit([xs[j] for j in past], [ys[j] for j in past])
+        preds.append(sigmoid(dot(w, xs[i])))
         base_preds.append(statistics.fmean(ys[j] for j in past))
         truth.append(ys[i])
+    w = logit_fit([xs[j] for j in idx], [ys[j] for j in idx])
+    return {"yms": yms, "living": living, "idx": idx, "xs": xs, "ys": ys, "preds": preds, "base_preds": base_preds, "truth": truth, "w": w, "chance": sigmoid(dot(w, xs[n]))}
+
+
+def build_month_risk(engine: BudgetEngine) -> dict[str, Any]:
+    return engine.memo("month_risk", lambda: _month_risk(engine))
+
+
+def _month_risk(engine: BudgetEngine) -> dict[str, Any]:
+    """Chance that next month's living cost is 20%+ above the usual level, tested walk-forward."""
+    d = month_risk_data(engine)
+    if d is None:
+        return {"available": False}
+    yms, living, idx, ys, preds, base_preds, truth, model_p = (d[k] for k in ("yms", "living", "idx", "ys", "preds", "base_preds", "truth", "chance"))
     brier = statistics.fmean((p - t) ** 2 for p, t in zip(preds, truth))
     base_brier = statistics.fmean((p - t) ** 2 for p, t in zip(base_preds, truth))
-    auc = _auc(preds, truth)
+    score = auc(preds, truth)
     skill = (1 - brier / base_brier) * 100 if base_brier else 0.0
-    useful = auc >= 0.6 and skill > 0
-    w = _logit_fit([xs[j] for j in idx], [ys[j] for j in idx])
-    model_p = 1 / (1 + math.exp(-sum(a * b for a, b in zip(w, xs[n]))))
+    useful = score >= 0.6 and skill > 0
     base_rate = statistics.fmean(ys[i] for i in idx[-36:])
     by_month: dict[int, list[int]] = defaultdict(list)
     for i in idx:
@@ -539,8 +528,8 @@ def _month_risk(engine: BudgetEngine) -> dict[str, Any]:
     return {
         "available": True, "month": f"{int(yms[-1][:4]) + int(yms[-1][5:]) // 12:04d}-{int(yms[-1][5:]) % 12 + 1:02d}",
         "probability_pct": round((model_p if useful else base_rate) * 100, 1), "source": "model" if useful else "history",
-        "base_rate_pct": round(base_rate * 100, 1), "auc": round(auc, 2), "brier_skill_pct": round(skill, 1), "useful": useful, "tested_months": len(truth),
-        "threshold": round(1.2 * statistics.median(living[-12:]), 2),
+        "base_rate_pct": round(base_rate * 100, 1), "auc": round(score, 2), "brier_skill_pct": round(skill, 1), "useful": useful, "tested_months": len(truth),
+        "threshold": round(COSTLY * statistics.median(living[-12:]), 2),
         "by_calendar_month": [{"month": m, "label": calendar.month_abbr[m], "rate_pct": round(statistics.fmean(by_month[m]) * 100, 1), "years": len(by_month[m])} for m in range(1, 13) if by_month[m]],
     }
 
