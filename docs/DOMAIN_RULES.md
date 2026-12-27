@@ -153,6 +153,14 @@ flowchart LR
 - Always show what happens with a lower return and with smaller raises. Say no when the answer is no, and show what else could give way.
 - **Solutions on other pages** (`_pages()`) come from the same plan. Add a sentence only with a condition, never name quiet topics, and show nothing while no goal is saved.
 
+## ML Lab
+- **One question for nine methods:** will next month's living cost be 20% above the middle month of the year before? The question, the facts, and the logistic model come from `month_risk_data()`, so the Month Clock and the lab always agree. The only chance to plan with is the one of `build_month_risk()`.
+- **Fair test:** every method learns only from months before the ones it predicts, and learns again every 12 months (the logistic model every 3). Scaling uses the known months only.
+- **Beats chance:** the best of nine may be lucky. The limit is what the best of nine reaches in 95% of cases when the same months are shifted in time, and the error must be smaller than with the plain share of costly months. The logistic model was chosen before the contest and only has to pass the test of the Month Clock.
+- **No skill is a result:** then every note says so and leads to a cushion, not to a prediction.
+- **Phases** (hidden Markov model) count only if they explain the months better than the same months in random order. **PCA** counts only above what random order reaches.
+- **Reinforcement learning:** what is owed stays owed. How bad a month without money is, is the rule `short_month_cost` in Settings. The learned rule is compared with an exact calculation.
+
 ## Economist's View
 - Complete months only, without transfers and personal loans, and without the top-bar filters. Each block says what is missing when the history is too short.
 - **Say how sure it is.** Results are Clear, Likely, or Not clear. A result inside its own range of error is reported as no change. Never turn an unclear result into advice.

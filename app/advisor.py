@@ -20,6 +20,7 @@ from app.forecasting import build_forecast
 from app.economics import EconomicsNotes
 from app.goal import GoalNotes
 from app.investing import InvestingNotes
+from app.ml_lab import LabNotes
 from app.ml_engine import build_behavioral_intelligence, build_credit_card_health, run_ml_analysis
 from app.panel_details import MONTHS, PanelDetails
 from app.predictive import (
@@ -200,7 +201,7 @@ def build_panel_notes(engine: BudgetEngine, year: int | None, month: int | None,
     return engine.memo(("notes", year, month, acc, exclude_transfers, exclude_loans, only, str(engine.profile.goal), str(engine.profile.cut_limits)), lambda: _PanelNotes(engine, year, month, acc, exclude_transfers, exclude_loans).build(only))
 
 
-class _PanelNotes(PanelDetails, SeparationNotes, InvestingNotes, EconomicsNotes, GoalNotes, Solutions):
+class _PanelNotes(PanelDetails, SeparationNotes, InvestingNotes, EconomicsNotes, GoalNotes, LabNotes, Solutions):
     def __init__(self, engine: BudgetEngine, year: int | None, month: int | None, account: str | None, exclude_transfers: bool, exclude_loans: bool) -> None:
         self.e = engine
         self.fm = engine.profile.format_money

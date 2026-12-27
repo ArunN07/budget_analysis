@@ -529,6 +529,11 @@ body.printing-all-pages .print-section-title {
 select option { background: var(--card); color: var(--text); }
 .purpose-picker input[type="checkbox"] { width: auto; min-width: 0; padding: 0; margin-right: 4px; vertical-align: middle; }
 
+/* ML Lab */
+.lab-verdict { white-space: nowrap; font-weight: 600; color: var(--muted); }
+.lab-verdict.yes { color: var(--green); }
+.lab-verdict.no { color: #f59e0b; }
+
 /* Economist's View */
 .eco-answers { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(345px, 100%), 1fr)); gap: 12px; }
 .eco-answer { padding: 12px 14px; border: 1px solid var(--border); border-left: 4px solid var(--border); border-radius: 10px; background: var(--bg-elev); }

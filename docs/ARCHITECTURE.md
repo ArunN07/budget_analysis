@@ -24,7 +24,7 @@ flowchart TB
     end
 
     subgraph Frontend["Presentation & Export Layer"]
-        SPA["18-Page D3.js v7 SPA (Offline Vendor D3)<br/>Docked Sidebar · Scope Badges · Panel Guides"]
+        SPA["19-Page D3.js v7 SPA (Offline Vendor D3)<br/>Docked Sidebar · Scope Badges · Panel Guides"]
         PDF["Headless Chrome / Edge (--user-data-dir)<br/>Paginated A4 Landscape Report"]
     end
 
@@ -134,6 +134,7 @@ sequenceDiagram
 | `app/setup_api.py` | Settings page: sources, uploads, categories, and accounts |
 | `app/loans.py` | Where a loan stands: EMIs paid and left, balance, rate, and end, and the split of EMIs into loan and interest, from the entered terms and the ledger |
 | `app/goal.py` | Goal planner: what can be cut, the month-by-month calculation, the search for the smallest cut, steps, and the solution for every page |
+| `app/ml_lab.py`, `app/learners.py` | ML Lab: the contest, one part per panel, and the notes. The learning methods themselves are in `learners.py` and know nothing about money |
 | `app/economics.py`, `app/stats.py` | Economist's View (models, reading, notes) and its small statistics toolbox |
 | `app/analytics.py` | `BudgetEngine`: CSV loader, profile-driven classification & dynamic account synthesis, global filter engine, 4-level drilldown tree, 4-pillar buckets, daily/heatmap/D3 gallery data |
 | `app/forecasting.py` | Eight competing forecasts, rolling back-tests, blending, and Monte Carlo from real forecast errors. Every panel uses this one forecast |
@@ -144,7 +145,7 @@ sequenceDiagram
 | `app/investing.py` | Investment review: returns (XIRR), habits, mistakes, repair plan, and the notes of that page |
 | `app/purpose.py` | Values, life chapters and spiral, money EQ, purpose reflection, family outlook |
 | `app/advisor.py` | A note for every panel, the ranked plan, and the gap bridge |
-| `app/solutions/` | The problem, the solution, and its effect for every panel, with amounts from the goal plan: `base.py` (shared tools), `money.py`, `future.py`, `life.py` |
+| `app/solutions/` | The problem, the solution, and its effect for every panel, with amounts from the goal plan: `base.py` (shared tools), `money.py`, `future.py`, `life.py`, `lab.py` |
 | `app/panel_details.py` | The figures behind each note ("In detail") |
 | `app/xlsx.py` | Small `.xlsx` writer for formatted tables |
 | `app/png.py` | Trims the empty space below page screenshots |
@@ -153,7 +154,7 @@ sequenceDiagram
 | `app/family_insights.py` | Verifiable Family Care & Support Evidence (people from the settings), Week-of-Month & 24M Income Utilization Patterns, and Job Uncertainty Savings Shield |
 | `app/server.py` | FastAPI app (`budget-app`), REST endpoints, live `/api/sync`, `/api/profile`, and theme-aware headless Chrome/Edge `/api/export-pdf` |
 | `app/static/vendor/` | Offline-bundled `d3.v7.min.js` and `d3-sankey.min.js` (zero external CDN dependencies) |
-| `app/static/index.html` | 18 pages plus Settings with Light/Dark theme switch, docked collapsible left sidebar, top-right `⚙` action menu, and slide-over Transaction Ledger drawer |
+| `app/static/index.html` | 19 pages plus Settings with Light/Dark theme switch, docked collapsible left sidebar, top-right `⚙` action menu, and slide-over Transaction Ledger drawer |
 | `app/static/styles.css` | Obsidian Dark & Crisp Light themes (CSS variables + Light SVG contrast remapping) |
 | `app/static/print_report.css`, `print_screen.css` | Full report sheets, and Ctrl+P / Cmd+P of the current tab |
 | `app/static/app.js` | Core state, theme persistence, dynamic currency formatting, filter sync, drawer, PDF trigger, and D3 renderers for Tabs 1–6 & Gallery |
@@ -169,6 +170,7 @@ sequenceDiagram
 | `app/static/page_export.js` | `Export Page`: the current tab as PDF or PNG |
 | `app/static/loan_terms.js` | The Loan Tracker and the split of EMIs into loan and interest |
 | `app/static/goal_tab.js` | Goal Planner, its form in Settings, and the goal strip on every other page |
+| `app/static/ml_lab_tab.js` | ML Lab: 20 charts and the list of methods |
 | `app/static/economics_tab.js` | Economist's View, with the category-to-payee drilldown |
 | `app/static/settings_tab.js` | Settings page: menu, saving in place, and the parts for loans, investments, payments, rules, and people |
 | `app/static/setup_tab.js` | Settings page: sources, column mapping with live preview, categories, and accounts |

@@ -450,6 +450,7 @@ class _Planner:
         say("cfp", True, f"The first {fm(self.living)} of the savings is your emergency money for one month. Only what comes after it may take risk.")
         say("predict", bool(cuts), f"A month that lands above {fm(d['living'] - d['saved'])} without EMIs and policies puts the goal back.")
         say("forecast", True, f"The forecast shows your habits of today. The goal needs {fm(d['saved'])} a month less than that." if d["saved"] >= 1 else "Your habits of today are enough for the goal.")
+        say("mlab", d["saved"] >= 1, f"No method can move a costly month away. A lower base can: {fm(d['saved'])} a month less makes every month cheaper, the costly ones too.")
         say("economics", d["income_now"] > 0, f"The goal needs {max(0, d['flow_plan']) / d['income_now'] * 100:.0f}% of your income saved from the start; today it is {d['flow_now'] / d['income_now'] * 100:.0f}%.")
         ends = sorted((x for x in d["loans"] if x["end"]), key=lambda x: x["end"])
         say("loans", bool(ends), "; ".join(f"{x['loan']} ends around {month_label(x['end'])} and adds {fm(x['emi'])} a month" for x in ends) + "." if ends else "")

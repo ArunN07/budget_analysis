@@ -121,6 +121,7 @@
       <button class="tab" data-tab="cfp">CFP Wealth Advisory</button>
       <button class="tab" data-tab="predict">Predictions &amp; Early Warnings</button>
       <button class="tab" data-tab="forecast">ML, Forecast &amp; Diagnostics</button>
+      <button class="tab" data-tab="mlab">ML Lab: 20 Methods</button>
       <button class="tab" data-tab="economics">Economist's View</button>
       <button class="tab" data-tab="loans">Loan Analytics (ML)</button>
       <button class="tab" data-tab="proscons">Category Pros &amp; Cons</button>
@@ -531,19 +532,21 @@
         <div id="cc-kpis" class="kpi-grid" style="margin-bottom:14px;"></div>
         <div id="cc-flags" style="margin-bottom:14px;"></div>
         <div class="grid-2">
-          <div class="table-wrap" style="max-height:310px;">
-            <table id="table-cc-cards">
-              <thead>
-                <tr>
-                  <th>Credit Card</th>
-                  <th class="num">Current Debt</th>
-                  <th class="num">Peak Debt</th>
-                  <th class="num">12M Spend</th>
-                  <th class="num">Repaid</th>
-                </tr>
-              </thead>
-              <tbody></tbody>
-            </table>
+          <div>
+            <div class="table-wrap" style="max-height:310px;">
+              <table id="table-cc-cards">
+                <thead>
+                  <tr>
+                    <th>Credit Card</th>
+                    <th class="num">Current Debt</th>
+                    <th class="num">Peak Debt</th>
+                    <th class="num">12M Spend</th>
+                    <th class="num">Repaid</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
           </div>
           <div>
             <div class="card-hint" style="margin-bottom:6px;">Top 12M Credit Card Spend Categories (click any bar to drill down)</div>
@@ -1259,6 +1262,44 @@
       </div>
     </section>
 
+    <section id="tab-mlab" class="tab-panel">
+      <h2 class="print-section-title">ML Lab: 20 Methods</h2>
+      <div class="card kpi-card"><div class="card-header"><h2 class="card-title">Key Figures: ML Lab</h2></div><div id="lab-kpis" class="kpi-grid"></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Twenty Methods and What They Say About Your Money</h2><span class="card-hint">Click a row to go to its panel</span></div><div class="table-wrap"><table id="table-lab-map"><thead><tr><th class="num">No.</th><th>Method</th><th>The Idea</th><th>What It Finds in Your Ledger</th><th>Verdict</th></tr></thead><tbody></tbody></table></div></div>
+      <div class="grid-2">
+        <div class="card"><div class="card-header"><h2 class="card-title">Contest: Who Can Predict a Costly Month?</h2><span class="card-hint">Nine methods, the same facts, only unseen months</span></div><div id="chart-lab-contest" class="chart-box"></div></div>
+        <div class="card"><div class="card-header"><h2 class="card-title">ROC Curve: Hits Against False Alarms</h2><span class="card-hint">The further above the dashed line, the better</span></div><div id="chart-lab-roc" class="chart-box"></div></div>
+      </div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Walk-Forward Test: Learned Before, Tested After</h2><span class="card-hint">One row per year · click a month to see its payments</span></div><div id="chart-lab-folds" class="chart-box"></div></div>
+      <div class="grid-2">
+        <div class="card"><div class="card-header"><h2 class="card-title">Logistic Regression: From Facts to a Chance</h2><span class="card-hint">Each dot is a month · click it to see its payments</span></div><div id="chart-lab-logistic" class="chart-box"></div></div>
+        <div class="card"><div class="card-header"><h2 class="card-title">Feature Importance: Which Fact Helps?</h2><span class="card-hint">Each fact is mixed up in turn, to see what gets lost</span></div><div id="chart-lab-importance" class="chart-box"></div></div>
+      </div>
+      <div class="grid-2">
+        <div class="card"><div class="card-header"><h2 class="card-title">K-Nearest Neighbours: Months Like the Next One</h2><span class="card-hint">The closer to the centre, the more alike</span></div><div id="chart-lab-neighbours" class="chart-box"></div></div>
+        <div class="card"><div class="card-header"><h2 class="card-title">Support Vector Machine: The Widest Gap</h2><span class="card-hint">Two facts only, so that the line can be drawn</span></div><div id="chart-lab-svm" class="chart-box"></div></div>
+      </div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Decision Tree: Three Questions to an Answer</h2><span class="card-hint">The thick line is the way of the coming month</span></div><div id="chart-lab-tree" class="chart-box"></div></div>
+      <div class="grid-2">
+        <div class="card"><div class="card-header"><h2 class="card-title">Random Forest: 60 Trees Vote</h2><span class="card-hint">Each tree knows other months and asks other questions</span></div><div id="chart-lab-forest" class="chart-box"></div></div>
+        <div class="card"><div class="card-header"><h2 class="card-title">Gradient Boosting: Small Repairs Add Up</h2><span class="card-hint">The chance for next month after every round</span></div><div id="chart-lab-boosting" class="chart-box"></div></div>
+      </div>
+      <div class="grid-2">
+        <div class="card"><div class="card-header"><h2 class="card-title">Neural Network: Layers of Small Sums</h2><span class="card-hint">The numbers show how active each unit is for next month</span></div><div id="chart-lab-network" class="chart-box"></div></div>
+        <div class="card"><div class="card-header"><h2 class="card-title">PCA: Categories That Move Together</h2><span class="card-hint">Arrows in the same direction rise together · click a category</span></div><div id="chart-lab-pca" class="chart-box"></div></div>
+      </div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Attention: Which Past Months Matter Now?</h2><span class="card-hint">Click a month to see its payments</span></div><div id="chart-lab-attention" class="chart-box"></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">LSTM: A Network With a Memory</h2><span class="card-hint">What it keeps, stores, and shows in every month</span></div><div id="chart-lab-lstm" class="chart-box"></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Linear Regression: Where Your Cost of Living Is Heading</h2><span class="card-hint">Last 36 months · click a month to see its payments</span></div><div id="chart-lab-line" class="chart-box"></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Hidden Markov Model: Calm and Costly Phases</h2><span class="card-hint">Cost against the year before · click a month to see its payments</span></div><div id="chart-lab-states" class="chart-box"></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Reinforcement Learning: When Should Wants Wait?</h2><span class="card-hint">A rule learned by trying it on your own months</span></div><div id="chart-lab-policy" class="chart-box"></div></div>
+      <div class="grid-2">
+        <div class="card"><div class="card-header"><h2 class="card-title">Gradient Descent: Walking Down to the Lowest Error</h2><span class="card-hint">How a model finds its weights</span></div><div id="chart-lab-descent" class="chart-box"></div></div>
+        <div class="card"><div class="card-header"><h2 class="card-title">Regularisation: Putting a Brake on Weights</h2><span class="card-hint">A stronger brake makes the model more careful</span></div><div id="chart-lab-shrink" class="chart-box"></div></div>
+      </div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Bias and Variance: Too Simple or Too Clever</h2><span class="card-hint">The same tree with more and more questions</span></div><div id="chart-lab-balance" class="chart-box"></div></div>
+    </section>
+
     <section id="tab-economics" class="tab-panel">
       <h2 class="print-section-title">Economist's View</h2>
       <div class="card kpi-card"><div class="card-header"><h2 class="card-title">Key Figures: Economist's View</h2></div><div id="eco-kpis" class="kpi-grid"></div></div>
@@ -1564,6 +1605,7 @@
 <script src="/static/separation_tab.js?v=20270201"></script>
 <script src="/static/investing_tab.js?v=20270201"></script>
   <script src="/static/economics_tab.js?v=20270201"></script>
+  <script src="/static/ml_lab_tab.js?v=20270201"></script>
   <script src="/static/loan_terms.js?v=20270201"></script>
   <script src="/static/goal_tab.js?v=20270201"></script>
   <script src="/static/advisor_notes.js?v=20270201"></script>
