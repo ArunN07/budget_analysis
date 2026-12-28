@@ -256,7 +256,7 @@ function renderUnusualTable(u) {
 
 /* ---------- Loans tab: EMIs and money lent ---------- */
 window.renderLoanOutlook = async function renderLoanOutlook() {
-  const { lending, emi } = await apiGet("/api/lending-emi");
+  const { lending, emi, owed } = await apiGet("/api/lending-emi");
   const body = document.querySelector("#table-emi tbody");
   const ends = (e) => (!e.latest_end ? "Not known" : e.earliest_end === e.latest_end ? MONTH_LABEL(e.latest_end) : `${MONTH_LABEL(e.earliest_end)} – ${MONTH_LABEL(e.latest_end)}`);
   const rows = emi.available ? [...emi.active.map((e) => ({ ...e, state: "Active", end: ends(e) })), ...emi.finished.map((e) => ({ ...e, state: "Finished", end: MONTH_LABEL(e.last.slice(0, 7)), basis: "This EMI has ended." }))] : [];
@@ -270,7 +270,11 @@ window.renderLoanOutlook = async function renderLoanOutlook() {
   people.innerHTML = lending.available && lending.people.length
     ? lending.people.slice(0, 10).map((p) => `<tr class="clickable" data-p="${escapeHtml(p.person)}"><td><strong>${escapeHtml(p.person)}</strong>${countedHint(p)}</td><td class="num neg">${fmtINR(p.outstanding)}</td><td class="num">${p.oldest_days}</td><td class="num">${p.chance_365d_pct}%</td><td class="num pos">${fmtINR(p.expected_12m)}</td></tr>`).join("")
     : emptyRow(5, "No money is recorded as still out.");
-  people.querySelectorAll("tr.clickable").forEach((tr) => tr.addEventListener("click", () => openDrawer({ ...ALL_TIME, counterparty: tr.dataset.p, kind: "loan", exclude_loans: "false" }, `Loans with ${tr.dataset.p}`)));
+  const sum = (k) => fmtINR(owed.reduce((n, p) => n + p[k], 0)), lenders = document.querySelector("#table-owed tbody");
+  lenders.innerHTML = owed.length
+    ? owed.map((p) => `<tr class="clickable" data-p="${escapeHtml(p.person)}"><td><strong>${escapeHtml(p.person)}</strong>${p.what ? `<br/><span class="card-hint">for ${escapeHtml(p.what)}</span>` : ""}${countedHint(p)}</td><td class="num neg">${fmtINR(p.owed)}</td><td class="num">${fmtINR(p.borrowed)}</td><td class="num pos">${fmtINR(p.paid)}</td><td class="nowrap">${p.since}</td><td class="nowrap">${p.last_paid || "Nothing yet"}</td></tr>`).join("") + `<tr style="font-weight:700"><td>Total</td><td class="num neg">${sum("owed")}</td><td class="num">${sum("borrowed")}</td><td class="num pos">${sum("paid")}</td><td></td><td></td></tr>`
+    : emptyRow(6, "By your records, you owe nobody money.");
+  [people, lenders].forEach((body) => body.querySelectorAll("tr.clickable").forEach((tr) => tr.addEventListener("click", () => openDrawer({ ...ALL_TIME, counterparty: tr.dataset.p, kind: "loan", exclude_loans: "false" }, `Loans with ${tr.dataset.p}`))));
   drawLendingTide(lending);
 };
 

@@ -13,6 +13,7 @@ from collections import Counter, defaultdict
 from typing import Any
 
 from app.analytics import BudgetEngine, Transaction
+from app.profile import matches_any
 
 INSTALMENT = re.compile(r"instal+ment", re.IGNORECASE)
 CLEARED = re.compile(r"debt|pledge", re.IGNORECASE)
@@ -102,6 +103,40 @@ def _people(engine: BudgetEngine) -> dict[str, Any]:
         who, amount = by_person.most_common(1)[0]
         largest[(kind, q)] = (round(amount, 2), who, notes.get((kind, q, who), (0.0, ""))[1])
     return {"people": people, "flows": {k: dict(v) for k, v in flows.items()}, "largest": largest}
+
+
+def build_owed(engine: BudgetEngine) -> list[dict[str, Any]]:
+    """Everybody you owe money, largest first. Each row starts on the day after which you were never even again, so borrowed minus paid is what is open."""
+    return engine.memo("owed", lambda: _owed(engine))
+
+
+def _owed(engine: BudgetEngine) -> list[dict[str, Any]]:
+    by: dict[str, list[Transaction]] = defaultdict(list)
+    for t in engine.transactions:
+        if t.is_debt:
+            by[t.counterparty].append(t)
+    out = []
+    for who, rows in by.items():
+        open_, since, borrowed, paid, last_paid = 0.0, "", 0.0, 0.0, None
+        what: Counter[str] = Counter()
+        for t in rows:
+            before, open_ = open_, open_ + t.amount
+            if open_ < 0.5:
+                continue
+            if before < 0.5:  # The entry that starts the debt. A part of it may have settled what they owed you.
+                since, borrowed, paid, last_paid = t.date_str, open_, 0.0, None
+                what.clear()
+            elif t.amount > 0:
+                borrowed += t.amount
+            else:
+                paid, last_paid = paid - t.amount, t.date_str
+            if t.amount > 0:
+                text = t.note.strip() or t.description.strip()
+                if text and text.lower() != who.lower() and not matches_any(text, engine.profile.quiet_topics):  # Often the description only repeats the name.
+                    what[text] += t.amount
+        if open_ >= 0.5:
+            out.append({"person": who, "counted": engine.debt_hint(who), "owed": round(open_, 2), "borrowed": round(borrowed, 2), "paid": round(paid, 2), "since": since, "last_paid": last_paid, "what": what.most_common(1)[0][0] if what else ""})
+    return sorted(out, key=lambda r: -r["owed"])
 
 
 def plan_of(engine: BudgetEngine, person: str) -> dict[str, Any] | None:

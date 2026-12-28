@@ -7,6 +7,7 @@ from typing import Any
 
 from app.loans import add_months, month_label, months_between
 from app.panel_details import join
+from app.people import build_owed
 from app.predictive import build_emi_outlook, build_lending_outlook
 from app.purpose import build_family_outlook, build_hundred, build_life_chapters, build_money_eq, build_purpose, build_values
 from app.solutions.base import Solution, SolutionTools, good
@@ -83,6 +84,20 @@ class LifeSolutions(SolutionTools):
             return good("You lend little, and nobody without a plan owes you a large amount.", "Keep it that way.")
         return self.bad(f"{100 - c[365]:.0f} of every 100 you lend is not back after a year. You lent {self.fm(x['lent_12m'])} in the last 12 months.", "Write to these people this week: " + ", ".join(f"{p['person']} ({self.fm(p['balance'])})" for p in late[:3]) + "." if late else "", "For every new loan agree on a date and an instalment before you send the money, and ask after 60 days.",
                         f"Set a limit for the year, for example {self.fm(self.d['income_now'] * self.e.profile.rule('lend_limit_pct') / 100)} in all.", result=f"By your own record, about {self.fm(lost)} of last year's loans would otherwise still be out after a year.")
+
+    def s_table_owed(self) -> Solution | None:
+        rows = build_owed(self.e)
+        if not rows:
+            return good("You owe nobody money, by your records.", "Keep it that way.")
+        scaled, total = self.e.profile.scaled, sum(r["owed"] for r in rows)
+        small, large = [r for r in rows if r["owed"] <= scaled(5000)], [r for r in rows if r["owed"] > scaled(5000)]
+        steps = [f"Ask {join([r['person'] for r in rows[:3]])} whether the figure is right, and write it down with a date."]
+        if small:
+            steps.append(f"Then settle the small ones: {self.fm(sum(r['owed'] for r in small))} clears {len(small)} of {len(rows)}.")
+        if large:
+            n = 36 if large[0]["owed"] > scaled(50000) else 12
+            steps.append(f"Offer {large[0]['person']} {self.fm(large[0]['owed'] / n)} a month for {n} months. Start when your month is no longer short." if self.d["flow_now"] < 0 else f"Offer {large[0]['person']} {self.fm(large[0]['owed'] / n)} a month for {n} months, on the day your income arrives.")
+        return self.bad(f"{self.fm(total)} belongs to other people, by your records.", *steps, result="Nobody has to ask you for the money.")
 
     def s_chart_loan_tracker(self) -> Solution | None:
         loans = self._active()

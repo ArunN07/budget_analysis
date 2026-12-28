@@ -198,6 +198,9 @@ const PANEL_GUIDE = {
   "chart-lending": ["How quickly money you lent has come back, and what is still out.",
     "The curve shows the share returned after a number of days, over all your loans. The table estimates, for each person, the chance and the amount within a year.",
     "The curve becomes flat. After that point, waiting longer rarely helps, so ask early."],
+  "table-owed": ["Everybody you owe money to, and how much is still open.",
+    "Each row starts on the day after which you were never even again. Borrowed minus paid back is what you still owe. The text below a name is what most of the money was for, if your notes say it. Bank loans and credit cards are not included.",
+    "These debts send no reminder, so they are easy to forget. An open amount can also mean that a repayment is missing in your records."],
   // ----- Pros & cons -----
   "chart-pc-quad": ["Which categories are growing and which are unpredictable.",
     "Further right means faster growth in a year, and left of the dashed line means shrinking. Higher means less predictable. Larger circles cost more. Green is under control and red needs attention.",

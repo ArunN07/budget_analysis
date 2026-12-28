@@ -23,6 +23,7 @@ from app.investing import InvestingNotes
 from app.ml_lab import LabNotes
 from app.ml_engine import build_behavioral_intelligence, build_credit_card_health, run_ml_analysis
 from app.panel_details import MONTHS, PanelDetails
+from app.people import build_owed
 from app.predictive import (
     build_bill_calendar,
     build_emi_outlook,
@@ -807,6 +808,13 @@ class _PanelNotes(PanelDetails, SeparationNotes, InvestingNotes, EconomicsNotes,
             return None
         c = {p["day"]: p["returned_pct"] for p in x["curve"]}
         return f"Historically {c[90]:.0f}% of money you lent came back within 90 days and {c[365]:.0f}% within a year. What is not back by then usually takes much longer.", "Follow up at 60 days, while people still expect the question."
+
+    def n_table_owed(self) -> Note | None:
+        rows = build_owed(self.e)
+        if not rows:
+            return "By your records, you owe nobody money.", "Keep writing down what you borrow, also small amounts."
+        top, total = rows[0], sum(r["owed"] for r in rows)
+        return (f"By your records you owe {self.fm(total)} to {len(rows)} people. {top['person']} is owed the most: {self.fm(top['owed'])}." if len(rows) > 1 else f"By your records you owe {self.fm(total)} to {top['person']}."), "Ask each person whether the figure is right before you pay. A missing entry changes it."
 
     # ----- Pros & cons -----
     def _scores(self) -> dict[str, Any]:

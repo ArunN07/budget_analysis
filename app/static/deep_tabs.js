@@ -470,6 +470,7 @@ const _OVERALL_PANEL_KEYS = [
   "Care Outlook",
   "EMI Countdown",
   "Lending Tide",
+  "Money You Owe to People",
   "Monte Carlo Future Net Worth",
   "Time-Series Financial Management",
   "Expense Momentum Crossover",

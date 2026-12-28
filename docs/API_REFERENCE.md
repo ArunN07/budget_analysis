@@ -49,7 +49,7 @@ With `BUDGET_PASSWORD_HASH` set, every address except `/login` needs the session
 | `GET /api/economics` | `economics.py`, `stats.py` | Trend and season, vital ratios, cycle, prices, real income, movers, elasticity, response to income, memory, payment sizes, stress test, and statistics per category. Each block that can lack data has `available` and `reason` |
 | `GET /api/economics/movers?category=` | `economics.py` | The payees that moved one category |
 | `GET /api/family-outlook` | `purpose.py` | Every family member with recorded support (`months: 0` = earlier than the last 12 months) and a 12-month support forecast |
-| `GET /api/lending-emi` | `predictive.py` | Chance and expected amount of lent money returning, and every running loan: end, balance, `repaid`, `interest_paid`, `next_repaid`, `received`, and the `asset` it paid for |
+| `GET /api/lending-emi` | `predictive.py`, `people.py` | Chance and expected amount of lent money returning, and every running loan: end, balance, `repaid`, `interest_paid`, `next_repaid`, `received`, and the `asset` it paid for. `owed`: everybody you owe money (`owed`, `borrowed`, `paid`, `since`, `last_paid`, `what`) |
 | `GET /api/settings/{part}` | `settings_api.py` | One part of the Settings page: `loans`, `debts`, `investments`, `payments`, `rules`, or `you`. `404` for another name |
 | `POST /api/settings/{part}` | `settings_api.py` | Saves one change and answers `{meta, section}`. `400` with the reason when it is not valid; then nothing is changed. Bodies: see below |
 | `GET /api/advisor-plan` | `advisor.py` | Ranked 12-step plan and the monthly gap bridge |
