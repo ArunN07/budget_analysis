@@ -33,9 +33,9 @@ class LabSolutions(SolutionTools):
         if not row["passed"]:
             return self.bad(f"{name} cannot tell you which month will be costly.", *first, f"Be ready in every month instead: keep {self.fm(max(self._lab_peak(), self.e.profile.scaled(5000)))} apart. A typical costly month costs that much more than a usual one.", result="It does not matter any more which month it will be.")
         if row["next_pct"] <= d["risk"]["base_rate_pct"]:
-            return good(f"It expects a normal month: {row['next_pct']:.0f}% against your usual {d['risk']['base_rate_pct']:.0f}%.", *first, self._save_step())
+            return good(f"It expects a normal month: {row['next_pct']:.0f}% against {d['risk']['base_rate_pct']:.0f}% in the last three years.", *first, self._save_step())
         rows = self._levers(2, None, ("Luxury", "Wants"))
-        return self.bad(f"The chance of a costly month is {row['next_pct']:.0f}%, above your usual {d['risk']['base_rate_pct']:.0f}%.", *first, f"Decide in the first week what can wait: {self._list(rows)}." if rows else "Decide in the first week which purchases can wait.", f"Plan with at most {self.fm(d['risk']['threshold'])} for the whole month.", gain=self._sum(rows))
+        return self.bad(f"The chance of a costly month is {row['next_pct']:.0f}%, above the {d['risk']['base_rate_pct']:.0f}% of the last three years.", *first, f"Decide in the first week what can wait: {self._list(rows)}." if rows else "Decide in the first week which purchases can wait.", f"Plan with at most {self.fm(d['risk']['threshold'])} for the whole month.", gain=self._sum(rows))
 
     def s_lab_kpis(self) -> Solution | None:
         c = self._lab_data("contest")
@@ -46,6 +46,19 @@ class LabSolutions(SolutionTools):
         steps = [f"Next year a month will cost about {self.fm(line['per_year'])} more. Take that into the plan." if line and line["clear"] and line["per_year"] > 0 else ""]
         rows = self._levers(2)
         return self._lab_data("contest") and self.bad("Twenty methods are too many to act on.", *steps, *self._limits(rows), "Ignore every answer marked \"Not better than chance\" or \"Not clear\".", gain=self._sum(rows))
+
+    def s_chart_lab_causes(self) -> Solution | None:
+        x = self._lab_data("causes")
+        if not x:
+            return None
+        names = [r["category"] for r in x["rows"] if self.loud(r["category"])]
+        rows, pots = self._levers(2, names), [i for i in self._pots() if i["category"] in names][:2]
+        return self.bad(f"A costly month costs about {self.fm(x['extra'])} on top, and about {round(self._lab_share() * 12)} come every year.", *self._limits(rows),
+                        "Save for the lumps: " + "; ".join(f"{i['category']} {self.fm(i['save'])} a month" for i in pots) + "." if pots else f"Keep {self.fm(x['extra'])} apart for the next one, and fill it up again afterwards.", gain=self._sum(rows))
+
+    def _lab_share(self) -> float:
+        c = self._lab_data("contest")
+        return c["costly"] / c["tested"] if c else 0.0
 
     def s_chart_lab_contest(self) -> Solution | None:
         c = self._lab_data("contest")
@@ -127,8 +140,8 @@ class LabSolutions(SolutionTools):
         x = self._lab_data("pca")
         if not x:
             return None
-        names = [a["category"] for a in x["arrows"] if a["x"] > 0.25 and self.loud(a["category"])][:4]
-        rows = self._levers(2, names) if x["clear"] and len(names) > 1 else []
+        names = [c for c in x["together"] if self.loud(c)][:4]
+        rows = self._levers(2, names) if len(names) > 1 else []
         if not rows:
             other = self._levers(2)
             return good("No group of categories pushes your costs up together.", *self._limits(other))

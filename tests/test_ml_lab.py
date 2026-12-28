@@ -1,14 +1,16 @@
 import json
 import math
 import random
+import re
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import tests  # noqa: F401  Before any app module: keeps data/ safe.
 
-from app import learners
+from app import learners, server
 from app.advisor import _PanelNotes, build_panel_notes
-from app.ml_lab import METHODS, build_ml_lab
+from app.ml_lab import METHODS, _Lab, build_ml_lab
 from app.predictive import build_month_risk, month_risk_data
 from app.solutions.lab import LabSolutions
 from tests.test_metrics import make_engine
@@ -104,7 +106,6 @@ class LabTests(unittest.TestCase):
 
     def test_twenty_methods_and_each_opens_something(self):
         self.assertEqual([m["no"] for m in self.d["map"]], list(range(1, 21)))
-        from app import server
         self.assertLessEqual({m["open"] for m in self.d["map"]}, server.TAB_IDS["mlab"] | server.TABS)
 
     def test_debt_stays_and_a_larger_reserve_never_means_more_waiting(self):
@@ -118,12 +119,54 @@ class LabTests(unittest.TestCase):
     def test_notes_say_so_when_nothing_beats_chance(self):
         notes = build_panel_notes(self.e, None, None, None, True, True)
         lab = {k: v for k, v in notes.items() if "lab-" in k}
-        self.assertEqual(len(lab), 22)
+        self.assertEqual(len(lab), 23)
         self.assertTrue(all(n["solution"] and n["detail"] for n in lab.values()), [k for k, n in lab.items() if not (n["solution"] and n["detail"])])
         panel = {m["method"]: m["open"] for m in self.d["map"]}
         for r in self.d["contest"]["rows"]:
             with self.subTest(r["name"]):
                 self.assertIn("It beats chance" if r["passed"] else "do not plan with its number", lab[panel[r["name"]]]["action"])
+
+    def test_every_chart_has_a_sentence_that_fits_its_test(self):
+        page = (Path(server.__file__).parent / "static" / "index.html").read_text(encoding="utf-8")
+        says = self.d["says"]
+        self.assertEqual(set(re.findall(r'data-says="(\w+)"', page)), {i[len("chart-lab-"):] for i in server.TAB_IDS["mlab"] if i.startswith("chart-lab-")})
+        self.assertEqual(set(re.findall(r'data-says="(\w+)"', page)), set(says))
+        self.assertNotRegex(json.dumps(says), r"(?i)divorce|lawyer|\bnan\b|None")
+        panel = {m["method"]: m["open"][len("chart-lab-"):] for m in self.d["map"]}
+        for r in self.d["contest"]["rows"]:
+            self.assertEqual(says[panel[r["name"]]]["use"], "yes" if r["passed"] else "no", r["name"])
+
+    def test_only_a_method_that_passed_is_recommended(self):
+        """Logistic regression may pass its own test while a luckier method ranks higher."""
+        d = month_risk_data(self.e)
+        for useful in (True, False):
+            lab = _Lab(d)
+            c = lab.contest(useful)
+            rows = {r["name"]: r for r in c["rows"]}
+            self.assertEqual(rows[c["best"]]["passed"], c["passed"])
+            if not c["passed"]:
+                self.assertEqual(c["best"], c["rows"][0]["name"])
+        rows["Random forest"]["passed"] = False  # What a guessing method listens to is no help.
+        self.assertFalse(any(r["helps"] for r in lab.importance(c)["rows"]))
+
+    def test_the_reasons_of_costly_months_add_up(self):
+        c = self.d["causes"]
+        self.assertAlmostEqual(sum(r["extra"] for r in c["rows"]) + c["rest"], c["extra"], delta=0.1)
+        may = self.d["months"]["2026-05"]  # A laptop and a lawyer.
+        self.assertEqual([w["category"] for w in may["why"]], ["Divorce Expenses", "Shopping"])
+        self.assertTrue(may["costly"])
+        for ym, m in self.d["months"].items():
+            self.assertAlmostEqual(m["cost"], sum(t.spend for t in self.e.transactions if t.ym == ym and t.kind not in ("transfer", "loan") and (t.pillar != "Savings" or self.e.profile.is_financing(t.category))), delta=0.1)
+
+    def test_a_large_reserve_ends_all_waiting(self):
+        """The scale grows with the reserve, so that 40 calm months in the bank are not treated like six."""
+        rows = [r for r in household(6) if r[2] != "Divorce Expenses" and r[3] != "Laptop"]
+        for money, pause in ((0, True), (2_000_000, False)):
+            p = build_ml_lab(make_engine(self, rows, balances=[("Bank", "Savings", money), ("Card", "Credit Card", 0)]))["policy"]
+            self.assertEqual(p["pause_now_pct"] > 0, pause)
+            waits = [x["pause_pct"] for x in p["levels"]]
+            self.assertEqual(waits, sorted(waits, reverse=True))
+            self.assertGreaterEqual(p["agree"], len(waits) - 3)
 
     def test_helpers_do_not_replace_those_of_other_pages(self):
         own = {n for n in vars(LabSolutions) if not n.startswith("__")}

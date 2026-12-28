@@ -112,6 +112,7 @@ flowchart LR
 
 ## Money With People
 - `Loan To` is lending only while the person owes you. Money sent to somebody you owe is a repayment, and money from somebody who owes you is a return (running balance per person).
+- **Start date per person** (`debt_starts`, Settings → Debts with People): older `Loan To` and `Loan From` entries with that person are left out of every debt figure (`Transaction.left_out`; use `is_debt`). Without a date, all entries count. Money that was open on that day is lost from the figures, so Settings shows how much it was. The entries stay personal loans: they never become spending or income, and account balances, net worth, and the Transaction Ledger do not change.
 - **Instalment plan:** entries whose note contains "installment" in at least four of the last six months. The usual amount is the median month. When a plan runs, all advice must support it and must not ask for a new one.
 - **Passed on:** the same note goes out and comes back at least three times in similar totals. It is neither lending nor an investment.
 - Balances are "by your records". Gifts and missing entries can change them.
@@ -158,6 +159,8 @@ flowchart LR
 - **Fair test:** every method learns only from months before the ones it predicts, and learns again every 12 months (the logistic model every 3). Scaling uses the known months only.
 - **Beats chance:** the best of nine may be lucky. The limit is what the best of nine reaches in 95% of cases when the same months are shifted in time, and the error must be smaller than with the plain share of costly months. The logistic model was chosen before the contest and only has to pass the test of the Month Clock.
 - **No skill is a result:** then every note says so and leads to a cushion, not to a prediction.
+- **One sentence per chart** (`_says()`): what it means in the user's own money, marked "You can use this", "Only to look at", or "How it works". The mark follows the test, never the look of the chart. Shown and recommended is the best method that passed; one that only scored higher may have been lucky.
+- **What makes a month costly:** each category against its own average of the year before, over the costly months of the last five years. The parts add up to the extra cost of an average costly month. This describes the past and predicts nothing.
 - **Phases** (hidden Markov model) count only if they explain the months better than the same months in random order. **PCA** counts only above what random order reaches.
 - **Reinforcement learning:** what is owed stays owed. How bad a month without money is, is the rule `short_month_cost` in Settings. The learned rule is compared with an exact calculation.
 

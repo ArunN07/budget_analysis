@@ -532,6 +532,7 @@ const _OVERALL_PANEL_KEYS = [
   "Your Repair Plan",
   "Key Figures: ML Lab",
   "Twenty Methods and What They Say",
+  "What Makes a Month Costly",
   "Contest: Who Can Predict a Costly Month?",
   "ROC Curve: Hits Against False Alarms",
   "Walk-Forward Test: Learned Before, Tested After",

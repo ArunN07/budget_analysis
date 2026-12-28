@@ -47,7 +47,7 @@
   // ---------- the page and its parts ----------
   const PARTS = {
     data: () => window.renderSetupData(), goal: () => window.renderGoalSettings(), categories: () => window.renderSetupCategories(),
-    loans: async () => drawLoans(await apiGet("/api/settings/loans")), investments: async () => drawInvestments(await apiGet("/api/settings/investments")),
+    loans: async () => drawLoans(await apiGet("/api/settings/loans")), debts: async () => drawDebts(await apiGet("/api/settings/debts")), investments: async () => drawInvestments(await apiGet("/api/settings/investments")),
     payments: async () => drawPayments(await apiGet("/api/settings/payments")), you: async () => drawYou(await apiGet("/api/settings/you")), rules: async () => drawRules(await apiGet("/api/settings/rules")),
   };
   const current = () => { const p = sessionStorage.getItem(PART_KEY); return p in PARTS ? p : "data"; };
@@ -142,6 +142,78 @@
     });
     row.querySelector('[data-act="clear"]').addEventListener("click", (e) => put({}, e.currentTarget));
     row.querySelectorAll("input[data-k]").forEach((el) => el.addEventListener("keydown", (e) => { if (e.key === "Enter") row.querySelector('[data-act="save"]').click(); }));
+  }
+
+  // ---------- debts with people ----------
+  let debts = null;
+  const debtRows = () => [...$("set-debt-rows").querySelectorAll(".debt-row")], debtOf = (name) => debts.people.find((p) => p.person === name);
+
+  /** Everybody has one date at most, so a name with a row is not offered in the other rows. */
+  function offerPeople() {
+    const taken = new Set(debtRows().map((r) => r.querySelector("select").value).filter(Boolean));
+    debtRows().forEach((r) => {
+      const sel = r.querySelector("select"), own = sel.value;
+      sel.innerHTML = options([...(own ? [] : [["", "Choose a person…"]]), ...debts.people.filter((p) => p.person === own || !taken.has(p.person)).map((p) => [p.person, `${p.person} (${p.entries.toLocaleString()} ${p.entries === 1 ? "entry" : "entries"})`])], own);
+    });
+    $("set-debt-add").disabled = debts.people.length <= debtRows().length;
+    $("set-debt-add").textContent = debtRows().length ? "+ Add another person" : "+ Add a person";
+  }
+
+  /** What the date does: how much is left out, and what was open on that day. */
+  function describeDebt(row) {
+    const p = debtOf(row.querySelector("select").value), text = row.querySelector("small"), open = (v) => (Math.abs(v) < 1 ? "nothing was open" : `${v > 0 ? `${p.person} owed you` : `you owed ${p.person}`} ${fmtINR(Math.abs(v))}`);
+    text.className = "";
+    if (!p) { text.textContent = ""; return; }
+    if (!p.entries) { text.textContent = "This name is no longer in your records. You can remove it."; return; }
+    if (row.dataset.was !== p.person) { text.textContent = `${p.entries.toLocaleString()} ${p.entries === 1 ? "entry" : "entries"} from ${p.first} to ${p.last}. All of them count until you choose a date.`; return; }
+    text.classList.toggle("warn", Math.abs(p.open_before) >= 1);
+    text.textContent = p.left_out ? `${p.left_out.toLocaleString()} of ${p.entries.toLocaleString()} entries are left out. On that day ${open(p.open_before)}${Math.abs(p.open_before) >= 1 ? ", which no longer counts" : ""}. Since then ${p.left_out === p.entries ? "there is no entry" : open(p.open_now).replace(" was ", " is ").replace(" owed ", p.open_now > 0 ? " owes " : " owe ")}.` : "No entry is older than this date, so all of them count.";
+  }
+
+  // One save after the other: while a date is typed the field reports several changes.
+  let debtQueue = Promise.resolve();
+  const inTurn = (job) => (debtQueue = debtQueue.then(job, job));
+
+  function addDebt(p = null) {
+    const row = document.createElement("div");
+    row.className = "debt-row";
+    row.dataset.was = p ? p.person : "";
+    row.innerHTML = `<select aria-label="Person">${p ? options([[p.person, p.person]], p.person) : ""}</select><label>Count from <input type="date" min="1990-01-01" value="${p ? p.start : ""}" /></label><button type="button" class="btn btn-ghost" aria-label="Remove this date">×</button><span class="set-state" role="status"></span><small></small>`;
+    const sel = row.querySelector("select"), day = row.querySelector("input"), msg = row.querySelector(".set-state");
+    let saved = p ? `${p.person} ${p.start}` : "";
+    const put = () => inTurn(async () => {
+      const person = sel.value, start = day.value, now = `${person} ${start}`;
+      if (!row.isConnected || !person || !start || !day.validity.valid || now === saved) return; // Half a typed year is not valid yet.
+      const out = await tell(msg, () => save("debts", { person, start, was: row.dataset.was }));
+      saved = out ? now : "";
+      if (!out) return;
+      debts = out;
+      row.dataset.was = person;
+      describeDebt(row);
+    });
+    sel.addEventListener("change", () => { offerPeople(); describeDebt(row); put(); });
+    day.addEventListener("change", put);
+    row.querySelector("button").addEventListener("click", ({ currentTarget }) => inTurn(async () => {
+      if (row.dataset.was) {
+        const out = await act(currentTarget, msg, () => save("debts", { person: row.dataset.was, start: null }));
+        if (!out) return;
+        debts = out;
+      }
+      row.remove();
+      offerPeople();
+    }));
+    $("set-debt-rows").appendChild(row);
+    return row;
+  }
+
+  function drawDebts(d) {
+    debts = d;
+    const started = debtRows().filter((r) => !r.dataset.was && !debtOf(r.querySelector("select").value)?.start); // Newer data must not remove a row that is being filled in.
+    $("set-debt-rows").innerHTML = d.people.length ? "" : '<p class="card-hint">Your records have no Loan To or Loan From entries.</p>';
+    d.people.filter((p) => p.start).forEach((p) => addDebt(p));
+    $("set-debt-rows").append(...started);
+    offerPeople();
+    debtRows().forEach(describeDebt);
   }
 
   // ---------- investments ----------
@@ -264,6 +336,7 @@
   window.addEventListener("DOMContentLoaded", () => {
     document.addEventListener("click", (e) => { const link = e.target.closest("[data-settings]"); if (link) window.openSettings(link.dataset.settings); });
     $("set-nav").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { sessionStorage.setItem(PART_KEY, b.dataset.set); refreshActiveTab(); } });
+    $("set-debt-add").addEventListener("click", () => { const row = debtRows().find((r) => !r.querySelector("select").value) || addDebt(); offerPeople(); row.querySelector("select").focus(); });
     $("set-pay-search").addEventListener("input", purchases);
     $("set-pay-show").addEventListener("change", purchases);
     $("set-rule-search").addEventListener("input", filterRules);

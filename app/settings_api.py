@@ -9,10 +9,12 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable
+from datetime import date
 from typing import Any, Protocol
 
 from fastapi import APIRouter, HTTPException
 
+from app import analytics
 from app.assets import label_of, link_loans
 from app.family_insights import _compile_member_patterns, classify_family_member
 from app.investing import build_investing
@@ -75,6 +77,43 @@ class Loans:
         else:
             terms.pop("left_on", None)
         return {loan: terms} if terms else {}
+
+
+class Debts:
+    """The day from which Loan To and Loan From count, for each person. Without a day, everything counts."""
+
+    def __init__(self, session: LedgerSession) -> None:
+        self.s = session
+
+    def read(self) -> dict[str, Any]:
+        engine, starts = self.s.engine, self.s.profile.debt_starts
+        rows: dict[str, list[Any]] = {name: [] for name in starts}  # A name can disappear from the records; its date must still be removable.
+        for t in engine.transactions:
+            if t.kind == "loan":
+                rows.setdefault(t.counterparty, []).append(t)
+        return {"people": [{
+            "person": who, "start": starts.get(who), "entries": len(ts), "first": ts[0].date_str if ts else None, "last": ts[-1].date_str if ts else None, "left_out": sum(t.left_out for t in ts),
+            # Above zero: they owe you.
+            "open_before": round(-sum(t.amount for t in ts if t.left_out), 2), "open_now": round(-sum(t.amount for t in ts if not t.left_out), 2),
+        } for who, ts in sorted(rows.items(), key=lambda x: x[0].lower())]}
+
+    def change(self, profile: FinanceProfile, data: dict[str, Any]) -> None:
+        who, was, start = str(data.get("person") or ""), str(data.get("was") or ""), data.get("start")
+        if start is None:
+            profile.debt_starts.pop(who, None)
+            return
+        if not any(t.kind == "loan" and t.counterparty == who for t in self.s.engine.transactions):
+            raise ValueError("Choose a person from the list.")
+        if was != who and who in profile.debt_starts:
+            raise ValueError(f"{who} already has a date.")
+        try:
+            day = date.fromisoformat(str(start))
+        except ValueError:
+            raise ValueError("Enter a valid date.") from None
+        if not date(1990, 1, 1) <= day <= analytics._today():
+            raise ValueError("The date must be between 1990 and today.")
+        profile.debt_starts.pop(was, None)
+        profile.debt_starts[who] = day.isoformat()
 
 
 class Investments:
@@ -194,7 +233,7 @@ class You:
 
 def build_settings_router(session: LedgerSession, meta: Callable[[], dict[str, Any]], pages: Callable[[], frozenset[str]]) -> APIRouter:
     router = APIRouter()
-    sections: dict[str, Section] = {"loans": Loans(session), "investments": Investments(session), "payments": Payments(session), "rules": Rules(session), "you": You(session, pages)}
+    sections: dict[str, Section] = {"loans": Loans(session), "debts": Debts(session), "investments": Investments(session), "payments": Payments(session), "rules": Rules(session), "you": You(session, pages)}
 
     def find(name: str) -> Section:
         if name not in sections:

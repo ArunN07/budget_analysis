@@ -123,7 +123,7 @@ window.isolatePanel = function isolatePanel(id, part) {
 
 /** Remove wording that only makes sense on screen, and the tabs that were not asked for. */
 function prepareForPaper(main, onlyTab) {
-  main.querySelectorAll(".not-exported").forEach((el) => el.remove());
+  main.querySelectorAll(".not-exported, .lab-part").forEach((el) => el.remove()); // A heading between cards could end up alone at the bottom of a sheet.
   if (onlyTab) {
     main.querySelectorAll(".tab-panel").forEach((s) => { if (s.id !== `tab-${onlyTab}`) s.remove(); });
     document.getElementById("print-heading").textContent = `BudgetPulse · ${document.querySelector(`.tab[data-tab="${onlyTab}"]`).textContent.trim()}`;

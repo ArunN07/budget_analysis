@@ -228,7 +228,7 @@ def _separation(engine: BudgetEngine) -> dict[str, Any]:
     emis, links = build_emi_outlook(engine), {k: v["asset"] for k, v in engine.loan_links.items()}
     lent, came = Counter(), Counter()
     for t in engine.transactions:
-        if t.kind == "loan":
+        if t.is_debt:
             (lent if t.amount < 0 else came)[t.ym] += abs(t.amount)
     periods = [{
         "name": name, "months": len(ms), "income": round(mean(earned, ms), 2), "living": round(mean(living, ms), 2), "emis": round(mean(by_area["Loan EMIs"], ms), 2),

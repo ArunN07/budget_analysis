@@ -45,6 +45,7 @@ def build_loan_analytics(
             else:
                 emi_inflow += t.amount
         elif t.kind == "loan":
+            if t.left_out: continue
             if t.amount < 0: personal_lent += abs(t.amount)
             else: personal_returned += t.amount
         else:
@@ -61,6 +62,7 @@ def build_loan_analytics(
             if t.amount < 0: yr_emi[t.year] += abs(t.amount)
             loan_months.add(t.ym)
         elif t.kind == "loan":
+            if t.left_out: continue
             if t.amount < 0: yr_lent[t.year] += abs(t.amount)
             else: yr_ret[t.year] += t.amount
         else:

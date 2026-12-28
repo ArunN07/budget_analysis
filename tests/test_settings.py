@@ -9,7 +9,11 @@ from app.assets import link_loans
 from app.goal import build_goal
 from app.investing import build_investing
 from app.loans import balance_for
-from app.predictive import build_emi_outlook
+from app.deep_insights import build_loan_analytics
+from app.family_insights import build_family_care_report
+from app.ml_engine import build_behavioral_intelligence
+from app.people import build_people
+from app.predictive import build_emi_outlook, build_lending_outlook
 from app.profile import FinanceProfile
 from app.rules import RULES
 from tests.test_goal import ledger, months
@@ -72,6 +76,54 @@ class AssetTests(unittest.TestCase):
         self.assertEqual((flat["put"], flat["kind"], flat["status"], flat["rate"]), (0, "Land", "Loan payment missing", None))
 
 
+class DebtStartTests(unittest.TestCase):
+    """Old: 50,000 lent and 20,000 back in 2015. New: 10,000 lent and 4,000 back, starting on the chosen day itself."""
+
+    ROWS = [("2015-03-01", "Bank", "Loan To", "Help", -50000, "Borrower B"), ("2015-06-01", "Bank", "Loan From", "Back", 20000, "Borrower B"),
+            ("2020-04-01", "Bank", "Loan To", "Help", -10000, "Borrower B"), ("2021-02-01", "Bank", "Loan From", "Back", 4000, "Borrower B"),
+            ("2015-04-01", "Bank", "Loan To", "Help", -7000, "Borrower C"),
+            *[(f"2022-{m:02d}-0{d}", "Bank", c, "Small", a, "Meera") for m in range(1, 11) for d, c, a in ((1, "Loan To", -6000), (5, "Loan From", 5000))],
+            ("2026-06-30", "Bank", "Salary", "Pay", 1000, "Employer")]
+
+    def engine(self, starts):
+        members = [{"name": "Borrower B", "keywords": ["borrower b"], "is_primary": True}]
+        return make_engine(self, self.ROWS, profile=FinanceProfile.from_dict({"debt_starts": starts, "family_members": members}))
+
+    def figures(self, e):
+        """What every page says about Borrower B, and about everybody together."""
+        loyal = {b["person"]: b for k in ("most_loyal", "highest_pending") for b in build_behavioral_intelligence(e)["debt_loyalty"][k]}
+        return {
+            "loyalty": loyal["Borrower B"]["net_pending"], "ledger": next(p["balance"] for p in build_people(e)["people"] if p["person"] == "Borrower B"),
+            "tide": next(p["outstanding"] for p in build_lending_outlook(e)["people"] if p["person"] == "Borrower B"), "family": build_family_care_report(e)["kpis"]["primary_net_loan"],
+            "drawer": -e.get_transactions(counterparty="Borrower B", kind="loan")["sum"], "others": {k: b["net_pending"] for k, b in loyal.items() if k != "Borrower B"},
+        }
+
+    def test_every_page_counts_from_the_same_day(self):
+        everything, since = (self.figures(self.engine(s)) for s in ({}, {"Borrower B": "2020-04-01"}))
+        for k in ("loyalty", "ledger", "tide", "family", "drawer"):
+            self.assertEqual((everything[k], since[k]), (36000, 6000), k)
+        self.assertEqual((since["others"], set(since["others"])), (everything["others"], {"Borrower C", "Meera"}))
+        totals = [build_loan_analytics(self.engine(s))["kpis"]["net_personal_gap"] for s in ({}, {"Borrower B": "2020-04-01"})]
+        self.assertEqual(totals[0] - totals[1], 30000)
+
+    def test_money_itself_does_not_change(self):
+        a, b = self.engine({}), self.engine({"Borrower B": "2020-04-01"})
+        self.assertEqual(a.get_account_balances(), b.get_account_balances())
+        for flags in ({"exclude_loans": True}, {"exclude_loans": False}):
+            self.assertEqual(a.get_overview_and_cashflow(**flags), b.get_overview_and_cashflow(**flags))
+        self.assertEqual(b.get_transactions(search="borrower b")["total"], 4)  # The ledger still lists everything.
+        self.assertEqual(b.get_transactions(counterparty="Borrower B", kind="loan")["left_out"], 2)
+
+    def test_changing_the_date_works_without_reading_the_files_again(self):
+        e = self.engine({"Borrower B": "2020-04-01"})
+        e.reclassify(FinanceProfile())
+        self.assertEqual(next(p["balance"] for p in build_people(e)["people"] if p["person"] == "Borrower B"), 36000)
+
+    def test_damaged_dates_are_ignored(self):
+        self.assertEqual(FinanceProfile.from_dict({"debt_starts": {"A": "2020-02-30", "B": 5, "C": "2020-02-29"}}).debt_starts, {"C": "2020-02-29"})
+        self.assertEqual(FinanceProfile.from_dict({"debt_starts": ["A"]}).debt_starts, {})
+
+
 class RuleTests(unittest.TestCase):
     def test_every_rule_can_be_changed_and_reset(self):
         for r in RULES:
@@ -117,6 +169,22 @@ class SettingsPageTests(unittest.TestCase):
         self.assertEqual(next(h for h in json.loads(call("GET", "/api/investing")[1])["holdings"] if h["name"] == "Hillside Plot")["loan"]["left"], round(balance_for(10000, 12, 100), 2))
         self.assertIsNone(self.post("loans", {"loan": "Hillside Loan", "asset": ""})[1]["section"]["loans"][-1]["link"]["asset"])
         self.assertEqual(self.post("loans", {"loan": "Hillside Loan", "asset": None})[1]["section"]["loans"][-1]["link"]["source"], "words")
+
+    def test_a_person_gets_one_start_date(self):
+        extra = "".join(f"{d},Bank,{c},Help,{a},,{p}\n" for d, c, a, p in (("2019-01-05", "Loan To", -900, "Borrower B"), ("2021-01-05", "Loan From", 300, "Borrower B"), ("2021-02-05", "Loan To", -50, "Borrower A")))
+        with self.path.open("a", encoding="utf-8") as fh:
+            fh.write(extra)
+        server.session.reload()
+        self.assertEqual([p["person"] for p in json.loads(call("GET", "/api/settings/debts")[1])["people"]], ["Borrower A", "Borrower B"])
+        status, out = self.post("debts", {"person": "Borrower B", "start": "2020-01-01"})
+        row = out["section"]["people"][1]
+        self.assertEqual((status, row["start"], row["entries"], row["left_out"], row["open_before"], row["open_now"]), (200, "2020-01-01", 2, 1, 900, -300))
+        for change in ({"person": "Borrower B", "start": "2021-01-01"}, {"person": "Nobody", "start": "2021-01-01"}, {"person": "Borrower A", "start": "2020-13-01"}, {"person": "Borrower A", "start": "2999-01-01"}, {"person": "Borrower B", "start": "2020-01-01", "was": "Borrower A"}):
+            self.assertEqual(self.post("debts", change)[0], 400, change)
+        self.assertEqual(self.post("debts", {"person": "Borrower A", "start": "2020-01-01", "was": "Borrower B"})[0], 200)  # The row now belongs to somebody else.
+        self.assertEqual(server.session.profile.debt_starts, {"Borrower A": "2020-01-01"})
+        self.post("debts", {"person": "Borrower A", "start": None})
+        self.assertEqual(server.session.profile.debt_starts, {})
 
     def test_a_rejected_change_leaves_nothing_behind(self):
         before = server.session.profile.to_dict()

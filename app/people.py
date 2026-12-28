@@ -64,7 +64,7 @@ def _plan(rows: list[Transaction], months: list[str], owed: float) -> dict[str, 
 def _people(engine: BudgetEngine) -> dict[str, Any]:
     by: dict[str, list[Transaction]] = defaultdict(list)
     for t in engine.transactions:
-        if t.kind == "loan":
+        if t.is_debt:
             by[t.counterparty].append(t)
     months = engine.complete_months()
     flows: dict[str, Counter[str]] = {k: Counter() for k in ("lent", "repaid", "borrowed", "returned")}
@@ -93,7 +93,7 @@ def _people(engine: BudgetEngine) -> dict[str, Any]:
                         lent_12m += part if t.ym in months[-12:] else 0.0
                         cleared += part if CLEARED.search(t.note or "") else 0.0
         people.append({
-            "person": who, "balance": round(balance, 2), "plan": _plan(rows, months, balance), "lent_12m": round(lent_12m, 2), "cleared": round(cleared, 2),
+            "person": who, "since": engine.profile.debt_starts.get(who), "balance": round(balance, 2), "plan": _plan(rows, months, balance), "lent_12m": round(lent_12m, 2), "cleared": round(cleared, 2),
             "passed": passed, "linked": sorted(o for o in by if o != who and len(o) > 3 and sum(o.lower() in (t.note or "").lower() for t in rows) >= 2), "series": [{"ym": m, "balance": v} for m, v in series.items()], "last": rows[-1].date_str,
         })
     people.sort(key=lambda p: -abs(p["balance"]))

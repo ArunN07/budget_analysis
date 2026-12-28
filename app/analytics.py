@@ -52,6 +52,7 @@ class Transaction:
     care: bool = False  # Treatment, shown on its own on Life Since the Separation.
     once: bool = False  # A one-time purchase, not part of a normal month (see app/recurring.py).
     returned: float = 0.0  # Part of this payment that came back later (see _match_refunds).
+    left_out: bool = False  # A personal loan from before the day that the user set for this person (profile.debt_starts).
     financed: float = 0.0  # Part that a bank loan paid (see app/assets.py). On the loan itself: the part used for its investment.
 
     @property
@@ -73,6 +74,11 @@ class Transaction:
     def is_spending(self) -> bool:
         """Payments and refunds, for lists that must show both."""
         return self.amount < 0 or self.kind == "refund"
+
+    @property
+    def is_debt(self) -> bool:
+        """Money lent to or borrowed from a person that still counts. Use this for every debt figure, and kind == "loan" only to keep loans out of spending."""
+        return self.kind == "loan" and not self.left_out
 
     @property
     def counterparty(self) -> str:
@@ -259,8 +265,10 @@ class BudgetEngine:
             net_by_cat[t.category] += t.amount
         pillars = {c: self.profile.classify_pillar(c) for c in net_by_cat}
         inflow_kind = {c: self.profile.classify_inflow(c, net < 0) for c, net in net_by_cat.items()}
+        starts = self.profile.debt_starts
         for t in txns:
             t.pillar = pillars[t.category]
+            t.left_out = t.kind == "loan" and t.date_str < starts.get(t.counterparty, "")
             if t.kind == "income" and t.amount > 0:
                 t.kind = inflow_kind[t.category]
         _match_refunds(txns)
@@ -1101,8 +1109,8 @@ class BudgetEngine:
             })
 
         loan_txns = self._filter_txns(year=year, month=month, account=account, exclude_transfers=True, exclude_loans=False)
-        loan_to = sum(abs(t.amount) for t in loan_txns if t.kind == "loan" and t.amount < 0)
-        loan_from = sum(t.amount for t in loan_txns if t.kind == "loan" and t.amount > 0)
+        loan_to = sum(abs(t.amount) for t in loan_txns if t.is_debt and t.amount < 0)
+        loan_from = sum(t.amount for t in loan_txns if t.is_debt and t.amount > 0)
         scope_tag = "All-Time" if (year is None and month is None) else "Selected Scope"
         if loan_to or loan_from:
             net_loan = loan_to - loan_from
@@ -1626,7 +1634,7 @@ class BudgetEngine:
         if member:
             from app.family_insights import _compile_member_patterns, classify_family_member
             mem_patterns = _compile_member_patterns(self.profile.family_members)
-        filtered = []
+        filtered, left_out = [], 0
         for t in reversed(txns):
             if member and mem_patterns is not None:
                 matched_mem, _ = classify_family_member(t, mem_patterns)
@@ -1658,12 +1666,16 @@ class BudgetEngine:
                 or q in t.note.lower()
             ):
                 continue
+            if t.left_out and (member or kind == "loan"):  # These lists explain a debt figure, so they must add up to it.
+                left_out += 1
+                continue
             filtered.append(t)
 
         total = len(filtered)
         page = filtered[offset : offset + limit]
         return {
             "total": total,
+            "left_out": left_out,
             "sum": round(sum(t.amount for t in filtered), 2),
             "cost": round(sum(t.spend for t in filtered), 2),
             "returned": round(sum(t.returned for t in filtered), 2),

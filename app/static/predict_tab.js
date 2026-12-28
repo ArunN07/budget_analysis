@@ -268,7 +268,7 @@ window.renderLoanOutlook = async function renderLoanOutlook() {
 
   const people = document.querySelector("#table-lending tbody");
   people.innerHTML = lending.available && lending.people.length
-    ? lending.people.slice(0, 10).map((p) => `<tr class="clickable" data-p="${escapeHtml(p.person)}"><td><strong>${escapeHtml(p.person)}</strong></td><td class="num neg">${fmtINR(p.outstanding)}</td><td class="num">${p.oldest_days}</td><td class="num">${p.chance_365d_pct}%</td><td class="num pos">${fmtINR(p.expected_12m)}</td></tr>`).join("")
+    ? lending.people.slice(0, 10).map((p) => `<tr class="clickable" data-p="${escapeHtml(p.person)}"><td><strong>${escapeHtml(p.person)}</strong>${sinceHint(p)}</td><td class="num neg">${fmtINR(p.outstanding)}</td><td class="num">${p.oldest_days}</td><td class="num">${p.chance_365d_pct}%</td><td class="num pos">${fmtINR(p.expected_12m)}</td></tr>`).join("")
     : emptyRow(5, "No money is recorded as still out.");
   people.querySelectorAll("tr.clickable").forEach((tr) => tr.addEventListener("click", () => openDrawer({ ...ALL_TIME, counterparty: tr.dataset.p, kind: "loan", exclude_loans: "false" }, `Loans with ${tr.dataset.p}`)));
   drawLendingTide(lending);
