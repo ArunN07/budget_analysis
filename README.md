@@ -40,7 +40,7 @@ flowchart LR
    - Nine parts: data, goal, loans, debts with people, investments, one-time and regular payments, categories, you and your family, and rules and words. A change is saved where you make it and never reloads the page.
    - **Nothing personal is built in.** Loans find what they bought by the words both names share, and you can choose it yourself. An investment counts with its full price, also when a bank paid it. EMIs stay on the loan pages, split into loan and interest.
    - **One-time or regular:** a payment that did not come back in the months or years around it is one-time. Plans set aside a usual year of such purchases and do not treat a single one as a monthly cost. You can overrule each decision.
-   - **Debts from a date:** Loan To and Loan From count from the first entry. For a single person you can choose a later day, and everything before it is left out of the debt figures. Account balances and the ledger do not change.
+   - **Which debts count:** all Loan To and Loan From entries count until you say otherwise. For each person you can choose a start date, conditions on the note, description, category, account, amount, or date, or that nothing counts. One query in the style of Splunk covers rules for many people at once. The page shows what is left out and warns about names that it cannot find. Account balances and the ledger do not change.
    - **Every limit, percentage, and word list** used in the calculations is listed, can be changed, and can be reset.
    - **People are shown by relation** ("your wife"), or by name if you switch that on.
    - **Any file, any bank (`app/ingest/`, `app/sources/`):**

@@ -453,7 +453,7 @@ def _lending_outlook(engine: BudgetEngine) -> dict[str, Any]:
             continue
         ages = [(as_of - d).days for d, _ in lots]
         exp = {w: calibration * sum(a * chance(who, age, w) for (_, a), age in zip(lots, ages)) for w in (90, 365)}
-        people.append({"person": who, "since": engine.profile.debt_starts.get(who), "outstanding": round(total, 2), "oldest_days": max(ages), "newest_days": min(ages),
+        people.append({"person": who, "counted": engine.debt_hint(who), "outstanding": round(total, 2), "oldest_days": max(ages), "newest_days": min(ages),
                        "chance_90d_pct": round(exp[90] / total * 100, 1), "chance_365d_pct": round(exp[365] / total * 100, 1), "expected_12m": round(exp[365], 2), "plan": plan_of(engine, who)})
     people.sort(key=lambda r: -r["outstanding"])
     r12 = as_of - timedelta(days=365)

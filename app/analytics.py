@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from app.assets import match_loans
+from app.debt_filter import debt_test
 from app.profile import DEVOTION_WORDS, FinanceProfile, matches_any
 from app.recurring import mark_one_time
 
@@ -52,7 +53,7 @@ class Transaction:
     care: bool = False  # Treatment, shown on its own on Life Since the Separation.
     once: bool = False  # A one-time purchase, not part of a normal month (see app/recurring.py).
     returned: float = 0.0  # Part of this payment that came back later (see _match_refunds).
-    left_out: bool = False  # A personal loan from before the day that the user set for this person (profile.debt_starts).
+    left_out: bool = False  # A personal loan that the user does not want to count (see app/debt_filter.py).
     financed: float = 0.0  # Part that a bank loan paid (see app/assets.py). On the loan itself: the part used for its investment.
 
     @property
@@ -251,6 +252,21 @@ class BudgetEngine:
         self.transactions, self.purchases, self._memo = txns, purchases, {}
         self.version += 1
 
+    def debt_hint(self, person: str) -> str:
+        """What the user left out of the debts with this person, for a line below the name. Empty when all entries count."""
+        def build() -> dict[str, list[int]]:
+            out: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+            for t in self.transactions:
+                if t.kind == "loan":
+                    out[t.counterparty][0] += 1
+                    out[t.counterparty][1] += t.left_out
+            return dict(out)
+        entries, left = self.memo("debt_hint", build).get(person, (0, 0))
+        rule = self.profile.debt_rules.get(person, {})
+        if not left:
+            return ""
+        return f"since {rule['start']}" if list(rule) == ["start"] and not self.profile.debt_query else f"{entries - left:,} of {entries:,} entries count"
+
     def memo(self, key: Any, build: Callable[[], Any]) -> Any:
         """Cache an expensive model until the next reload or day. Callers must not mutate the result."""
         cache = self._memo
@@ -265,10 +281,10 @@ class BudgetEngine:
             net_by_cat[t.category] += t.amount
         pillars = {c: self.profile.classify_pillar(c) for c in net_by_cat}
         inflow_kind = {c: self.profile.classify_inflow(c, net < 0) for c, net in net_by_cat.items()}
-        starts = self.profile.debt_starts
+        counts = debt_test(self.profile.debt_rules, self.profile.debt_query)
         for t in txns:
             t.pillar = pillars[t.category]
-            t.left_out = t.kind == "loan" and t.date_str < starts.get(t.counterparty, "")
+            t.left_out = t.kind == "loan" and not counts(t)
             if t.kind == "income" and t.amount > 0:
                 t.kind = inflow_kind[t.category]
         _match_refunds(txns)

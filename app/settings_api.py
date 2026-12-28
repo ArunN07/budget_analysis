@@ -9,13 +9,13 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable
-from datetime import date
 from typing import Any, Protocol
 
 from fastapi import APIRouter, HTTPException
 
 from app import analytics
 from app.assets import label_of, link_loans
+from app.debt_filter import TEXTS, Query, check_rule
 from app.family_insights import _compile_member_patterns, classify_family_member
 from app.investing import build_investing
 from app.loans import add_months
@@ -80,40 +80,53 @@ class Loans:
 
 
 class Debts:
-    """The day from which Loan To and Loan From count, for each person. Without a day, everything counts."""
+    """Which Loan To and Loan From entries count: a rule for each person, and one query for everybody."""
 
     def __init__(self, session: LedgerSession) -> None:
         self.s = session
 
     def read(self) -> dict[str, Any]:
-        engine, starts = self.s.engine, self.s.profile.debt_starts
-        rows: dict[str, list[Any]] = {name: [] for name in starts}  # A name can disappear from the records; its date must still be removable.
-        for t in engine.transactions:
+        profile = self.s.profile
+        rows: dict[str, list[Any]] = {name: [] for name in profile.debt_rules}  # A name can disappear from the records; its rule must still be removable.
+        for t in self.s.engine.transactions:
             if t.kind == "loan":
                 rows.setdefault(t.counterparty, []).append(t)
-        return {"people": [{
-            "person": who, "start": starts.get(who), "entries": len(ts), "first": ts[0].date_str if ts else None, "last": ts[-1].date_str if ts else None, "left_out": sum(t.left_out for t in ts),
+        people = [{
+            "person": who, "rule": profile.debt_rules.get(who), "entries": len(ts), "first": ts[0].date_str if ts else None, "last": ts[-1].date_str if ts else None, "left_out": sum(t.left_out for t in ts),
             # Above zero: they owe you.
-            "open_before": round(-sum(t.amount for t in ts if t.left_out), 2), "open_now": round(-sum(t.amount for t in ts if not t.left_out), 2),
-        } for who, ts in sorted(rows.items(), key=lambda x: x[0].lower())]}
+            "open_left": round(-sum(t.amount for t in ts if t.left_out), 2), "open_now": round(-sum(t.amount for t in ts if t.is_debt), 2),
+            "values": {c: sorted({get(t) for t in ts} - {""}, key=str.lower) for c, get in TEXTS.items() if c != "Payee"},
+        } for who, ts in sorted(rows.items(), key=lambda x: x[0].lower())]
+        return {"people": people, "query": profile.debt_query, **self._doubts(profile.debt_query, rows)}
+
+    @staticmethod
+    def _doubts(query: str, rows: dict[str, list[Any]]) -> dict[str, list[str]]:
+        """Names in the query that are in no entry, and people whom it names although all their entries count. Both are often mistakes."""
+        named = list(dict.fromkeys(Query(query).names)) if query else []
+        known = {c: {" ".join(get(t).split()).lower() for ts in rows.values() for t in ts} for c, get in TEXTS.items()}
+        idle = {who.lower() for who, ts in rows.items() if ts and not any(t.left_out for t in ts)}
+        return {"unknown": [f"{c} \"{v}\"" for c, v in named if v.lower() not in known[c]], "idle": [v for c, v in named if c == "Payee" and v.lower() in idle]}
 
     def change(self, profile: FinanceProfile, data: dict[str, Any]) -> None:
-        who, was, start = str(data.get("person") or ""), str(data.get("was") or ""), data.get("start")
-        if start is None:
-            profile.debt_starts.pop(who, None)
+        if "query" in data:
+            query = str(data["query"] or "").strip()
+            profile.debt_query = Query(query).text if query else ""
+            return
+        who, was = str(data.get("person") or ""), str(data.get("was") or "")
+        if data.get("rule") is None:
+            profile.debt_rules.pop(who, None)
             return
         if not any(t.kind == "loan" and t.counterparty == who for t in self.s.engine.transactions):
             raise ValueError("Choose a person from the list.")
-        if was != who and who in profile.debt_starts:
-            raise ValueError(f"{who} already has a date.")
-        try:
-            day = date.fromisoformat(str(start))
-        except ValueError:
-            raise ValueError("Enter a valid date.") from None
-        if not date(1990, 1, 1) <= day <= analytics._today():
+        if was != who and who in profile.debt_rules:
+            raise ValueError(f"{who} already has a row.")
+        rule = check_rule(data["rule"])
+        if "start" in rule and not "1990-01-01" <= rule["start"] <= analytics._today().isoformat():
             raise ValueError("The date must be between 1990 and today.")
-        profile.debt_starts.pop(was, None)
-        profile.debt_starts[who] = day.isoformat()
+        profile.debt_rules.pop(was, None)
+        profile.debt_rules.pop(who, None)
+        if rule:
+            profile.debt_rules[who] = rule
 
 
 class Investments:

@@ -452,7 +452,7 @@ def _build_diagnostics(
         issues.append({
             "severity": "medium",
             "title": "Large Unsettled Personal Loans Balance",
-            "finding": f"{'From your start dates on,' if engine.profile.debt_starts else 'All-time'} Loan To ({fm(loan_to)}) minus Loan From ({fm(loan_from)}) leaves a net gap of {fm(net_loan)}.",
+            "finding": f"{'By your filters,' if engine.profile.debt_rules or engine.profile.debt_query else 'All-time'} Loan To ({fm(loan_to)}) minus Loan From ({fm(loan_from)}) leaves a net gap of {fm(net_loan)}.",
             "fix": "Review open loans by Payee in the Ledger to confirm what is still recoverable.",
         })
 
@@ -652,7 +652,7 @@ def build_behavioral_intelligence(
         borrowers.append({
             "person": p, "lent": round(l_amt, 2), "returned": round(r_amt, 2),
             "net_pending": round(net_pending, 2), "return_rate": round(rate, 1),
-            "status": status, "tx_count": loan_cnt[p], "since": profile.debt_starts.get(p),
+            "status": status, "tx_count": loan_cnt[p], "counted": engine.debt_hint(p),
         })
 
     most_loyal = sorted([b for b in borrowers if b["status"] == "Loyal (Settled)"], key=lambda x: x["lent"], reverse=True)[:10]

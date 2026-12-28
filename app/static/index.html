@@ -12,11 +12,11 @@
       document.documentElement.dataset.theme = t === "light" ? "light" : "dark";
     })();
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=20270301" />
-  <link id="css-print-screen" rel="stylesheet" media="print" href="/static/print_screen.css?v=20270301" />
-  <link rel="stylesheet" href="/static/print_report.css?v=20270301" />
+  <link rel="stylesheet" href="/static/styles.css?v=20270402" />
+  <link id="css-print-screen" rel="stylesheet" media="print" href="/static/print_screen.css?v=20270402" />
+  <link rel="stylesheet" href="/static/print_report.css?v=20270402" />
   <script>if (new URLSearchParams(location.search).get("print_mode") === "1") document.getElementById("css-print-screen").remove();</script>
-  <script src="/static/session.js?v=20270301"></script>
+  <script src="/static/session.js?v=20270402"></script>
   <script src="/static/vendor/d3.v7.min.js"></script>
   <script src="/static/vendor/d3-sankey.min.js"></script>
 </head>
@@ -659,7 +659,7 @@
       <div class="card">
         <div class="card-header">
           <h2 class="card-title">Debt Return Loyalty, Money Leaks &amp; Luxury Audit (Live Model)</h2>
-          <button type="button" class="set-link" data-settings="debts">Count debts from a date</button>
+          <button type="button" class="set-link" data-settings="debts">Choose which debts count</button>
           <span id="lux-badge" class="badge">Calculating...</span>
         </div>
         <div id="lux-verdict" class="issue-card" style="margin-bottom:14px;"></div>
@@ -857,7 +857,7 @@
         </div>
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title">Lending Tide: How Lent Money Comes Back</h2><button type="button" class="set-link" data-settings="debts">Count from a date</button>
+            <h2 class="card-title">Lending Tide: How Lent Money Comes Back</h2><button type="button" class="set-link" data-settings="debts">Choose what counts</button>
             <span class="card-hint">The curve is your own history of repayments</span>
           </div>
           <div id="chart-lending" class="chart-box" style="min-height:300px;"></div><div class="table-wrap" style="max-height:230px;"><table id="table-lending"><thead><tr><th>Person</th><th class="num">Still out</th><th class="num">Oldest (days)</th><th class="num">Chance in 1 yr</th><th class="num">Likely in 1 yr</th></tr></thead><tbody></tbody></table></div>
@@ -1345,7 +1345,7 @@
         <div class="card"><div class="card-header"><h2 class="card-title">Where Sold Funds Went</h2><span class="card-hint">What else happened in the quarters with fund sales</span></div><div id="chart-inv-sales" class="chart-box" style="min-height:300px;"></div></div>
         <div class="card"><div class="card-header"><h2 class="card-title">Who Gets Your Income First</h2><span class="card-hint">Lenders or your own future · values above 70% are cut off and labelled</span></div><div id="chart-inv-lenders" class="chart-box" style="min-height:300px;"></div></div>
       </div>
-      <div class="card"><div class="card-header"><h2 class="card-title">Family Ledger: Who Owes Whom</h2><button type="button" class="set-link" data-settings="debts">Count from a date</button><span class="card-hint">Above the line they owe you, below it you owe them · dashed: the running repayment plan</span></div><div id="chart-inv-people" class="chart-box" style="min-height:340px;"></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Family Ledger: Who Owes Whom</h2><button type="button" class="set-link" data-settings="debts">Choose what counts</button><span class="card-hint">Above the line they owe you, below it you owe them · dashed: the running repayment plan</span></div><div id="chart-inv-people" class="chart-box" style="min-height:340px;"></div></div>
       <div class="card"><div class="card-header"><h2 class="card-title">People, Instalments, and Payments You Passed On</h2><span class="card-hint">Read from the person, amount, and note of every entry</span></div><div class="table-wrap"><table id="table-inv-people"><thead><tr><th>Person</th><th class="num">Balance</th><th class="num">Regular instalment</th><th>Paid back by</th><th class="num">Newly lent, 12 months</th><th>Paid for them and returned</th></tr></thead><tbody></tbody></table></div></div>
       <div class="grid-2">
         <div class="card"><div class="card-header"><h2 class="card-title">Investor Habit Rings</h2><span class="card-hint">A full ring is 100</span></div><div id="chart-inv-habits" class="chart-box" style="min-height:340px;"></div></div>
@@ -1502,10 +1502,32 @@
       </div>
       <div id="set-debts" class="set-page" hidden>
       <div class="setup-card">
-        <h2>Count debts from a date</h2>
-        <p class="card-hint">For a person in this list, Loan To and Loan From count only from the day you choose. For everybody else, all entries count. Pick a day on which you were even, or the money still open on that day is lost from the figures. Account balances and the Transaction Ledger do not change.</p>
+        <h2>Which debts count, person by person</h2>
+        <p class="card-hint">Without a row here, all Loan To and Loan From entries of a person count. In a row, only entries from the chosen day that also fit every condition count. Each part is optional. Account balances and the Transaction Ledger do not change.</p>
         <div id="set-debt-rows"></div>
         <button type="button" id="set-debt-add" class="btn btn-ghost">+ Add a person</button>
+      </div>
+      <div class="setup-card">
+        <h2>One query for everybody</h2>
+        <p class="card-hint">For rules that the rows cannot express. Write it as in Splunk: an entry counts when the query is true. If a person also has a row above, both must agree.</p>
+        <textarea id="set-debt-query" rows="6" spellcheck="false" maxlength="10000" aria-label="Query" placeholder='(Payee!="Name A" AND Payee!="Name B") OR (Payee="Name A" AND Note!="Plot" AND Date>="2018-08-01")'></textarea>
+        <div class="debt-actions"><button type="button" id="set-debt-query-save" class="btn">Save query</button><button type="button" id="set-debt-query-clear" class="btn btn-ghost">Remove query</button><span id="set-debt-query-msg" class="set-state" role="status"></span></div>
+        <div id="set-debt-doubts" role="status"></div>
+        <details class="debt-help"><summary>How to write a query</summary>
+          <ul>
+            <li>Columns: <code>Payee</code>, <code>Note</code>, <code>Description</code>, <code>Category</code>, <code>Account</code>, <code>Amount</code> (without a minus sign), <code>Date</code> or <code>_time</code>.</li>
+            <li>Texts: <code>Note="Plot"</code>, <code>Note!="Plot"</code>, and <code>*</code> for anything: <code>Note!="*plot*"</code>. Upper and lower case are the same.</li>
+            <li>Several names: <code>Payee IN ("Name A", "Name B")</code>. To leave them out: <code>NOT Payee IN ("Name A", "Name B")</code>.</li>
+            <li>Dates: <code>Date&gt;="2018-08-01"</code>, or seconds as in Splunk: <code>_time&gt;=1533081600</code>.</li>
+            <li>Join with <code>AND</code>, <code>OR</code>, <code>NOT</code>, and brackets. Without brackets, AND is stronger than OR.</li>
+          </ul>
+        </details>
+      </div>
+      <div class="setup-card">
+        <h2>What is left out now</h2>
+        <p id="set-debt-sum" class="card-hint"></p>
+        <div class="table-wrap"><table id="set-debt-left" hidden><thead><tr><th>Person</th><th class="num">Left out</th><th class="num">Open with all entries</th><th class="num">Open as it counts now</th></tr></thead><tbody></tbody></table></div>
+        <p class="card-hint">Above zero, the person owes you. Below zero, you owe the person.</p>
       </div>
       </div>
       <div id="set-investments" class="set-page" hidden>
@@ -1613,25 +1635,25 @@
   <div id="sync-toast" class="sync-toast" role="status" hidden><i aria-hidden="true"></i><span></span><button type="button" class="icon-btn" aria-label="Close">&times;</button></div>
 
   <div id="tooltip" class="d3-tooltip"></div>
-  <script src="/static/app.js?v=20270301"></script>
-  <script src="/static/deep_tabs.js?v=20270301"></script>
-  <script src="/static/family_savings_tabs.js?v=20270301"></script>
-  <script src="/static/predict_tab.js?v=20270301"></script>
-  <script src="/static/purpose_tabs.js?v=20270301"></script>
-<script src="/static/separation_tab.js?v=20270301"></script>
-<script src="/static/investing_tab.js?v=20270301"></script>
-  <script src="/static/economics_tab.js?v=20270301"></script>
-  <script src="/static/ml_lab_tab.js?v=20270301"></script>
-  <script src="/static/loan_terms.js?v=20270301"></script>
-  <script src="/static/goal_tab.js?v=20270301"></script>
-  <script src="/static/advisor_notes.js?v=20270301"></script>
-  <script src="/static/panel_guide.js?v=20270301"></script>
-  <script src="/static/print_layout.js?v=20270301"></script>
-  <script src="/static/settings_tab.js?v=20270301"></script>
-  <script src="/static/setup_tab.js?v=20270301"></script>
-  <script src="/static/data_refresh.js?v=20270301"></script>
-  <script src="/static/panel_export.js?v=20270301"></script>
-  <script src="/static/page_export.js?v=20270301"></script>
+  <script src="/static/app.js?v=20270402"></script>
+  <script src="/static/deep_tabs.js?v=20270402"></script>
+  <script src="/static/family_savings_tabs.js?v=20270402"></script>
+  <script src="/static/predict_tab.js?v=20270402"></script>
+  <script src="/static/purpose_tabs.js?v=20270402"></script>
+<script src="/static/separation_tab.js?v=20270402"></script>
+<script src="/static/investing_tab.js?v=20270402"></script>
+  <script src="/static/economics_tab.js?v=20270402"></script>
+  <script src="/static/ml_lab_tab.js?v=20270402"></script>
+  <script src="/static/loan_terms.js?v=20270402"></script>
+  <script src="/static/goal_tab.js?v=20270402"></script>
+  <script src="/static/advisor_notes.js?v=20270402"></script>
+  <script src="/static/panel_guide.js?v=20270402"></script>
+  <script src="/static/print_layout.js?v=20270402"></script>
+  <script src="/static/settings_tab.js?v=20270402"></script>
+  <script src="/static/setup_tab.js?v=20270402"></script>
+  <script src="/static/data_refresh.js?v=20270402"></script>
+  <script src="/static/panel_export.js?v=20270402"></script>
+  <script src="/static/page_export.js?v=20270402"></script>
 </body>
 </html>
 

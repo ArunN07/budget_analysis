@@ -260,7 +260,7 @@ function syncMonthOptions() {
 }
 
 /** Under the name of a person whose debts count only from a date that the user set. */
-const sinceHint = (p) => (p.since ? `<br/><span class="card-hint">since ${escapeHtml(p.since)}</span>` : "");
+const countedHint = (p) => (p.counted ? `<br/><span class="card-hint">${escapeHtml(p.counted)}</span>` : "");
 
 // Spread into openDrawer() filters for panels built on full history, so the top-bar period does not hide rows.
 const ALL_TIME = { year: "ALL", month: "ALL" };
@@ -323,7 +323,7 @@ async function loadDrawerTransactions({ append = false } = {}) {
     if (append) tbody.insertAdjacentHTML("beforeend", rowsHtml);
     else tbody.innerHTML = rowsHtml;
     const shown = offset + data.items.length;
-    summary.textContent = `${data.total.toLocaleString()} txns | ` + (extra.flow === "expense" ? `Cost ${fmtINR(data.cost)}${data.returned > 0 ? ` after ${fmtINR(data.returned)} came back` : ""}${data.financed > 0 ? `, without ${fmtINR(data.financed)} that a loan paid` : ""}` : `Net ${fmtINR(data.sum)}`) + (data.left_out ? ` | ${data.left_out.toLocaleString()} from before your start date left out` : "");
+    summary.textContent = `${data.total.toLocaleString()} txns | ` + (extra.flow === "expense" ? `Cost ${fmtINR(data.cost)}${data.returned > 0 ? ` after ${fmtINR(data.returned)} came back` : ""}${data.financed > 0 ? `, without ${fmtINR(data.financed)} that a loan paid` : ""}` : `Net ${fmtINR(data.sum)}`) + (data.left_out ? ` | ${data.left_out.toLocaleString()} left out by your filters` : "");
     moreBtn.hidden = shown >= data.total;
     moreBtn.textContent = `Load more (${shown.toLocaleString()} of ${data.total.toLocaleString()} shown)`;
   } catch (err) {
@@ -2828,7 +2828,7 @@ function renderBehavioralInsights(behav) {
   const lBody = document.querySelector("#table-loyal tbody");
   if (lBody) {
     lBody.innerHTML = (dl.most_loyal || [])
-      .map((b) => `<tr class="clickable" data-p="${escapeHtml(b.person)}"><td><strong>${escapeHtml(b.person)}</strong>${sinceHint(b)}</td><td class="num">${fmtINR(b.lent)}</td><td class="num pos">${fmtINR(b.returned)}</td><td class="num pos">${b.return_rate}%</td></tr>`)
+      .map((b) => `<tr class="clickable" data-p="${escapeHtml(b.person)}"><td><strong>${escapeHtml(b.person)}</strong>${countedHint(b)}</td><td class="num">${fmtINR(b.lent)}</td><td class="num pos">${fmtINR(b.returned)}</td><td class="num pos">${b.return_rate}%</td></tr>`)
       .join("");
     lBody.querySelectorAll("tr.clickable").forEach((tr) =>
       tr.addEventListener("click", () => openDrawer({ ...ALL_TIME, counterparty: tr.dataset.p, kind: "loan", exclude_loans: "false", exclude_transfers: "true" }, `Loan Ledger — ${tr.dataset.p}`))
@@ -2838,7 +2838,7 @@ function renderBehavioralInsights(behav) {
   const pBody = document.querySelector("#table-pending tbody");
   if (pBody) {
     pBody.innerHTML = (dl.highest_pending || [])
-      .map((b) => `<tr class="clickable" data-p="${escapeHtml(b.person)}"><td><strong>${escapeHtml(b.person)}</strong>${sinceHint(b)}</td><td class="num">${fmtINR(b.lent)}</td><td class="num neg"><strong>${fmtINR(b.net_pending)}</strong></td><td class="num warn">${b.return_rate}%</td><td>${escapeHtml(b.status)}</td></tr>`)
+      .map((b) => `<tr class="clickable" data-p="${escapeHtml(b.person)}"><td><strong>${escapeHtml(b.person)}</strong>${countedHint(b)}</td><td class="num">${fmtINR(b.lent)}</td><td class="num neg"><strong>${fmtINR(b.net_pending)}</strong></td><td class="num warn">${b.return_rate}%</td><td>${escapeHtml(b.status)}</td></tr>`)
       .join("");
     pBody.querySelectorAll("tr.clickable").forEach((tr) =>
       tr.addEventListener("click", () => openDrawer({ ...ALL_TIME, counterparty: tr.dataset.p, kind: "loan", exclude_loans: "false", exclude_transfers: "true" }, `Loan Ledger — ${tr.dataset.p}`))

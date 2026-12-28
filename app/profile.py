@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from app.config import settings
+from app.debt_filter import clean_debt_rules, clean_query
 from app.files import replace_file
 from app.rules import BY_KEY, clean_rules, clean_value
 
@@ -205,17 +206,6 @@ def clean_texts(raw: Any, allowed: tuple[str, ...] | None = None) -> dict[str, s
     return {str(k): str(v).strip()[:120] for k, v in (raw.items() if isinstance(raw, dict) else ()) if isinstance(v, str) and (allowed is None or v in allowed)}
 
 
-def clean_dates(raw: Any) -> dict[str, str]:
-    """{name: "YYYY-MM-DD"}, without anything that is not a real day."""
-    out = {}
-    for name, day in (raw.items() if isinstance(raw, dict) else ()):
-        try:
-            out[str(name)] = date.fromisoformat(str(day)).isoformat()
-        except ValueError:
-            continue
-    return out
-
-
 # What a category can be, and the profile list that stores it.
 CATEGORY_ROLES = {"transfer": "transfer_categories", "loan": "loan_categories", "borrowed": "financing_categories", "income": "income_categories"}
 
@@ -243,7 +233,8 @@ class FinanceProfile:
     rules: dict[str, Any] = field(default_factory=dict)  # Limits and word lists that the user changed; see app/rules.py.
     payment_marks: dict[str, str] = field(default_factory=dict)  # Purchase -> "once" or "again"; regular bill -> "no". See app/recurring.py.
     loan_assets: dict[str, str] = field(default_factory=dict)  # Loan -> the investment it paid for; "" means that nothing was kept.
-    debt_starts: dict[str, str] = field(default_factory=dict)  # Person -> the day from which Loan To and Loan From count. Without a date, everything counts.
+    debt_rules: dict[str, dict[str, Any]] = field(default_factory=dict)  # Person -> which Loan To and Loan From entries count; see app/debt_filter.py. Without a rule, all of them.
+    debt_query: str = ""  # The same for everybody, as a query. Both must agree.
     cut_limits: dict[str, float] = field(default_factory=dict)  # Category -> the largest cut in % that the user accepts.
     pages_off: list[str] = field(default_factory=list)  # Pages that are hidden from the menu and the report.
     ride_words: dict[str, list[str]] = field(default_factory=lambda: {k: list(v) for k, v in DEFAULT_RIDE_WORDS.items()})
@@ -461,7 +452,9 @@ class FinanceProfile:
         base.show_names = raw.get("show_names") is True
         base.payment_marks = clean_texts(raw.get("payment_marks"), ("once", "again", "no"))
         base.loan_assets = clean_texts(raw.get("loan_assets"))
-        base.debt_starts = clean_dates(raw.get("debt_starts"))
+        old = raw.get("debt_starts") if isinstance(raw.get("debt_starts"), dict) else {}  # Older profiles knew only a start date.
+        base.debt_rules = clean_debt_rules({**{k: {"start": v} for k, v in old.items()}, **(raw.get("debt_rules") if isinstance(raw.get("debt_rules"), dict) else {})})
+        base.debt_query = clean_query(raw.get("debt_query"))
         base.goal = clean_goal(raw.get("goal"))
         own = raw.get("cut_limits") if isinstance(raw.get("cut_limits"), dict) else {}
         # Older profiles kept the limits inside the goal. They belong to the categories, with or without a goal.
