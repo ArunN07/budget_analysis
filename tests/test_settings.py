@@ -1,5 +1,6 @@
 import json
 import unittest
+from dataclasses import replace
 from datetime import date
 
 import tests  # noqa: F401  Before any app module: keeps data/ safe.
@@ -9,7 +10,12 @@ from app.assets import link_loans
 from app.goal import build_goal
 from app.investing import build_investing
 from app.loans import balance_for
-from app.predictive import build_emi_outlook
+from app.debt_filter import Query, clean_debt_rules, debt_test
+from app.deep_insights import build_loan_analytics
+from app.family_insights import build_family_care_report
+from app.ml_engine import build_behavioral_intelligence
+from app.people import build_people
+from app.predictive import build_emi_outlook, build_lending_outlook
 from app.profile import FinanceProfile
 from app.rules import RULES
 from tests.test_goal import ledger, months
@@ -72,6 +78,111 @@ class AssetTests(unittest.TestCase):
         self.assertEqual((flat["put"], flat["kind"], flat["status"], flat["rate"]), (0, "Land", "Loan payment missing", None))
 
 
+class DebtStartTests(unittest.TestCase):
+    """Old: 50,000 lent and 20,000 back in 2015. New: 10,000 lent and 4,000 back, starting on the chosen day itself."""
+
+    ROWS = [("2015-03-01", "Bank", "Loan To", "Help", -50000, "Borrower B"), ("2015-06-01", "Bank", "Loan From", "Back", 20000, "Borrower B"),
+            ("2020-04-01", "Bank", "Loan To", "Help", -10000, "Borrower B"), ("2021-02-01", "Bank", "Loan From", "Back", 4000, "Borrower B"),
+            ("2015-04-01", "Bank", "Loan To", "Help", -7000, "Borrower C"),
+            *[(f"2022-{m:02d}-0{d}", "Bank", c, "Small", a, "Meera") for m in range(1, 11) for d, c, a in ((1, "Loan To", -6000), (5, "Loan From", 5000))],
+            ("2026-06-30", "Bank", "Salary", "Pay", 1000, "Employer")]
+
+    def engine(self, starts, query=""):
+        members = [{"name": "Borrower B", "keywords": ["borrower b"], "is_primary": True}]
+        return make_engine(self, self.ROWS, profile=FinanceProfile.from_dict({"debt_rules": {k: {"start": v} for k, v in starts.items()}, "debt_query": query, "family_members": members}))
+
+    def figures(self, e):
+        """What every page says about Borrower B, and about everybody together."""
+        loyal = {b["person"]: b for k in ("most_loyal", "highest_pending") for b in build_behavioral_intelligence(e)["debt_loyalty"][k]}
+        return {
+            "loyalty": loyal["Borrower B"]["net_pending"], "ledger": next(p["balance"] for p in build_people(e)["people"] if p["person"] == "Borrower B"),
+            "tide": next(p["outstanding"] for p in build_lending_outlook(e)["people"] if p["person"] == "Borrower B"), "family": build_family_care_report(e)["kpis"]["primary_net_loan"],
+            "drawer": -e.get_transactions(counterparty="Borrower B", kind="loan")["sum"], "others": {k: b["net_pending"] for k, b in loyal.items() if k != "Borrower B"},
+        }
+
+    def test_every_page_counts_from_the_same_day(self):
+        everything, since = (self.figures(self.engine(s)) for s in ({}, {"Borrower B": "2020-04-01"}))
+        for k in ("loyalty", "ledger", "tide", "family", "drawer"):
+            self.assertEqual((everything[k], since[k]), (36000, 6000), k)
+        self.assertEqual((since["others"], set(since["others"])), (everything["others"], {"Borrower C", "Meera"}))
+        totals = [build_loan_analytics(self.engine(s))["kpis"]["net_personal_gap"] for s in ({}, {"Borrower B": "2020-04-01"})]
+        self.assertEqual(totals[0] - totals[1], 30000)
+
+    def test_money_itself_does_not_change(self):
+        a, b = self.engine({}), self.engine({"Borrower B": "2020-04-01"})
+        self.assertEqual(a.get_account_balances(), b.get_account_balances())
+        for flags in ({"exclude_loans": True}, {"exclude_loans": False}):
+            self.assertEqual(a.get_overview_and_cashflow(**flags), b.get_overview_and_cashflow(**flags))
+        self.assertEqual(b.get_transactions(search="borrower b")["total"], 4)  # The ledger still lists everything.
+        self.assertEqual(b.get_transactions(counterparty="Borrower B", kind="loan")["left_out"], 2)
+
+    def test_changing_the_date_works_without_reading_the_files_again(self):
+        e = self.engine({"Borrower B": "2020-04-01"})
+        e.reclassify(FinanceProfile())
+        self.assertEqual(next(p["balance"] for p in build_people(e)["people"] if p["person"] == "Borrower B"), 36000)
+
+    def test_a_query_reaches_every_page_too(self):
+        got = self.figures(self.engine({}, 'Payee!="Borrower B" OR Date>="2020-04-01"'))
+        self.assertEqual({got[k] for k in ("loyalty", "ledger", "tide", "family", "drawer")}, {6000})
+
+    def test_the_hint_says_what_is_left_out(self):
+        self.assertEqual([self.engine({"Borrower B": "2020-04-01"}).debt_hint(p) for p in ("Borrower B", "Meera")], ["since 2020-04-01", ""])
+        self.assertEqual(self.engine({}, 'NOT Payee="Borrower B" OR Amount>=20000').debt_hint("Borrower B"), "2 of 4 entries count")
+
+    def test_an_older_start_date_becomes_a_rule(self):
+        old = FinanceProfile.from_dict({"debt_starts": {"A": "2020-02-30", "B": 5, "C": "2020-02-29"}})
+        self.assertEqual(old.debt_rules, {"C": {"start": "2020-02-29"}})
+        self.assertEqual(FinanceProfile.from_dict(old.to_dict()).debt_rules, old.debt_rules)
+
+    def test_damaged_filters_are_ignored(self):
+        p = FinanceProfile.from_dict({"debt_rules": {"A": 5, "B": {"only": [{"column": "Secret", "how": "is", "value": "x"}]}, "C": {"never": True, "start": "x"}, "D": {}}, "debt_query": 'Payee="A'})
+        self.assertEqual((p.debt_rules, p.debt_query), ({"C": {"never": True}}, ""))
+        self.assertEqual(FinanceProfile.from_dict({"debt_rules": ["A"], "debt_query": 7}).debt_rules, {})
+
+
+class DebtQueryTests(unittest.TestCase):
+    ROWS = [("2017-12-31", "Bank", "Loan To", "Help", -100, "Dan"), ("2018-01-01", "Bank", "Loan To", "Help", -200, "Dan"),
+            ("2018-07-31", "Bank", "Loan To", "Help", -300, "Asha", "Food"), ("2018-08-01", "Bank", "Loan To", "Help", -400, "Asha", "Food"), ("2019-01-01", "Card", "Loan To", "Help", -500, "Asha", "Hill Plot - Phase One"),
+            ("2019-01-02", "Bank", "Loan From", "Back", 600, "Zoe"), ("2010-01-01", "Bank", "Loan To", "Help", -700, "Other Man"), ("2026-06-30", "Bank", "Salary", "Pay", 1000, "Employer")]
+
+    def setUp(self):
+        notes = {(r[0], r[5]): r[6] for r in self.ROWS if len(r) > 6}
+        self.loans = [replace(t, note=notes.get((t.date_str, t.payee), "")) for t in make_engine(self, [r[:6] for r in self.ROWS]).transactions if t.kind == "loan"]
+
+    def kept(self, query):
+        test = Query(query).test
+        return {int(abs(t.amount)) for t in self.loans if test(t)}
+
+    def test_a_splunk_query_works_as_it_is(self):
+        """Copied from a page, so that > arrives as &gt;. Zoe is never counted: the first part excludes her and no other part brings her back."""
+        query = """(Payee!="Asha" AND Payee!="Dan" AND Payee!="Zoe") OR (((Payee=="Asha" AND Note!="Hill Plot - Phase One") OR Payee=="Nobody")
+                   AND _time&gt;=1533081600) OR (Payee=="Dan" AND _time&gt;=1514764800)"""
+        self.assertEqual(self.kept(query), {200, 400, 700})
+        self.assertEqual(self.kept(query.replace('"', "\u201d")), {200, 400, 700})
+
+    def test_every_comparison(self):
+        everything = {100, 200, 300, 400, 500, 600, 700}
+        for query, want in {
+            'Note="*plot*"': {500}, 'note!="*PLOT*"': everything - {500}, 'Note=""': {100, 200, 600, 700}, 'Payee IN ("asha", Dan)': {100, 200, 300, 400, 500}, 'NOT Payee IN ("Asha", "Dan")': {600, 700},
+            "Amount>=600": {600, 700}, "Amount<200": {100}, 'Date="2018-08-01"': {400}, 'Date<"2018-01-01"': {100, 700}, 'Category="Loan From"': {600}, 'Account!="Bank"': {500}, 'Description="Back"': {600},
+            'Payee="Zoe" OR Payee="Asha" AND Note="Food"': {600, 300, 400}, '(Payee="Zoe" OR Payee="Asha") AND Note="Food"': {300, 400}, 'NOT Payee="Asha" AND Amount>300': {600, 700},
+        }.items():
+            with self.subTest(query):
+                self.assertEqual(self.kept(query), want)
+
+    def test_mistakes_are_explained(self):
+        for query, words in {'Payee="Asha': "quotation mark", '(Payee="Asha"': "closing bracket", 'Payee="A" Payee="B"': "AND or OR", 'Name="A"': "not a column", 'Payee "A"': "comparison", "Payee=": "value for Payee", 'Payee>"A"': "is a text",
+                             'Date>"2018-13-01"': "valid date", 'Amount>"much"': "valid amount", "Amount>nan": "valid amount", 'Payee IN "A"': "brackets", "(" * 3000: "too many brackets", "": "not a column", 'Payee="A")': "not expected"}.items():
+            with self.subTest(query[:20]), self.assertRaisesRegex(ValueError, words):
+                Query(query)
+
+    def test_conditions_of_one_person(self):
+        test = debt_test(clean_debt_rules({"Asha": {"start": "2018-08-01", "only": [{"column": "Note", "how": "has_not", "value": "hill plot"}, {"column": "Amount", "how": "max", "value": "450"}]}, "Zoe": {"never": True}}), "")
+        self.assertEqual({int(abs(t.amount)) for t in self.loans if test(t)}, {100, 200, 400, 700})
+        both = debt_test({"Zoe": {"never": True}}, 'Payee="Zoe" OR Payee="Dan"')
+        self.assertEqual({int(abs(t.amount)) for t in self.loans if both(t)}, {100, 200})
+
+
 class RuleTests(unittest.TestCase):
     def test_every_rule_can_be_changed_and_reset(self):
         for r in RULES:
@@ -117,6 +228,36 @@ class SettingsPageTests(unittest.TestCase):
         self.assertEqual(next(h for h in json.loads(call("GET", "/api/investing")[1])["holdings"] if h["name"] == "Hillside Plot")["loan"]["left"], round(balance_for(10000, 12, 100), 2))
         self.assertIsNone(self.post("loans", {"loan": "Hillside Loan", "asset": ""})[1]["section"]["loans"][-1]["link"]["asset"])
         self.assertEqual(self.post("loans", {"loan": "Hillside Loan", "asset": None})[1]["section"]["loans"][-1]["link"]["source"], "words")
+
+    def add_loans(self):
+        rows = (("2019-01-05", "Loan To", -900, "Borrower B", "Plot"), ("2021-01-05", "Loan From", 300, "Borrower B", "Help"), ("2021-02-05", "Loan To", -50, "Borrower A", "Help"))
+        with self.path.open("a", encoding="utf-8") as fh:
+            fh.write("".join(f"{d},Bank,{c},{n},{a},,{p}\n" for d, c, a, p, n in rows))
+        server.session.reload()
+
+    def test_a_person_gets_one_rule(self):
+        self.add_loans()
+        self.assertEqual([p["person"] for p in json.loads(call("GET", "/api/settings/debts")[1])["people"]], ["Borrower A", "Borrower B"])
+        status, out = self.post("debts", {"person": "Borrower B", "rule": {"start": "2020-01-01", "only": []}})
+        row = out["section"]["people"][1]
+        self.assertEqual((status, row["rule"], row["entries"], row["left_out"], row["open_left"], row["open_now"]), (200, {"start": "2020-01-01"}, 2, 1, 900, -300))
+        for person, rule, was in (("Borrower B", {"start": "2021-01-01"}, ""), ("Nobody", {"never": True}, ""), ("Borrower A", {"start": "2020-13-01"}, ""), ("Borrower A", {"start": "2999-01-01"}, ""), ("Borrower B", {"never": True}, "Borrower A"),
+                                  ("Borrower A", {"only": [{"column": "Note", "how": "is", "value": " "}]}, ""), ("Borrower A", {"only": [{"column": "Amount", "how": "min", "value": "x"}]}, ""), ("Borrower A", {"only": "x"}, "")):
+            self.assertEqual(self.post("debts", {"person": person, "rule": rule, "was": was})[0], 400, (person, rule))
+        self.assertEqual(self.post("debts", {"person": "Borrower A", "rule": {"never": True}, "was": "Borrower B"})[0], 200)  # The row now belongs to somebody else.
+        self.assertEqual(server.session.profile.debt_rules, {"Borrower A": {"never": True}})
+        self.post("debts", {"person": "Borrower A", "rule": {"start": "", "only": []}, "was": "Borrower A"})
+        self.assertEqual(server.session.profile.debt_rules, {})
+
+    def test_a_query_is_checked_and_doubts_are_named(self):
+        self.add_loans()
+        status, out = self.post("debts", {"query": 'Payee="Borrower A" OR Payee="Borower B" OR (Payee="Borrower B" AND Description!="Plot")'})
+        got = out["section"]
+        self.assertEqual((status, [p["left_out"] for p in got["people"]], got["unknown"], got["idle"]), (200, [0, 1], ['Payee "Borower B"'], ["Borrower A"]))
+        self.assertEqual(self.post("debts", {"query": "Payee="})[0], 400)
+        self.assertEqual(server.session.profile.debt_query, got["query"])
+        self.assertEqual(self.post("debts", {"query": "Amount&gt;5"})[1]["section"]["query"], "Amount>5")
+        self.assertEqual(self.post("debts", {"query": ""})[1]["section"]["query"], "")
 
     def test_a_rejected_change_leaves_nothing_behind(self):
         before = server.session.profile.to_dict()

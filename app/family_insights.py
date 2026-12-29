@@ -83,7 +83,7 @@ def build_family_care_report(
 
     for t in filt_txns:
         mem, hits = match(t)
-        if not mem:
+        if not mem or t.left_out:
             continue
         if engine.profile.is_financing(t.category):
             if t.amount < 0:
@@ -140,7 +140,7 @@ def build_family_care_report(
     all_prim_gross = all_prim_ret = 0.0
     for t in all_txns:
         mem, _ = match(t)
-        if not mem or t.kind in ("income", "capital") or engine.profile.is_financing(t.category):
+        if not mem or t.left_out or t.kind in ("income", "capital") or engine.profile.is_financing(t.category):
             continue
         if t.kind == "loan":
             if mem == primary:

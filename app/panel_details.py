@@ -13,6 +13,7 @@ from app.clustering import build_payee_segments
 from app.deep_insights import build_cfp_advisory, build_self_improvement_plan
 from app.forecasting import build_forecast
 from app.ml_engine import build_credit_card_health
+from app.people import build_owed
 from app.predictive import (
     build_bill_calendar,
     build_emi_outlook,
@@ -479,6 +480,14 @@ class PanelDetails(Base):
         c = x.get("check")
         test = f" A test on last year predicted that {c['predicted_return_pct']:.0f}% would return and {c['actual_return_pct']:.0f}% did, so the estimates here are scaled down to match." if c else ""
         return f"Of {self.fm(x['outstanding'])} still out, about {self.fm(x['expected_12m'])} is likely within a year.{test}"
+
+    def d_table_owed(self) -> str | None:
+        rows = build_owed(self.e)
+        if not rows:
+            return None
+        old, never, cut = min(rows, key=lambda r: r["since"]), sum(not r["last_paid"] for r in rows), sum(bool(r["counted"]) for r in rows)
+        return (f"The oldest is open since {old['since']}: {old['person']}, {self.fm(old['owed'])}. " + (f"You have not paid anything back yet to {never} of {len(rows)}." if never else "You have paid something back to everybody.")
+                + (f" For {cut} of them your filters leave out entries, which can make a debt look larger or smaller than it is." if cut else ""))
 
     # ----- Pros & cons -----
     def d_chart_pc_quad(self) -> str | None:

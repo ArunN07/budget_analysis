@@ -8,7 +8,7 @@ import tests  # noqa: F401  Before any app module: keeps data/ safe.
 from app import server
 from app.advisor import build_panel_notes
 from app.investing import build_investing, xirr
-from app.people import build_people
+from app.people import build_owed, build_people
 from app.profile import FinanceProfile
 from app.separation import _rank_p, build_separation
 from tests.test_metrics import make_engine
@@ -225,6 +225,21 @@ class PeopleTests(unittest.TestCase):
         rows = [*household(), self.loan("2025-01-05", 200000, "Kala", "Land"), self.loan("2025-04-05", -250000, "Kala", "Land debt")]
         flows = build_people(make_engine(self, rows))["flows"]
         self.assertEqual((flows["borrowed"]["2025 Q1"], flows["repaid"]["2025 Q2"], flows["lent"]["2025 Q2"] >= 50000), (200000, 200000, True))
+
+    def test_what_you_owe_starts_when_you_were_last_even(self):
+        rows = [*household(),
+                self.loan("2015-01-05", 900, "Kala", "Old debt"), self.loan("2015-02-05", -900, "Kala"),  # Settled long ago.
+                self.loan("2024-01-05", -300, "Kala"), self.loan("2024-02-05", 1000, "Kala", "Roof"), self.loan("2024-03-05", 50, "Kala", "Lunch"), self.loan("2024-04-05", -200, "Kala"),
+                self.loan("2024-05-05", 5000, "Mani", "Divorce Expenses"), self.loan("2024-06-05", -80, "Asha"), self.loan("2024-06-06", 80, "Asha"), self.loan("2024-06-07", -40, "Bala"), self.loan("2024-07-01", 10, "Tara")]
+        e = make_engine(self, rows, profile=life())
+        owed = build_owed(e)
+        self.assertEqual([(r["person"], r["owed"], r["borrowed"], r["paid"], r["since"], r["last_paid"], r["what"]) for r in owed],
+                         [("Mani", 5000, 5000, 0, "2024-05-05", None, ""), ("Kala", 550, 750, 200, "2024-02-05", "2024-04-05", "Roof"), ("Tara", 10, 10, 0, "2024-07-01", None, "")])  # Her entry only repeats her name.
+        self.assertEqual({r["person"]: -r["owed"] for r in owed}, {p["person"]: p["balance"] for p in build_people(e)["people"] if p["balance"] < 0})
+
+    def test_what_you_owe_follows_the_filters(self):
+        rows = [*household(), self.loan("2015-01-05", 900, "Kala"), self.loan("2024-01-05", 100, "Kala")]
+        self.assertEqual([(r["owed"], r["counted"]) for r in build_owed(make_engine(self, rows, profile=life(debt_rules={"Kala": {"start": "2020-01-01"}})))], [(100, "since 2020-01-01")])
 
     def test_payments_passed_on_are_not_new_loans(self):
         rows = [*household()]

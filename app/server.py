@@ -46,6 +46,7 @@ from app.ml_engine import (
     build_credit_card_health,
     run_ml_analysis,
 )
+from app.people import build_owed
 from app.png import trim_bottom
 from app.predictive import (
     build_bill_calendar,
@@ -577,7 +578,7 @@ def api_family_outlook() -> dict[str, Any]:
 
 @app.get("/api/lending-emi")
 def api_lending_emi() -> dict[str, Any]:
-    return {"lending": build_lending_outlook(engine), "emi": build_emi_outlook(engine)}
+    return {"lending": build_lending_outlook(engine), "emi": build_emi_outlook(engine), "owed": build_owed(engine)}
 
 
 @app.get("/api/advisor-plan")

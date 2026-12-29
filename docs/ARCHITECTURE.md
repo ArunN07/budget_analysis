@@ -135,6 +135,7 @@ sequenceDiagram
 | `app/loans.py` | Where a loan stands: EMIs paid and left, balance, rate, and end, and the split of EMIs into loan and interest, from the entered terms and the ledger |
 | `app/goal.py` | Goal planner: what can be cut, the month-by-month calculation, the search for the smallest cut, steps, and the solution for every page |
 | `app/ml_lab.py`, `app/learners.py` | ML Lab: the contest, one part per panel, and the notes. The learning methods themselves are in `learners.py` and know nothing about money |
+| `app/debt_filter.py` | Which personal loans count: the rule of each person and the parser of the query for everybody |
 | `app/economics.py`, `app/stats.py` | Economist's View (models, reading, notes) and its small statistics toolbox |
 | `app/analytics.py` | `BudgetEngine`: CSV loader, profile-driven classification & dynamic account synthesis, global filter engine, 4-level drilldown tree, 4-pillar buckets, daily/heatmap/D3 gallery data |
 | `app/forecasting.py` | Eight competing forecasts, rolling back-tests, blending, and Monte Carlo from real forecast errors. Every panel uses this one forecast |

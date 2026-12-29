@@ -12,11 +12,11 @@
       document.documentElement.dataset.theme = t === "light" ? "light" : "dark";
     })();
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=20270201" />
-  <link id="css-print-screen" rel="stylesheet" media="print" href="/static/print_screen.css?v=20270201" />
-  <link rel="stylesheet" href="/static/print_report.css?v=20270201" />
+  <link rel="stylesheet" href="/static/styles.css?v=20270403" />
+  <link id="css-print-screen" rel="stylesheet" media="print" href="/static/print_screen.css?v=20270403" />
+  <link rel="stylesheet" href="/static/print_report.css?v=20270403" />
   <script>if (new URLSearchParams(location.search).get("print_mode") === "1") document.getElementById("css-print-screen").remove();</script>
-  <script src="/static/session.js?v=20270201"></script>
+  <script src="/static/session.js?v=20270403"></script>
   <script src="/static/vendor/d3.v7.min.js"></script>
   <script src="/static/vendor/d3-sankey.min.js"></script>
 </head>
@@ -659,6 +659,7 @@
       <div class="card">
         <div class="card-header">
           <h2 class="card-title">Debt Return Loyalty, Money Leaks &amp; Luxury Audit (Live Model)</h2>
+          <button type="button" class="set-link" data-settings="debts">Choose which debts count</button>
           <span id="lux-badge" class="badge">Calculating...</span>
         </div>
         <div id="lux-verdict" class="issue-card" style="margin-bottom:14px;"></div>
@@ -856,12 +857,13 @@
         </div>
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title">Lending Tide: How Lent Money Comes Back</h2>
+            <h2 class="card-title">Lending Tide: How Lent Money Comes Back</h2><button type="button" class="set-link" data-settings="debts">Choose what counts</button>
             <span class="card-hint">The curve is your own history of repayments</span>
           </div>
           <div id="chart-lending" class="chart-box" style="min-height:300px;"></div><div class="table-wrap" style="max-height:230px;"><table id="table-lending"><thead><tr><th>Person</th><th class="num">Still out</th><th class="num">Oldest (days)</th><th class="num">Chance in 1 yr</th><th class="num">Likely in 1 yr</th></tr></thead><tbody></tbody></table></div>
         </div>
       </div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Money You Owe to People</h2><button type="button" class="set-link" data-settings="debts">Choose what counts</button><span class="card-hint">Without bank loans and credit cards · click a person to see the entries</span></div><div class="table-wrap"><table id="table-owed"><thead><tr><th>Person</th><th class="num">You still owe</th><th class="num">Borrowed</th><th class="num">Paid back</th><th>Open since</th><th>Last paid back</th></tr></thead><tbody></tbody></table></div></div>
     </section>
 
     <section id="tab-proscons" class="tab-panel">
@@ -1265,39 +1267,46 @@
     <section id="tab-mlab" class="tab-panel">
       <h2 class="print-section-title">ML Lab: 20 Methods</h2>
       <div class="card kpi-card"><div class="card-header"><h2 class="card-title">Key Figures: ML Lab</h2></div><div id="lab-kpis" class="kpi-grid"></div></div>
+      <h3 class="lab-part">What your months tell you<small>Start here. These describe what happened, so you can act on them.</small></h3>
+      <div class="grid-2">
+        <div class="card"><div class="card-header"><h2 class="card-title">What Makes a Month Costly</h2><span class="card-hint">Costly months of the last five years · click a category to see its payments</span></div><p class="lab-says" data-says="causes" hidden></p><div id="chart-lab-causes" class="chart-box"></div></div>
+        <div class="card"><div class="card-header"><h2 class="card-title">PCA: Categories That Move Together</h2><span class="card-hint">Arrows in the same direction rise together · click a category</span></div><p class="lab-says" data-says="pca" hidden></p><div id="chart-lab-pca" class="chart-box"></div></div>
+      </div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Linear Regression: Where Your Cost of Living Is Heading</h2><span class="card-hint">Last three years and the next one · click a month to see its payments</span></div><p class="lab-says" data-says="line" hidden></p><div id="chart-lab-line" class="chart-box"></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Hidden Markov Model: Calm and Costly Phases</h2><span class="card-hint">Cost against the year before, with the main reason of each phase · click a month to see its payments</span></div><p class="lab-says" data-says="states" hidden></p><div id="chart-lab-states" class="chart-box"></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Reinforcement Learning: When Should Wants Wait?</h2><span class="card-hint">A rule learned by trying it on your own months</span></div><p class="lab-says" data-says="policy" hidden></p><div id="chart-lab-policy" class="chart-box"></div></div>
+      <h3 class="lab-part">Can a costly month be seen coming?<small>A fair test of nine methods on months they did not know.</small></h3>
+      <div class="grid-2">
+        <div class="card"><div class="card-header"><h2 class="card-title">Contest: Who Can Predict a Costly Month?</h2><span class="card-hint">Nine methods, the same facts, only unseen months</span></div><p class="lab-says" data-says="contest" hidden></p><div id="chart-lab-contest" class="chart-box"></div></div>
+        <div class="card"><div class="card-header"><h2 class="card-title">ROC Curve: Hits Against False Alarms</h2><span class="card-hint">The further above the dashed line, the better</span></div><p class="lab-says" data-says="roc" hidden></p><div id="chart-lab-roc" class="chart-box"></div></div>
+      </div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Walk-Forward Test: Learned Before, Tested After</h2><span class="card-hint">One row per year · click a month to see its payments</span></div><p class="lab-says" data-says="folds" hidden></p><div id="chart-lab-folds" class="chart-box"></div></div>
+      <div class="grid-2">
+        <div class="card"><div class="card-header"><h2 class="card-title">Feature Importance: Which Fact Helps?</h2><span class="card-hint">In grey: the same fact as a simple count</span></div><p class="lab-says" data-says="importance" hidden></p><div id="chart-lab-importance" class="chart-box"></div></div>
+        <div class="card"><div class="card-header"><h2 class="card-title">Bias and Variance: Too Simple or Too Clever</h2><span class="card-hint">The same tree with more and more questions</span></div><p class="lab-says" data-says="balance" hidden></p><div id="chart-lab-balance" class="chart-box"></div></div>
+      </div>
+      <h3 class="lab-part">How each method looks at next month<small>Nine ways to answer the same question. The label on each chart says whether you can rely on it.</small></h3>
+      <div class="grid-2">
+        <div class="card"><div class="card-header"><h2 class="card-title">Logistic Regression: From Facts to a Chance</h2><span class="card-hint">Dots are months, squares show what really happened · click a dot to see its payments</span></div><p class="lab-says" data-says="logistic" hidden></p><div id="chart-lab-logistic" class="chart-box"></div></div>
+        <div class="card"><div class="card-header"><h2 class="card-title">K-Nearest Neighbours: Months Like the Next One</h2><span class="card-hint">What the most similar months would cost today · click one to see its payments</span></div><p class="lab-says" data-says="neighbours" hidden></p><div id="chart-lab-neighbours" class="chart-box"></div></div>
+      </div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Decision Tree: Three Questions to an Answer</h2><span class="card-hint">The thick line is the way of the coming month · amounts are in today's level</span></div><p class="lab-says" data-says="tree" hidden></p><div id="chart-lab-tree" class="chart-box"></div></div>
+      <div class="grid-2">
+        <div class="card"><div class="card-header"><h2 class="card-title">Random Forest: 60 Trees Vote</h2><span class="card-hint">Each tree knows other months and asks other questions</span></div><p class="lab-says" data-says="forest" hidden></p><div id="chart-lab-forest" class="chart-box"></div></div>
+        <div class="card"><div class="card-header"><h2 class="card-title">Gradient Boosting: Small Repairs Add Up</h2><span class="card-hint">The chance for next month after every round</span></div><p class="lab-says" data-says="boosting" hidden></p><div id="chart-lab-boosting" class="chart-box"></div></div>
+      </div>
+      <div class="grid-2">
+        <div class="card"><div class="card-header"><h2 class="card-title">Support Vector Machine: The Widest Gap</h2><span class="card-hint">Two facts only, so that the line can be drawn</span></div><p class="lab-says" data-says="svm" hidden></p><div id="chart-lab-svm" class="chart-box"></div></div>
+        <div class="card"><div class="card-header"><h2 class="card-title">Neural Network: Layers of Small Sums</h2><span class="card-hint">The numbers show how active each unit is for next month</span></div><p class="lab-says" data-says="network" hidden></p><div id="chart-lab-network" class="chart-box"></div></div>
+      </div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Attention: Which Past Months Matter Now?</h2><span class="card-hint">Click a month to see its payments</span></div><p class="lab-says" data-says="attention" hidden></p><div id="chart-lab-attention" class="chart-box"></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">LSTM: A Network With a Memory</h2><span class="card-hint">What it keeps, stores, and shows in every month</span></div><p class="lab-says" data-says="lstm" hidden></p><div id="chart-lab-lstm" class="chart-box"></div></div>
+      <h3 class="lab-part">How learning works<small>Two short looks behind the curtain, and the list of all twenty.</small></h3>
+      <div class="grid-2">
+        <div class="card"><div class="card-header"><h2 class="card-title">Gradient Descent: Walking Down to the Lowest Error</h2><span class="card-hint">How a model finds its weights</span></div><p class="lab-says" data-says="descent" hidden></p><div id="chart-lab-descent" class="chart-box"></div></div>
+        <div class="card"><div class="card-header"><h2 class="card-title">Regularisation: Putting a Brake on Weights</h2><span class="card-hint">A stronger brake makes the model more careful</span></div><p class="lab-says" data-says="shrink" hidden></p><div id="chart-lab-shrink" class="chart-box"></div></div>
+      </div>
       <div class="card"><div class="card-header"><h2 class="card-title">Twenty Methods and What They Say About Your Money</h2><span class="card-hint">Click a row to go to its panel</span></div><div class="table-wrap"><table id="table-lab-map"><thead><tr><th class="num">No.</th><th>Method</th><th>The Idea</th><th>What It Finds in Your Ledger</th><th>Verdict</th></tr></thead><tbody></tbody></table></div></div>
-      <div class="grid-2">
-        <div class="card"><div class="card-header"><h2 class="card-title">Contest: Who Can Predict a Costly Month?</h2><span class="card-hint">Nine methods, the same facts, only unseen months</span></div><div id="chart-lab-contest" class="chart-box"></div></div>
-        <div class="card"><div class="card-header"><h2 class="card-title">ROC Curve: Hits Against False Alarms</h2><span class="card-hint">The further above the dashed line, the better</span></div><div id="chart-lab-roc" class="chart-box"></div></div>
-      </div>
-      <div class="card"><div class="card-header"><h2 class="card-title">Walk-Forward Test: Learned Before, Tested After</h2><span class="card-hint">One row per year · click a month to see its payments</span></div><div id="chart-lab-folds" class="chart-box"></div></div>
-      <div class="grid-2">
-        <div class="card"><div class="card-header"><h2 class="card-title">Logistic Regression: From Facts to a Chance</h2><span class="card-hint">Each dot is a month · click it to see its payments</span></div><div id="chart-lab-logistic" class="chart-box"></div></div>
-        <div class="card"><div class="card-header"><h2 class="card-title">Feature Importance: Which Fact Helps?</h2><span class="card-hint">Each fact is mixed up in turn, to see what gets lost</span></div><div id="chart-lab-importance" class="chart-box"></div></div>
-      </div>
-      <div class="grid-2">
-        <div class="card"><div class="card-header"><h2 class="card-title">K-Nearest Neighbours: Months Like the Next One</h2><span class="card-hint">The closer to the centre, the more alike</span></div><div id="chart-lab-neighbours" class="chart-box"></div></div>
-        <div class="card"><div class="card-header"><h2 class="card-title">Support Vector Machine: The Widest Gap</h2><span class="card-hint">Two facts only, so that the line can be drawn</span></div><div id="chart-lab-svm" class="chart-box"></div></div>
-      </div>
-      <div class="card"><div class="card-header"><h2 class="card-title">Decision Tree: Three Questions to an Answer</h2><span class="card-hint">The thick line is the way of the coming month</span></div><div id="chart-lab-tree" class="chart-box"></div></div>
-      <div class="grid-2">
-        <div class="card"><div class="card-header"><h2 class="card-title">Random Forest: 60 Trees Vote</h2><span class="card-hint">Each tree knows other months and asks other questions</span></div><div id="chart-lab-forest" class="chart-box"></div></div>
-        <div class="card"><div class="card-header"><h2 class="card-title">Gradient Boosting: Small Repairs Add Up</h2><span class="card-hint">The chance for next month after every round</span></div><div id="chart-lab-boosting" class="chart-box"></div></div>
-      </div>
-      <div class="grid-2">
-        <div class="card"><div class="card-header"><h2 class="card-title">Neural Network: Layers of Small Sums</h2><span class="card-hint">The numbers show how active each unit is for next month</span></div><div id="chart-lab-network" class="chart-box"></div></div>
-        <div class="card"><div class="card-header"><h2 class="card-title">PCA: Categories That Move Together</h2><span class="card-hint">Arrows in the same direction rise together · click a category</span></div><div id="chart-lab-pca" class="chart-box"></div></div>
-      </div>
-      <div class="card"><div class="card-header"><h2 class="card-title">Attention: Which Past Months Matter Now?</h2><span class="card-hint">Click a month to see its payments</span></div><div id="chart-lab-attention" class="chart-box"></div></div>
-      <div class="card"><div class="card-header"><h2 class="card-title">LSTM: A Network With a Memory</h2><span class="card-hint">What it keeps, stores, and shows in every month</span></div><div id="chart-lab-lstm" class="chart-box"></div></div>
-      <div class="card"><div class="card-header"><h2 class="card-title">Linear Regression: Where Your Cost of Living Is Heading</h2><span class="card-hint">Last 36 months · click a month to see its payments</span></div><div id="chart-lab-line" class="chart-box"></div></div>
-      <div class="card"><div class="card-header"><h2 class="card-title">Hidden Markov Model: Calm and Costly Phases</h2><span class="card-hint">Cost against the year before · click a month to see its payments</span></div><div id="chart-lab-states" class="chart-box"></div></div>
-      <div class="card"><div class="card-header"><h2 class="card-title">Reinforcement Learning: When Should Wants Wait?</h2><span class="card-hint">A rule learned by trying it on your own months</span></div><div id="chart-lab-policy" class="chart-box"></div></div>
-      <div class="grid-2">
-        <div class="card"><div class="card-header"><h2 class="card-title">Gradient Descent: Walking Down to the Lowest Error</h2><span class="card-hint">How a model finds its weights</span></div><div id="chart-lab-descent" class="chart-box"></div></div>
-        <div class="card"><div class="card-header"><h2 class="card-title">Regularisation: Putting a Brake on Weights</h2><span class="card-hint">A stronger brake makes the model more careful</span></div><div id="chart-lab-shrink" class="chart-box"></div></div>
-      </div>
-      <div class="card"><div class="card-header"><h2 class="card-title">Bias and Variance: Too Simple or Too Clever</h2><span class="card-hint">The same tree with more and more questions</span></div><div id="chart-lab-balance" class="chart-box"></div></div>
     </section>
 
     <section id="tab-economics" class="tab-panel">
@@ -1337,7 +1346,7 @@
         <div class="card"><div class="card-header"><h2 class="card-title">Where Sold Funds Went</h2><span class="card-hint">What else happened in the quarters with fund sales</span></div><div id="chart-inv-sales" class="chart-box" style="min-height:300px;"></div></div>
         <div class="card"><div class="card-header"><h2 class="card-title">Who Gets Your Income First</h2><span class="card-hint">Lenders or your own future · values above 70% are cut off and labelled</span></div><div id="chart-inv-lenders" class="chart-box" style="min-height:300px;"></div></div>
       </div>
-      <div class="card"><div class="card-header"><h2 class="card-title">Family Ledger: Who Owes Whom</h2><span class="card-hint">Above the line they owe you, below it you owe them · dashed: the running repayment plan</span></div><div id="chart-inv-people" class="chart-box" style="min-height:340px;"></div></div>
+      <div class="card"><div class="card-header"><h2 class="card-title">Family Ledger: Who Owes Whom</h2><button type="button" class="set-link" data-settings="debts">Choose what counts</button><span class="card-hint">Above the line they owe you, below it you owe them · dashed: the running repayment plan</span></div><div id="chart-inv-people" class="chart-box" style="min-height:340px;"></div></div>
       <div class="card"><div class="card-header"><h2 class="card-title">People, Instalments, and Payments You Passed On</h2><span class="card-hint">Read from the person, amount, and note of every entry</span></div><div class="table-wrap"><table id="table-inv-people"><thead><tr><th>Person</th><th class="num">Balance</th><th class="num">Regular instalment</th><th>Paid back by</th><th class="num">Newly lent, 12 months</th><th>Paid for them and returned</th></tr></thead><tbody></tbody></table></div></div>
       <div class="grid-2">
         <div class="card"><div class="card-header"><h2 class="card-title">Investor Habit Rings</h2><span class="card-hint">A full ring is 100</span></div><div id="chart-inv-habits" class="chart-box" style="min-height:340px;"></div></div>
@@ -1432,7 +1441,7 @@
       </div>
     </section>
     <section id="tab-setup" class="tab-panel">
-      <nav id="set-nav" class="set-nav" role="tablist" aria-label="Parts of the settings"><button type="button" role="tab" data-set="data" aria-controls="set-data">Data</button><button type="button" role="tab" data-set="goal" aria-controls="set-goal">Goal</button><button type="button" role="tab" data-set="loans" aria-controls="set-loans">Loans</button><button type="button" role="tab" data-set="investments" aria-controls="set-investments">Investments</button><button type="button" role="tab" data-set="payments" aria-controls="set-payments">One-Time and Regular</button><button type="button" role="tab" data-set="categories" aria-controls="set-categories">Categories</button><button type="button" role="tab" data-set="you" aria-controls="set-you">You and Your Family</button><button type="button" role="tab" data-set="rules" aria-controls="set-rules">Rules and Words</button></nav>
+      <nav id="set-nav" class="set-nav" role="tablist" aria-label="Parts of the settings"><button type="button" role="tab" data-set="data" aria-controls="set-data">Data</button><button type="button" role="tab" data-set="goal" aria-controls="set-goal">Goal</button><button type="button" role="tab" data-set="loans" aria-controls="set-loans">Loans</button><button type="button" role="tab" data-set="debts" aria-controls="set-debts">Debts with People</button><button type="button" role="tab" data-set="investments" aria-controls="set-investments">Investments</button><button type="button" role="tab" data-set="payments" aria-controls="set-payments">One-Time and Regular</button><button type="button" role="tab" data-set="categories" aria-controls="set-categories">Categories</button><button type="button" role="tab" data-set="you" aria-controls="set-you">You and Your Family</button><button type="button" role="tab" data-set="rules" aria-controls="set-rules">Rules and Words</button></nav>
       <div id="set-data" class="set-page">
       <div class="setup-card">
         <h2>Where your data comes from</h2>
@@ -1490,6 +1499,36 @@
         <h2>Earlier loans</h2>
         <p class="card-hint">What did they pay for? Only things that still have a value belong here.</p>
         <div class="table-wrap setup-table"><table><thead><tr><th>Loan</th><th>Paid for</th><th></th></tr></thead><tbody id="set-earlier-rows"></tbody></table></div>
+      </div>
+      </div>
+      <div id="set-debts" class="set-page" hidden>
+      <div class="setup-card">
+        <h2>Which debts count, person by person</h2>
+        <p class="card-hint">Without a row here, all Loan To and Loan From entries of a person count. In a row, only entries from the chosen day that also fit every condition count. Each part is optional. Account balances and the Transaction Ledger do not change.</p>
+        <div id="set-debt-rows"></div>
+        <button type="button" id="set-debt-add" class="btn btn-ghost">+ Add a person</button>
+      </div>
+      <div class="setup-card">
+        <h2>One query for everybody</h2>
+        <p class="card-hint">For rules that the rows cannot express. Write it as in Splunk: an entry counts when the query is true. If a person also has a row above, both must agree.</p>
+        <textarea id="set-debt-query" rows="6" spellcheck="false" maxlength="10000" aria-label="Query" placeholder='(Payee!="Name A" AND Payee!="Name B") OR (Payee="Name A" AND Note!="Plot" AND Date>="2018-08-01")'></textarea>
+        <div class="debt-actions"><button type="button" id="set-debt-query-save" class="btn">Save query</button><button type="button" id="set-debt-query-clear" class="btn btn-ghost">Remove query</button><span id="set-debt-query-msg" class="set-state" role="status"></span></div>
+        <div id="set-debt-doubts" role="status"></div>
+        <details class="debt-help"><summary>How to write a query</summary>
+          <ul>
+            <li>Columns: <code>Payee</code>, <code>Note</code>, <code>Description</code>, <code>Category</code>, <code>Account</code>, <code>Amount</code> (without a minus sign), <code>Date</code> or <code>_time</code>.</li>
+            <li>Texts: <code>Note="Plot"</code>, <code>Note!="Plot"</code>, and <code>*</code> for anything: <code>Note!="*plot*"</code>. Upper and lower case are the same.</li>
+            <li>Several names: <code>Payee IN ("Name A", "Name B")</code>. To leave them out: <code>NOT Payee IN ("Name A", "Name B")</code>.</li>
+            <li>Dates: <code>Date&gt;="2018-08-01"</code>, or seconds as in Splunk: <code>_time&gt;=1533081600</code>.</li>
+            <li>Join with <code>AND</code>, <code>OR</code>, <code>NOT</code>, and brackets. Without brackets, AND is stronger than OR.</li>
+          </ul>
+        </details>
+      </div>
+      <div class="setup-card">
+        <h2>What is left out now</h2>
+        <p id="set-debt-sum" class="card-hint"></p>
+        <div class="table-wrap"><table id="set-debt-left" hidden><thead><tr><th>Person</th><th class="num">Left out</th><th class="num">Open with all entries</th><th class="num">Open as it counts now</th></tr></thead><tbody></tbody></table></div>
+        <p class="card-hint">Above zero, the person owes you. Below zero, you owe the person.</p>
       </div>
       </div>
       <div id="set-investments" class="set-page" hidden>
@@ -1597,25 +1636,25 @@
   <div id="sync-toast" class="sync-toast" role="status" hidden><i aria-hidden="true"></i><span></span><button type="button" class="icon-btn" aria-label="Close">&times;</button></div>
 
   <div id="tooltip" class="d3-tooltip"></div>
-  <script src="/static/app.js?v=20270201"></script>
-  <script src="/static/deep_tabs.js?v=20270201"></script>
-  <script src="/static/family_savings_tabs.js?v=20270201"></script>
-  <script src="/static/predict_tab.js?v=20270201"></script>
-  <script src="/static/purpose_tabs.js?v=20270201"></script>
-<script src="/static/separation_tab.js?v=20270201"></script>
-<script src="/static/investing_tab.js?v=20270201"></script>
-  <script src="/static/economics_tab.js?v=20270201"></script>
-  <script src="/static/ml_lab_tab.js?v=20270201"></script>
-  <script src="/static/loan_terms.js?v=20270201"></script>
-  <script src="/static/goal_tab.js?v=20270201"></script>
-  <script src="/static/advisor_notes.js?v=20270201"></script>
-  <script src="/static/panel_guide.js?v=20270201"></script>
-  <script src="/static/print_layout.js?v=20270201"></script>
-  <script src="/static/settings_tab.js?v=20270201"></script>
-  <script src="/static/setup_tab.js?v=20270201"></script>
-  <script src="/static/data_refresh.js?v=20270201"></script>
-  <script src="/static/panel_export.js?v=20270201"></script>
-  <script src="/static/page_export.js?v=20270201"></script>
+  <script src="/static/app.js?v=20270403"></script>
+  <script src="/static/deep_tabs.js?v=20270403"></script>
+  <script src="/static/family_savings_tabs.js?v=20270403"></script>
+  <script src="/static/predict_tab.js?v=20270403"></script>
+  <script src="/static/purpose_tabs.js?v=20270403"></script>
+<script src="/static/separation_tab.js?v=20270403"></script>
+<script src="/static/investing_tab.js?v=20270403"></script>
+  <script src="/static/economics_tab.js?v=20270403"></script>
+  <script src="/static/ml_lab_tab.js?v=20270403"></script>
+  <script src="/static/loan_terms.js?v=20270403"></script>
+  <script src="/static/goal_tab.js?v=20270403"></script>
+  <script src="/static/advisor_notes.js?v=20270403"></script>
+  <script src="/static/panel_guide.js?v=20270403"></script>
+  <script src="/static/print_layout.js?v=20270403"></script>
+  <script src="/static/settings_tab.js?v=20270403"></script>
+  <script src="/static/setup_tab.js?v=20270403"></script>
+  <script src="/static/data_refresh.js?v=20270403"></script>
+  <script src="/static/panel_export.js?v=20270403"></script>
+  <script src="/static/page_export.js?v=20270403"></script>
 </body>
 </html>
 

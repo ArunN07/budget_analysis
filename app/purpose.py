@@ -222,7 +222,7 @@ def _money_eq(engine: BudgetEngine) -> dict[str, Any]:
     lent: Counter[str] = Counter()
     returned = 0.0
     for t in engine.transactions:
-        if t.kind == "loan" and t.ym in window:
+        if t.is_debt and t.ym in window:
             if t.amount < 0:
                 lent[t.ym] -= t.amount
             else:

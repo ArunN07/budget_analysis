@@ -47,7 +47,7 @@
   // ---------- the page and its parts ----------
   const PARTS = {
     data: () => window.renderSetupData(), goal: () => window.renderGoalSettings(), categories: () => window.renderSetupCategories(),
-    loans: async () => drawLoans(await apiGet("/api/settings/loans")), investments: async () => drawInvestments(await apiGet("/api/settings/investments")),
+    loans: async () => drawLoans(await apiGet("/api/settings/loans")), debts: async () => drawDebts(await apiGet("/api/settings/debts")), investments: async () => drawInvestments(await apiGet("/api/settings/investments")),
     payments: async () => drawPayments(await apiGet("/api/settings/payments")), you: async () => drawYou(await apiGet("/api/settings/you")), rules: async () => drawRules(await apiGet("/api/settings/rules")),
   };
   const current = () => { const p = sessionStorage.getItem(PART_KEY); return p in PARTS ? p : "data"; };
@@ -142,6 +142,137 @@
     });
     row.querySelector('[data-act="clear"]').addEventListener("click", (e) => put({}, e.currentTarget));
     row.querySelectorAll("input[data-k]").forEach((el) => el.addEventListener("keydown", (e) => { if (e.key === "Enter") row.querySelector('[data-act="save"]').click(); }));
+  }
+
+  // ---------- debts with people ----------
+  let debts = null;
+  const debtRows = () => [...$("set-debt-rows").querySelectorAll(".debt-row")], debtOf = (name) => debts.people.find((p) => p.person === name);
+
+  /** Everybody has one row at most, so a name with a row is not offered in the other rows. */
+  function offerPeople() {
+    const who = (r) => r.querySelector("[data-who]"), taken = new Set(debtRows().map((r) => who(r).value).filter(Boolean));
+    debtRows().forEach((r) => {
+      const sel = who(r), own = sel.value;
+      sel.innerHTML = options([...(own ? [] : [["", "Choose a person…"]]), ...debts.people.filter((p) => p.person === own || !taken.has(p.person)).map((p) => [p.person, `${p.person} (${p.entries.toLocaleString()} ${p.entries === 1 ? "entry" : "entries"})`])], own);
+    });
+    $("set-debt-add").disabled = debts.people.length <= debtRows().length;
+    $("set-debt-add").textContent = debtRows().length ? "+ Add another person" : "+ Add a person";
+  }
+
+  const owes = (p, v) => (Math.abs(v) < 1 ? "nobody owes anything" : v > 0 ? `${p.person} owes you ${fmtINR(v)}` : `you owe ${p.person} ${fmtINR(-v)}`);
+
+  /** What the filter does: how many entries are left out, and what they would change. */
+  function describeDebt(row) {
+    const p = debtOf(row.querySelector("[data-who]").value), text = row.querySelector("small"), n = p && `${p.entries.toLocaleString()} ${p.entries === 1 ? "entry" : "entries"}`;
+    text.className = "";
+    if (!p) { text.textContent = ""; return; }
+    if (!p.entries) { text.textContent = "This name is no longer in your records. You can remove it."; return; }
+    if (!p.left_out) { text.textContent = `${n} from ${p.first} to ${p.last}. All of them count.`; return; }
+    text.classList.toggle("warn", Math.abs(p.open_left) >= 1);
+    text.textContent = `${p.left_out.toLocaleString()} of ${n} ${p.left_out === 1 ? "is" : "are"} left out. With all entries, ${owes(p, p.open_left + p.open_now)}. With what counts now, ${p.left_out === p.entries ? "this person is in no debt figure" : owes(p, p.open_now)}.`;
+  }
+
+  // One save after the other: while a date is typed the field reports several changes.
+  let debtQueue = Promise.resolve(), debtLists = 0;
+  const inTurn = (job) => (debtQueue = debtQueue.then(job, job));
+
+  const COLUMNS = ["Note", "Description", "Category", "Account", "Amount", "Date"];
+  const TEXT_HOWS = [["is_not", "is not"], ["is", "is"], ["has_not", "does not contain"], ["has", "contains"]], NUMBER_HOWS = { Amount: [["min", "is at least"], ["max", "is at most"]], Date: [["max", "is on or before"], ["min", "is on or after"]] };
+
+  /** One condition of a person: a column, a comparison, and a value that the records of this person suggest. */
+  function addCondition(row, put, c = { column: "Note", how: "is_not", value: "" }) {
+    const box = document.createElement("div"), list = `debt-values-${++debtLists}`;
+    box.className = "debt-if";
+    box.innerHTML = `<span></span><select data-column aria-label="Column">${options(COLUMNS.map((x) => [x, x]), c.column)}</select><select data-how aria-label="Comparison"></select><input data-value aria-label="Value" list="${list}" maxlength="200" /><datalist id="${list}"></datalist><button type="button" class="btn btn-ghost" aria-label="Remove this condition">×</button>`;
+    const [column, how, value] = ["column", "how", "value"].map((k) => box.querySelector(`[data-${k}]`));
+    const fit = (chosen, text) => {
+      how.innerHTML = options(NUMBER_HOWS[column.value] || TEXT_HOWS, chosen);
+      value.type = { Amount: "number", Date: "date" }[column.value] || "text";
+      value.placeholder = value.type === "text" ? "Choose or type a text" : "";
+      value.value = text;
+    };
+    value.addEventListener("focus", () => { box.querySelector("datalist").innerHTML = (debtOf(row.querySelector("[data-who]").value)?.values[column.value] || []).map((v) => `<option value="${escapeHtml(v)}"></option>`).join(""); });
+    column.addEventListener("change", () => { fit("", ""); put(); });
+    [how, value].forEach((el) => el.addEventListener("change", put));
+    box.querySelector("button").addEventListener("click", () => { box.remove(); put(); });
+    fit(c.how, c.value);
+    row.querySelector(".debt-ifs").appendChild(box);
+    return box;
+  }
+
+  /** The rule as it stands in the row. null while something is only half filled in. */
+  function readRule(row) {
+    const day = row.querySelector("[data-start]"), parts = [...row.querySelectorAll(".debt-if")].map((b) => ({ el: b.querySelector("[data-value]"), column: b.querySelector("[data-column]").value, how: b.querySelector("[data-how]").value }));
+    if (row.querySelector("[data-never]").checked) return { never: true };
+    if (!day.validity.valid || parts.some((p) => !p.el.validity.valid)) return null; // Half a typed year is not valid yet.
+    return { start: day.value, only: parts.filter((p) => p.el.value.trim()).map((p) => ({ column: p.column, how: p.how, value: p.el.value.trim() })) };
+  }
+
+  function addDebt(p = null) {
+    const row = document.createElement("div"), rule = p?.rule || {};
+    row.className = "debt-row";
+    row.dataset.was = p ? p.person : "";
+    row.innerHTML = `<select data-who aria-label="Person">${p ? options([[p.person, p.person]], p.person) : ""}</select><label data-from>Count from <input data-start type="date" min="1990-01-01" value="${rule.start || ""}" /></label><label><input data-never type="checkbox"${rule.never ? " checked" : ""} /> Count nothing</label><button type="button" class="btn btn-ghost" data-remove aria-label="Remove this person">×</button><span class="set-state" role="status"></span><div class="debt-ifs"></div><button type="button" class="set-link" data-more>+ Add a condition</button><small></small>`;
+    const sel = row.querySelector("[data-who]"), msg = row.querySelector(".set-state"), never = row.querySelector("[data-never]");
+    const state = () => { const r = readRule(row); return r && JSON.stringify([sel.value, r]); };
+    const show = () => ["[data-from]", ".debt-ifs", "[data-more]"].forEach((q) => { row.querySelector(q).hidden = never.checked; });
+    let saved = "";
+    const put = () => inTurn(async () => {
+      const person = sel.value, now = state();
+      if (!row.isConnected || !person || !now || now === saved || (!saved && now === JSON.stringify([person, { start: "", only: [] }]))) return; // Nothing is chosen yet.
+      const out = await tell(msg, () => save("debts", { person, rule: JSON.parse(now)[1], was: row.dataset.was }));
+      saved = out ? now : "?";
+      if (!out) return;
+      row.dataset.was = person;
+      learnDebts(out);
+    });
+    (rule.only || []).forEach((c) => addCondition(row, put, c));
+    if (p) saved = state();
+    show();
+    sel.addEventListener("change", () => { offerPeople(); describeDebt(row); put(); });
+    row.querySelector("[data-start]").addEventListener("change", put);
+    never.addEventListener("change", () => { show(); put(); });
+    row.querySelector("[data-more]").addEventListener("click", () => addCondition(row, put).querySelector("[data-value]").focus());
+    row.querySelector("[data-remove]").addEventListener("click", ({ currentTarget }) => inTurn(async () => {
+      if (row.dataset.was) {
+        const out = await act(currentTarget, msg, () => save("debts", { person: row.dataset.was, rule: null }));
+        if (!out) return;
+        learnDebts(out);
+      }
+      row.remove();
+      offerPeople();
+    }));
+    $("set-debt-rows").appendChild(row);
+    return row;
+  }
+
+  /** New figures after any change. The rows and the query keep what is being typed. */
+  function learnDebts(d) {
+    debts = d;
+    debtRows().forEach(describeDebt);
+    const names = (list) => list.map((x) => `<strong>${escapeHtml(x)}</strong>`).join(", "), left = d.people.filter((p) => p.left_out), sum = (k) => d.people.reduce((n, p) => n + p[k], 0);
+    $("set-debt-doubts").innerHTML = [d.unknown.length ? `Not found in your loan entries: ${names(d.unknown)}. Check the spelling.` : "", d.idle.length ? `Named in the query, but all their entries count: ${names(d.idle)}. This is fine if you want it.` : ""].filter(Boolean).map((t) => `<p>${t}</p>`).join("");
+    $("set-debt-sum").textContent = left.length ? `${sum("left_out").toLocaleString()} of ${sum("entries").toLocaleString()} entries are left out, for ${left.length} of ${d.people.length} people.` : "Nothing is left out. All entries count.";
+    $("set-debt-left").hidden = !left.length;
+    $("set-debt-left").querySelector("tbody").innerHTML = left.sort((a, b) => b.left_out - a.left_out).map((p) => `<tr><td><strong>${escapeHtml(p.person)}</strong></td><td class="num">${p.left_out.toLocaleString()} of ${p.entries.toLocaleString()}</td><td class="num">${fmtINR(p.open_left + p.open_now)}</td><td class="num">${p.left_out === p.entries ? "—" : fmtINR(p.open_now)}</td></tr>`).join("");
+  }
+
+  async function saveQuery(btn, query) {
+    const out = await act(btn, $("set-debt-query-msg"), () => save("debts", { query }), query ? "Saved" : "Removed");
+    if (!out) return;
+    $("set-debt-query").value = out.query;
+    learnDebts(out);
+  }
+
+  function drawDebts(d) {
+    const box = $("set-debt-query"), typing = debts && box.value.trim() !== debts.query, started = debtRows().filter((r) => !r.dataset.was); // Newer data must not remove what is being filled in.
+    debts = d;
+    $("set-debt-rows").innerHTML = d.people.length ? "" : '<p class="card-hint">Your records have no Loan To or Loan From entries.</p>';
+    d.people.filter((p) => p.rule).forEach((p) => addDebt(p));
+    $("set-debt-rows").append(...started.filter((r) => !debtOf(r.querySelector("[data-who]").value)?.rule));
+    if (!typing) box.value = d.query;
+    offerPeople();
+    learnDebts(d);
   }
 
   // ---------- investments ----------
@@ -264,6 +395,9 @@
   window.addEventListener("DOMContentLoaded", () => {
     document.addEventListener("click", (e) => { const link = e.target.closest("[data-settings]"); if (link) window.openSettings(link.dataset.settings); });
     $("set-nav").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { sessionStorage.setItem(PART_KEY, b.dataset.set); refreshActiveTab(); } });
+    $("set-debt-add").addEventListener("click", () => { const row = debtRows().find((r) => !r.querySelector("[data-who]").value) || addDebt(); offerPeople(); row.querySelector("[data-who]").focus(); });
+    $("set-debt-query-save").addEventListener("click", (e) => saveQuery(e.currentTarget, $("set-debt-query").value.trim()));
+    $("set-debt-query-clear").addEventListener("click", (e) => { $("set-debt-query").value = ""; saveQuery(e.currentTarget, ""); });
     $("set-pay-search").addEventListener("input", purchases);
     $("set-pay-show").addEventListener("change", purchases);
     $("set-rule-search").addEventListener("input", filterRules);

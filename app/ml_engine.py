@@ -445,14 +445,14 @@ def _build_diagnostics(
                 "fix": "Pre-plan weekend dining and outing budgets before Friday evening.",
             })
 
-    loan_to = sum(-t.amount for t in engine.transactions if t.kind == "loan" and t.amount < 0)
-    loan_from = sum(t.amount for t in engine.transactions if t.kind == "loan" and t.amount > 0)
+    loan_to = sum(-t.amount for t in engine.transactions if t.is_debt and t.amount < 0)
+    loan_from = sum(t.amount for t in engine.transactions if t.is_debt and t.amount > 0)
     net_loan = loan_to - loan_from
     if abs(net_loan) > scaled(50000):
         issues.append({
             "severity": "medium",
             "title": "Large Unsettled Personal Loans Balance",
-            "finding": f"All-time Loan To ({fm(loan_to)}) minus Loan From ({fm(loan_from)}) leaves a net gap of {fm(net_loan)}.",
+            "finding": f"{'By your filters,' if engine.profile.debt_rules or engine.profile.debt_query else 'All-time'} Loan To ({fm(loan_to)}) minus Loan From ({fm(loan_from)}) leaves a net gap of {fm(net_loan)}.",
             "fix": "Review open loans by Payee in the Ledger to confirm what is still recoverable.",
         })
 
@@ -547,7 +547,7 @@ def _credit_card_health(engine: BudgetEngine) -> dict[str, Any]:
                 leak_net_all[t.category] += t.spend
                 if is_cc and t.amount < 0:
                     leak_cc_gross[t.category] += t.spend
-        if is_cc and t.kind == "loan" and t.amount < 0:
+        if is_cc and t.is_debt and t.amount < 0:
             if t.ym in recent_set: r12_cc_loan_to += t.spend
             if t.ym == latest_ym: latest_cc_loan_to += t.spend
     r12_cc_cats = +r12_cc_cats
@@ -624,7 +624,7 @@ def build_behavioral_intelligence(
     loan_cnt: Counter[str] = Counter()
     # Debt Return Loyalty is always computed All-Time (respecting Account filter) so loans spanning months stay accurate
     for t in engine._filter_txns(account=account, exclude_transfers=False, exclude_loans=False):
-        if t.kind != "loan":
+        if not t.is_debt:
             continue
         person = t.counterparty
         loan_cnt[person] += 1
@@ -652,7 +652,7 @@ def build_behavioral_intelligence(
         borrowers.append({
             "person": p, "lent": round(l_amt, 2), "returned": round(r_amt, 2),
             "net_pending": round(net_pending, 2), "return_rate": round(rate, 1),
-            "status": status, "tx_count": loan_cnt[p],
+            "status": status, "tx_count": loan_cnt[p], "counted": engine.debt_hint(p),
         })
 
     most_loyal = sorted([b for b in borrowers if b["status"] == "Loyal (Settled)"], key=lambda x: x["lent"], reverse=True)[:10]
