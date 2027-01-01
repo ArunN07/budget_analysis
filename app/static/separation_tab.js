@@ -50,9 +50,10 @@ window.renderSeparationTab = async function renderSeparationTab() {
 
 function renderSepLetter(d) {
   const list = (items) => `<ul>${items.filter(Boolean).map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ul>`;
+  const tones = ["sep-col-changed", "sep-col-held", "sep-col-apart"];
   document.getElementById("sep-letter").innerHTML = `
     ${d.available ? `<blockquote class="purpose-quote">${escapeHtml(d.letter.statement)}</blockquote>
-      <div class="purpose-cols">${d.letter.columns.map(([title, items]) => `<div><h3>${escapeHtml(title)}</h3>${list(items)}</div>`).join("")}</div>
+      <div class="purpose-cols">${d.letter.columns.map(([title, items], i) => `<div class="${tones[i] || ""}"><h3>${escapeHtml(title)}</h3>${list(items)}</div>`).join("")}</div>
       <div class="issue-card" style="border-left-color:var(--green)">${escapeHtml(d.letter.support)}</div>` : `<p class="card-hint">${escapeHtml(d.reason)}</p>`}`;
 }
 

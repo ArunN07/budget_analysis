@@ -510,10 +510,24 @@ body.printing-all-pages .print-section-title {
   margin: 0 0 14px; padding: 6px 0 6px 18px; border-left: 4px solid var(--violet);
   font-family: Georgia, "Times New Roman", serif; font-size: 19px; line-height: 1.5;
 }
-.purpose-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr)); gap: 6px 26px; }
-.purpose-cols h3 { margin: 0 0 4px; font-size: 13.5px; }
-.purpose-cols ul { margin: 0 0 12px; padding-left: 18px; }
+.purpose-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr)); gap: 12px 14px; margin-bottom: 12px; }
+.purpose-cols > div {
+  padding: 11px 14px; border-radius: 8px; border: 1px solid var(--border); border-left: 4px solid var(--accent);
+  background: var(--bg-elev); font-size: 13px; line-height: 1.5;
+}
+.purpose-cols h3 { margin: 0 0 6px; font-size: 13.5px; color: var(--accent); }
+.purpose-cols ul { margin: 0; padding-left: 18px; }
 .purpose-cols li { margin-bottom: 5px; }
+.purpose-cols li:last-child { margin-bottom: 0; }
+.purpose-cols > .sep-col-changed { border-left-color: var(--amber); background: rgba(245, 158, 11, 0.08); }
+.purpose-cols > .sep-col-changed h3 { color: var(--amber); }
+.purpose-cols > .sep-col-held { border-left-color: var(--green); background: rgba(16, 185, 129, 0.08); }
+.purpose-cols > .sep-col-held h3 { color: var(--green); }
+.purpose-cols > .sep-col-apart { border-left-color: var(--violet); background: rgba(167, 139, 250, 0.09); }
+.purpose-cols > .sep-col-apart h3 { color: var(--violet); }
+:root[data-theme="light"] .purpose-cols > .sep-col-changed { background: rgba(217, 119, 6, 0.07); }
+:root[data-theme="light"] .purpose-cols > .sep-col-held { background: rgba(5, 150, 105, 0.07); }
+:root[data-theme="light"] .purpose-cols > .sep-col-apart { background: rgba(124, 58, 237, 0.07); }
 .purpose-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 12px 0 8px; }
 .purpose-picker select, .purpose-picker input {
   background: var(--bg-elev); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; font-size: 13px;
