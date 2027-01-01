@@ -1382,21 +1382,19 @@
         </div>
         <div id="chart-streamgraph" class="chart-box" style="min-height: 350px;"></div>
       </div>
-      <div class="grid-2">
-        <div class="card">
-          <div class="card-header">
-            <h2 class="card-title">12-Month Seasonality Polar Radar (D3 Radial Area)</h2>
-            <span class="card-hint">Jan–Dec clock showing average monthly Income (green) vs Expense (coral)</span>
-          </div>
-          <div id="chart-radial" class="chart-box" style="min-height: 380px;"></div>
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">12-Month Seasonality Polar Radar (D3 Radial Area)</h2>
+          <span class="card-hint">Outer band = Min–Max spend · Inner band = Typical Q25–Q75 · Coral = Avg Expense · Green = Avg Income — click any month</span>
         </div>
-        <div class="card">
-          <div class="card-header">
-            <h2 class="card-title">Prior 12M → Recent 12M Category Slopegraph (D3 Slope Chart)</h2>
-            <span class="card-hint">Green = cut spending · Coral = lifestyle creep — click any category to drill down</span>
-          </div>
-          <div id="chart-slope" class="chart-box" style="min-height: 380px;"></div>
+        <div id="chart-radial" class="chart-box" style="min-height: 600px;"></div>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Multi-Year Category Slopegraph (D3 Slope Chart)</h2>
+          <span class="card-hint">Up to 4 consecutive 12M periods · Green = cut spending · Coral = lifestyle creep — click any category to drill down</span>
         </div>
+        <div id="chart-slope" class="chart-box" style="min-height: 440px;"></div>
       </div>
       <div class="card">
         <div class="card-header">
@@ -1405,21 +1403,19 @@
         </div>
         <div id="chart-calendar-grid" class="chart-box" style="min-height: 190px;"></div>
       </div>
-      <div class="grid-2">
-        <div class="card">
-          <div class="card-header">
-            <h2 class="card-title">Account-to-Account Transfer Flows (D3 Chord Diagram)</h2>
-            <span class="card-hint">Shows how money moves between your accounts — click any account arc</span>
-          </div>
-          <div id="chart-chord" class="chart-box" style="min-height: 390px;"></div>
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Account-to-Account Transfer Flows (D3 Chord Diagram)</h2>
+          <span class="card-hint">Shows how money moves between your accounts — click any account arc</span>
         </div>
-        <div class="card">
-          <div class="card-header">
-            <h2 class="card-title">Category Typical Avg vs. Peak Month Spike (D3 Dumbbell)</h2>
-            <span class="card-hint">Blue dot = avg active month · Coral dot = worst single month — click to drill</span>
-          </div>
-          <div id="chart-dumbbell" class="chart-box" style="min-height: 390px;"></div>
+        <div id="chart-chord" class="chart-box" style="min-height: 640px;"></div>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Category Typical Avg vs. Peak Month Spike (D3 Dumbbell)</h2>
+          <span class="card-hint">Blue dot = avg active month · Coral dot = worst single month — click to drill</span>
         </div>
+        <div id="chart-dumbbell" class="chart-box" style="min-height: 390px;"></div>
       </div>
       <div class="card">
         <div class="card-header">
@@ -1632,7 +1628,7 @@
   <div id="sync-toast" class="sync-toast" role="status" hidden><i aria-hidden="true"></i><span></span><button type="button" class="icon-btn" aria-label="Close">&times;</button></div>
 
   <div id="tooltip" class="d3-tooltip"></div>
-  <script src="/static/app.js?v=20270505"></script>
+  <script src="/static/app.js?v=20270510"></script>
   <script src="/static/deep_tabs.js?v=20270504"></script>
   <script src="/static/family_savings_tabs.js?v=20270504"></script>
   <script src="/static/predict_tab.js?v=20270504"></script>
@@ -1644,7 +1640,7 @@
   <script src="/static/loan_terms.js?v=20270504"></script>
   <script src="/static/goal_tab.js?v=20270504"></script>
   <script src="/static/advisor_notes.js?v=20270504"></script>
-  <script src="/static/panel_guide.js?v=20270504"></script>
+  <script src="/static/panel_guide.js?v=20270509"></script>
   <script src="/static/print_layout.js?v=20270505"></script>
   <script src="/static/settings_tab.js?v=20270504"></script>
   <script src="/static/setup_tab.js?v=20270504"></script>

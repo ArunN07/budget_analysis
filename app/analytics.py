@@ -871,6 +871,9 @@ class BudgetEngine:
             "nodes": nodes,
             "links": links,
             "other_expense_categories": other_exp_names,
+            "total_income": round(total_inc, 2),
+            "total_expense": round(total_exp, 2),
+            "net_flow": round(total_inc - total_exp, 2),
         }
 
     def _seasonal_forecast_series(
@@ -1395,42 +1398,69 @@ class BudgetEngine:
                 row[c] = round(max(0.0, yr_cat[yr].get(c, 0.0)), 2)
             stream_rows.append(row)
 
-        # 2) Radial Seasonality: Jan..Dec average monthly income & expense
+        def qtl(s: list[float], q: float) -> float:
+            pos = (len(s) - 1) * q
+            lo = int(math.floor(pos))
+            hi = min(len(s) - 1, lo + 1)
+            return s[lo] * (1.0 - (pos - lo)) + s[hi] * (pos - lo)
+
+        # 2) Radial Seasonality: Jan..Dec average income & expense + Min/Q25/Median/Q75/Max bands
+        all_yms = sorted(set(ym_exp.keys()) | set(ym_inc.keys()))
+        complete = self.complete_months(all_yms)
+        radial_yms = complete or all_yms
         mo_names = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-        mo_e: dict[int, list[float]] = defaultdict(list)
+        mo_e: dict[int, list[tuple[int, float]]] = defaultdict(list)
         mo_i: dict[int, list[float]] = defaultdict(list)
-        for ym in sorted(set(ym_exp.keys()) | set(ym_inc.keys())):
-            m = int(ym.split("-")[1])
-            mo_e[m].append(ym_exp.get(ym, 0.0))
+        for ym in radial_yms:
+            yr_num, m = (int(x) for x in ym.split("-"))
+            mo_e[m].append((yr_num, ym_exp.get(ym, 0.0)))
             mo_i[m].append(ym_inc.get(ym, 0.0))
-        radial = [
-            {
+        radial = []
+        for m in range(1, 13):
+            pairs = mo_e[m]
+            vals = sorted(v for _, v in pairs)
+            peak_yr = max(pairs, key=lambda x: x[1])[0] if pairs else None
+            radial.append({
                 "month": m,
                 "label": mo_names[m],
-                "avg_expense": round(sum(mo_e[m]) / len(mo_e[m]), 2) if mo_e[m] else 0.0,
+                "years": len(vals),
+                "avg_expense": round(sum(vals) / len(vals), 2) if vals else 0.0,
                 "avg_income": round(sum(mo_i[m]) / len(mo_i[m]), 2) if mo_i[m] else 0.0,
-            }
-            for m in range(1, 13)
-        ]
+                "min_expense": round(vals[0], 2) if vals else 0.0,
+                "q25_expense": round(qtl(vals, 0.25), 2) if vals else 0.0,
+                "median_expense": round(qtl(vals, 0.50), 2) if vals else 0.0,
+                "q75_expense": round(qtl(vals, 0.75), 2) if vals else 0.0,
+                "max_expense": round(vals[-1], 2) if vals else 0.0,
+                "peak_year": peak_yr,
+            })
 
-        # 3) Slopegraph: Prior 12M vs Recent 12M for top 10 categories
-        complete = self.complete_months(list(set(ym_exp.keys()) | set(ym_inc.keys())))
-        r12_set = set(complete[-12:])
-        p12_set = set(complete[-24:-12])
-        c_r12: Counter[str] = Counter()
-        c_p12: Counter[str] = Counter()
+        # 3) Slopegraph: up to 4 consecutive 12M windows (36-48M Ago -> 24-36M Ago -> Prior 12M -> Recent 12M)
+        slope_windows: list[tuple[str, set[str]]] = []
+        if len(complete) > 36:
+            slope_windows.append(("36–48M Ago", set(complete[-48:-36])))
+        if len(complete) > 24:
+            slope_windows.append(("24–36M Ago", set(complete[-36:-24])))
+        slope_windows.append(("Prior 12M", set(complete[-24:-12])))
+        slope_windows.append(("Recent 12M", set(complete[-12:])))
+        slope_counts: list[Counter[str]] = [Counter() for _ in slope_windows]
         for t in txns:
-            if t.ym in r12_set:
-                c_r12[t.category] += t.spend
-            elif t.ym in p12_set:
-                c_p12[t.category] += t.spend
-        top_slope_cats = [c for c, _ in (c_r12 + c_p12).most_common(10)]
+            for w_idx, (_, ym_set) in enumerate(slope_windows):
+                if t.ym in ym_set:
+                    slope_counts[w_idx][t.category] += t.spend
+                    break
+        combined_slope: Counter[str] = Counter()
+        for cnt in slope_counts:
+            combined_slope += cnt
+        top_slope_cats = [c for c, _ in combined_slope.most_common(10)]
+        c_p12, c_r12 = slope_counts[-2], slope_counts[-1]
+        slopegraph_periods = [lbl for lbl, _ in slope_windows]
         slopegraph = [
             {
                 "category": c,
                 "prior": round(c_p12.get(c, 0.0), 2),
                 "recent": round(c_r12.get(c, 0.0), 2),
                 "delta": round(c_r12.get(c, 0.0) - c_p12.get(c, 0.0), 2),
+                "periods": [round(cnt.get(c, 0.0), 2) for cnt in slope_counts],
             }
             for c in top_slope_cats
         ]
@@ -1439,12 +1469,6 @@ class BudgetEngine:
         yr_months: dict[int, list[float]] = defaultdict(list)
         for ym, val in ym_exp.items():
             yr_months[int(ym.split("-")[0])].append(val)
-
-        def qtl(s: list[float], q: float) -> float:
-            pos = (len(s) - 1) * q
-            lo = int(math.floor(pos))
-            hi = min(len(s) - 1, lo + 1)
-            return s[lo] * (1.0 - (pos - lo)) + s[hi] * (pos - lo)
 
         boxplots = []
         for yr in self.years:
@@ -1524,6 +1548,7 @@ class BudgetEngine:
             "streamgraph": stream_rows,
             "radial": radial,
             "slopegraph": slopegraph,
+            "slopegraph_periods": slopegraph_periods,
             "boxplots": boxplots,
             "calendar_year": cal_year,
             "calendar_days": calendar_days,
