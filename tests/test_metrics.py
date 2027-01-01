@@ -169,6 +169,46 @@ class AdvisoryTests(unittest.TestCase):
         e = make_engine(self, rows, profile=profile)
         self.assertNotIn("\u20b9", str([run_ml_analysis(e), build_cfp_advisory(e), e.get_insights()]))
 
+    def test_sankey_totals_match_kpis(self):
+        e = make_engine(self, [
+            ("2026-06-01", "Bank", "Salary", "Pay", 10000, "Employer"),
+            ("2026-06-02", "Bank", "Bonus", "Bonus", 2500, "Employer"),
+            ("2026-06-05", "Bank", "Rent", "Rent", -4000, "Landlord"),
+            ("2026-06-10", "Bank", "Groceries", "Food", -1500, "Market"),
+        ])
+        kpis = e.get_overview_and_cashflow()["kpis"]
+        sk = e.get_sankey()
+        self.assertEqual((sk["total_income"], sk["total_expense"], sk["net_flow"]), (kpis["total_income"], kpis["total_expense"], round(kpis["total_income"] - kpis["total_expense"], 2)))
+
+    def test_radial_seasonality_includes_quantile_bands(self):
+        e = make_engine(self, [
+            ("2024-01-10", "Bank", "Salary", "Pay", 10000, "Employer"),
+            ("2024-01-15", "Bank", "Rent", "Rent", -2000, "Landlord"),
+            ("2025-01-10", "Bank", "Salary", "Pay", 12000, "Employer"),
+            ("2025-01-15", "Bank", "Rent", "Rent", -5000, "Landlord"),
+            ("2026-01-10", "Bank", "Salary", "Pay", 14000, "Employer"),
+            ("2026-01-15", "Bank", "Rent", "Rent", -9000, "Landlord"),
+            ("2026-06-30", "Bank", "Salary", "Pay", 14000, "Employer"),
+        ], today=date(2026, 7, 10))
+        jan = e.get_d3_gallery_data()["radial"][0]
+        self.assertEqual((jan["label"], jan["years"], jan["peak_year"]), ("Jan", 3, 2026))
+        self.assertEqual((jan["min_expense"], jan["median_expense"], jan["max_expense"]), (2000.0, 5000.0, 9000.0))
+        self.assertLessEqual(jan["min_expense"], jan["q25_expense"])
+        self.assertLessEqual(jan["q25_expense"], jan["median_expense"])
+        self.assertLessEqual(jan["median_expense"], jan["q75_expense"])
+        self.assertLessEqual(jan["q75_expense"], jan["max_expense"])
+
+    def test_slopegraph_tracks_multi_year_12m_windows(self):
+        rows = [
+            (f"{yr}-{m:02d}-10", "Bank", "Rent", "Rent", -1000 * (yr - 2021), "Landlord")
+            for yr in (2022, 2023, 2024, 2025) for m in range(1, 13)
+        ] + [("2026-06-30", "Bank", "Salary", "Pay", 50000, "Employer")]
+        g = make_engine(self, rows, today=date(2026, 7, 10)).get_d3_gallery_data()
+        self.assertEqual(g["slopegraph_periods"], ["36–48M Ago", "24–36M Ago", "Prior 12M", "Recent 12M"])
+        rent = next(x for x in g["slopegraph"] if x["category"] == "Rent")
+        self.assertEqual(len(rent["periods"]), 4)
+        self.assertEqual((rent["prior"], rent["recent"], rent["delta"]), (rent["periods"][-2], rent["periods"][-1], round(rent["periods"][-1] - rent["periods"][-2], 2)))
+
 
 class ProfileTests(unittest.TestCase):
     def test_short_keywords_match_whole_words_only(self):

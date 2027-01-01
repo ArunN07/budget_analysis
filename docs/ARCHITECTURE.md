@@ -168,7 +168,7 @@ sequenceDiagram
 | `app/static/advisor_notes.js` | Places the adviser's note on every panel |
 | `app/static/panel_guide.js` | What each panel shows, how to read it, and why it matters |
 | `app/static/print_layout.js` | Fills A4 sheets for the full report, one page, or one panel |
-| `app/static/page_export.js` | `Export Page`: the current tab as PDF or PNG |
+| `app/static/page_export.js` | `Export Page PDF`: the current tab as an A4 PDF |
 | `app/static/loan_terms.js` | The Loan Tracker and the split of EMIs into loan and interest |
 | `app/static/goal_tab.js` | Goal Planner, its form in Settings, and the goal strip on every other page |
 | `app/static/ml_lab_tab.js` | ML Lab: 20 charts and the list of methods |

@@ -17,14 +17,14 @@ With `BUDGET_PASSWORD_HASH` set, every address except `/login` needs the session
 |---|---|---|
 | `GET /` | `server.py` | Serves `app/static/index.html` (supports `?print_mode=1&theme=dark|light&...` for PDF capture) |
 | `GET /login`, `POST /login`, `POST /logout` | `auth.py` | Sign-in page, sign in with `{password}` (`401` if wrong, `429` with `Retry-After` after five wrong ones), and sign out |
-| `GET /api/meta` | `analytics.py` | Available `years`, `months_by_year`, `accounts`, date range, total transaction count, `partial_month`, `default_year` / `default_month` (latest complete month), active `currency`/`locale`/`compact_style`, `source` (`id`, `label`, `can_sync`), `pages_off`, `data_version` (changes with every reload), `can_export_pdf`, and `login` (whether a login is set up) |
+| `GET /api/meta` | `analytics.py` | Available `years`, `months_by_year`, `accounts`, date range, total transaction count, `partial_month`, `default_year` / `default_month` (latest complete month), active `currency`/`locale`/`compact_style`, `source` (`id`, `label`, `can_sync`), `pages_off`, `export_table_rows` (configured table row limit for PDF reports & PNG exports), `data_version` (changes with every reload), `can_export_pdf`, and `login` (whether a login is set up) |
 | `GET /api/overview` | `analytics.py` | Filtered KPIs (incl. `invested`, `capital_inflow`; net worth follows `account`), monthly `cashflow` (income, expense, 3M avg, running Net Worth), 14-year `yearly` evolution, and `trend` (up to 24 months ending at a selected month, each with `selected`) |
 | `GET /api/accounts` | `analytics.py` | All 20 accounts (`signed_initial_balance`, `transactions_net`, `computed_balance`, `budgetpulse_balance`, `reconciliation_diff`), live totals, and 48M `assets_vs_debt` |
 | `GET /api/drilldown` | `analytics.py` | 4-level `Category → Description → Payee → Note` hierarchy (`flow=expense|income`) + top-6 multi-year `trends` |
 | `GET /api/budget-buckets` | `analytics.py` | 4-pillar (`Needs`, `Wants`, `Luxury`, `Savings`) totals, 50/20/10/20 benchmark, yearly stacked evolution, and full category mapping |
 | `GET /api/heatmap` | `analytics.py` | Year × Month spending intensity cells (filtered by `year`, `month`, `account`) |
 | `GET /api/daily-expenses` | `analytics.py` | Top 25 highest-expense dates, daily timeline (`1–31` when single Year+Month selected), and Day-of-Month (1–31) pattern |
-| `GET /api/sankey` | `analytics.py` | (Supports `account`) Income Categories → Cash Pool → Top 14 Expense Categories + `Other Expenses (N)` + Net Savings |
+| `GET /api/sankey` | `analytics.py` | (Supports `account`) Income Categories → Cash Pool → Top 14 Expense Categories + `Other Expenses (N)` + Net Savings, plus `total_income`, `total_expense`, and `net_flow` |
 | `GET /api/forecast` | `analytics.py` | Legacy seasonal damped-trend forecast (kept for backwards compatibility) |
 | `GET /api/ml-analysis` | `ml_engine.py`, `forecasting.py` | Shared forecast with what-if sliders, `model_metrics` (usual miss, skill against a simple guess, how often the 80% range held), month and category clusters, correlations, Financial Health Score, Credit Health, and Behavioral Intelligence |
 | `GET /api/credit-health` | `ml_engine.py` | Live Credit Health Score (0–100), per-card scorecard, risk flags, and top 12M CC categories |
@@ -37,7 +37,7 @@ With `BUDGET_PASSWORD_HASH` set, every address except `/login` needs the session
 | `GET /api/self-improvement` | `deep_insights.py` | Prioritized 30d/90d/12m action plan with Effort vs. Impact matrix and 12M Current vs. Improved Net Worth curve |
 | `GET /api/timeseries-management` | `deep_insights.py` | Rolling 12M Savings Rate %, Day 1–31 Payday Cash Depletion Curve, and 3M vs. 12M Momentum Crossover |
 | `GET /api/cfp-advisory` | `deep_insights.py` | Emergency Fund Runway, Fixed Commitment Ratio, FI 25× Progress (`wealth_contributed` − `wealth_withdrawn`), Income Dependency, 5-Year 12% CAGR Plan, and CFP Memo |
-| `GET /api/d3-gallery` | `analytics.py` | Streamgraph, 12M Polar Radar, Prior→Recent Slopegraph, 365-Day Calendar, Transfer Chord Matrix, Avg-vs-Peak Dumbbell, and Yearly Box Plots |
+| `GET /api/d3-gallery` | `analytics.py` | Streamgraph, 12M Radial Area (Min–Max & Q25–Q75 bands + Avg Income/Expense), Multi-Year 12M Slopegraph (up to 4 consecutive 12M windows), 365-Day Calendar, Transfer Chord Matrix, Avg-vs-Peak Dumbbell, and Yearly Box Plots |
 | `GET /api/predictions` | `predictive.py`, `forecasting.py`, `clustering.py` | Month landing, bills due in 45 days, 12-month gap with ranges, model scores, spending eras, payee segments, unusual payments, month risk, and set-aside amounts. Every block has `available` |
 | `GET /api/life-values` | `purpose.py` | Values, purpose reflection, life chapters, life spiral, and the 100-tile split of income |
 | `GET /api/separation` | `separation.py` | Comparison of the two years before `life_event.date` with all complete months since. `available: false` with a `reason` when no date is set |
@@ -59,7 +59,7 @@ With `BUDGET_PASSWORD_HASH` set, every address except `/login` needs the session
 | `GET /api/sync/status` | `server.py`, `jobs.py` | `{status: idle, running, done, or failed, message, seconds, result, error}`; with `meta` once it is done |
 | `POST /api/reload` | `session.py` | Reads the settings and files of the open source again and rebuilds the engine |
 | `GET /api/export-pdf` | `server.py` | Headless Chrome/Edge A4 Landscape theme-aware (`?theme=dark|light&drill_viz=...&drill_inc_viz=...`) vector PDF download of all pages that are switched on on A4 pages. `tab=<name>` exports one page, `panel=<element id>` one panel of it, and `part=true` only that chart; `view` repeats choices made in the page. `501` if no Chrome-family browser is found |
-| `GET /api/export-page-png` | `server.py`, `png.py` | One page (`tab` is required) as a single tall PNG, or one panel in the shape of an A4 landscape sheet. Same parameters and errors as `/api/export-pdf` |
+| `GET /api/export-page-png` | `server.py`, `png.py` | One panel (`tab` and `panel` are both required; whole-page PNG is disabled) in the shape of an A4 landscape sheet. Tables are capped to `export_table_rows` (default 20). Same filter parameters and errors as `/api/export-pdf` |
 | `POST /api/export-panel-pdf` | `server.py` | `{title, subtitle, body_html, theme, as_html}` → a complete table with its notes as an A4 landscape PDF, drawn with the style sheet of the app. `as_html: true` returns a printable page instead |
 | `POST /api/export-table-xlsx` | `xlsx.py` | `{title, headers, rows, looks}` → `.xlsx` table with a coloured header, borders, filters, and real numbers. `looks` (optional) has one entry per cell or `null`: `{runs: [{text, color, bold, italic, small}], fill, right}`, colours as `RRGGBB` |
 | `GET /api/profile` | `server.py` | Settings (`FinanceProfile`) of the open source, and the currency presets |

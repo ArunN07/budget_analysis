@@ -842,11 +842,37 @@ function drawSankeyChart(sk) {
   if (!sk.links || !sk.links.length) { el.innerHTML = "<p class='card-hint'>No flow data available.</p>"; return; }
 
   const width = Math.max(el.clientWidth, 720);
-  const height = chartH(450);
+  const height = chartH(460);
+  const headerH = 28;
+  const topPad = headerH + 8, bottomPad = 12;
+  const plotH = Math.max(120, height - topPad - bottomPad);
+  const leftCount = sk.nodes.filter((n) => n.group === "income").length;
+  const rightCount = sk.nodes.filter((n) => n.group === "expense" || n.group === "savings").length;
+  const maxCol = Math.max(leftCount, rightCount, 1);
+  // Scale nodePadding with available plot height so dense columns never squish the flow bands in A4 exports.
+  const nodePad = maxCol > 1 ? Math.max(4, Math.min(14, Math.floor((plotH * 0.36) / (maxCol - 1)))) : 14;
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
-  const sankey = d3.sankey().nodeWidth(18).nodePadding(14).extent([[16, 16], [width - 16, height - 16]]);
+  const sankey = d3.sankey().nodeWidth(18).nodePadding(nodePad).extent([[16, topPad], [width - 16, height - bottomPad]]);
   const graph = sankey({ nodes: sk.nodes.map((d) => ({ ...d })), links: sk.links.map((d) => ({ ...d })) });
   const colorMap = { income: "#10b981", pool: "#38bdf8", expense: "#f43f5e", savings: "#a78bfa" };
+
+  const totalIncome = sk.total_income ?? d3.sum(graph.nodes.filter((n) => n.group === "income"), (n) => n.value);
+  const totalExpense = sk.total_expense ?? d3.sum(graph.nodes.filter((n) => n.group === "expense"), (n) => n.value);
+  const netFlow = sk.net_flow ?? (totalIncome - totalExpense);
+  const netLabel = netFlow >= 0 ? "Net Savings" : "Net Deficit";
+  const netColor = netFlow >= 0 ? colorMap.savings : colorMap.expense;
+
+  // Column totals inside the SVG so they stay visible in screen, PDF, PNG, and SVG exports.
+  const hdr = svg.append("g").attr("transform", "translate(0, 17)");
+  const addSummary = (x, anchor, label, value, color) => {
+    const t = hdr.append("text").attr("x", x).attr("y", 0).attr("text-anchor", anchor).attr("fill", "#94a3b8").style("font-size", "12.5px");
+    t.append("tspan").attr("fill", color).text("● ");
+    t.append("tspan").text(`${label}: `);
+    t.append("tspan").attr("fill", color).attr("font-weight", "700").text(fmtINR(value));
+  };
+  addSummary(16, "start", "Total Income", totalIncome, colorMap.income);
+  addSummary(width / 2, "middle", netLabel, netFlow, netColor);
+  addSummary(width - 16, "end", "Total Expense", totalExpense, colorMap.expense);
 
   svg.append("g").attr("fill", "none").selectAll("path").data(graph.links).join("path")
     .attr("d", d3.sankeyLinkHorizontal())
@@ -869,14 +895,19 @@ function drawSankeyChart(sk) {
   node.append("rect").attr("x", (d) => d.x0).attr("y", (d) => d.y0)
     .attr("height", (d) => Math.max(4, d.y1 - d.y0)).attr("width", (d) => d.x1 - d.x0)
     .attr("fill", (d) => colorMap[d.group] || "#38bdf8").attr("rx", 3)
-    .on("mousemove", (evt, d) => showTip(evt, `<strong>${escapeHtml(d.name)}</strong><br/>${fmtINR(d.value)}`))
+    .on("mousemove", (evt, d) => {
+      const tip = d.group === "pool"
+        ? `<strong>${escapeHtml(d.name)}</strong><br/>Total Income: ${fmtINR(totalIncome)}<br/>Total Expense: ${fmtINR(totalExpense)}<br/>${netLabel}: ${fmtINR(netFlow)}`
+        : `<strong>${escapeHtml(d.name)}</strong><br/>${fmtINR(d.value)}`;
+      showTip(evt, tip);
+    })
     .on("mouseleave", hideTip);
 
   node.append("text")
     .attr("x", (d) => (d.x0 < width / 2 ? d.x1 + 8 : d.x0 - 8))
     .attr("y", (d) => (d.y1 + d.y0) / 2).attr("dy", "0.35em")
     .attr("text-anchor", (d) => (d.x0 < width / 2 ? "start" : "end"))
-    .attr("fill", "#e2e8f0").style("font-size", "12px")
+    .attr("fill", "#e2e8f0").style("font-size", height < 360 ? "11px" : "12px")
     .text((d) => `${d.name} (${fmtCompact(d.value)})`);
 }
 
@@ -2412,7 +2443,7 @@ async function renderGallery() {
   const g = await apiGet(`/api/d3-gallery?${queryParams()}`);
   drawStreamgraph(g.streamgraph || [], g.stream_keys || []);
   drawRadialSeasonality(g.radial || []);
-  drawSlopegraph(g.slopegraph || []);
+  drawSlopegraph(g.slopegraph || [], g.slopegraph_periods || ["Prior 12M", "Recent 12M"]);
   drawCalendarGrid(g.calendar_year, g.calendar_days || []);
   drawChordDiagram(g.chord || {});
   drawDumbbellChart(g.dumbbell || []);
@@ -2471,80 +2502,159 @@ function drawRadialSeasonality(radial) {
   el.innerHTML = "";
   if (!radial.length) return;
 
-  const width = Math.max(el.clientWidth, 420);
-  const height = chartH(380);
-  const maxR = Math.min(width, height) / 2 - 42;
+  const width = Math.max(el.clientWidth, 720);
+  const height = chartH(600);
+  const legendH = 24;
+  const maxR = Math.max(70, Math.min(width, height - legendH) / 2 - 34);
+  const innerR = Math.min(26, maxR * 0.2);
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
-  const g = svg.append("g").attr("transform", `translate(${width / 2},${height / 2})`);
 
-  const maxV = d3.max(radial, (d) => Math.max(d.avg_expense, d.avg_income)) || 1;
-  const r = d3.scaleLinear().domain([0, maxV * 1.1]).range([24, maxR]);
+  // In-SVG legend so exported PDFs, PNGs, and SVGs remain self-explanatory.
+  const lgItems = [
+    { label: "Min–Max Spend", color: "#f43f5e", opacity: 0.18, kind: "band" },
+    { label: "Typical (Q25–Q75)", color: "#f43f5e", opacity: 0.36, kind: "band" },
+    { label: "Avg Spend", color: "#f43f5e", opacity: 1, kind: "line" },
+    { label: "Avg Income", color: "#10b981", opacity: 1, kind: "line" },
+  ];
+  const lg = svg.append("g").attr("transform", `translate(${width / 2}, 14)`);
+  const itemW = Math.min(112, Math.floor((width - 20) / lgItems.length));
+  const startX = -((lgItems.length * itemW) / 2) + 4;
+  lgItems.forEach((it, idx) => {
+    const gx = lg.append("g").attr("transform", `translate(${startX + idx * itemW}, 0)`);
+    if (it.kind === "band") {
+      gx.append("rect").attr("x", 0).attr("y", -8).attr("width", 11).attr("height", 9).attr("rx", 2).attr("fill", it.color).attr("fill-opacity", it.opacity);
+    } else {
+      gx.append("line").attr("x1", 0).attr("x2", 11).attr("y1", -3.5).attr("y2", -3.5).attr("stroke", it.color).attr("stroke-width", 2.4);
+    }
+    gx.append("text").attr("x", 15).attr("y", 0).attr("fill", "#94a3b8").style("font-size", "10px").text(it.label);
+  });
+
+  const g = svg.append("g").attr("transform", `translate(${width / 2},${legendH + (height - legendH) / 2})`);
+  const hasBands = radial.some((d) => (d.max_expense ?? 0) > (d.min_expense ?? 0));
+  const maxV = d3.max(radial, (d) => Math.max(d.max_expense ?? d.avg_expense, d.avg_expense, d.avg_income)) || 1;
+  const r = d3.scaleLinear().domain([0, maxV * 1.08]).range([innerR, maxR]);
   const angle = (i) => (i / 12) * Math.PI * 2;
 
-  [0.25, 0.5, 0.75, 1].forEach((f) => {
-    g.append("circle").attr("r", r(maxV * f)).attr("fill", "none").attr("stroke", "#243152").attr("stroke-dasharray", "3,3");
+  // Concentric scale rings with compact currency labels along the 12 o'clock spoke.
+  const ticks = r.ticks(4).filter((v) => v > 0 && v <= maxV * 1.05);
+  ticks.forEach((v) => {
+    const rv = r(v);
+    g.append("circle").attr("r", rv).attr("fill", "none").attr("stroke", "#243152").attr("stroke-dasharray", "3,3");
+    g.append("text").attr("x", 4).attr("y", -rv + 3).attr("fill", "#94a3b8").style("font-size", "9.5px").text(fmtCompact(v));
   });
+  g.append("circle").attr("r", innerR).attr("fill", "none").attr("stroke", "#243152");
 
+  // 12 month spokes & labels
   radial.forEach((d, i) => {
     const a = angle(i) - Math.PI / 2;
-    g.append("line").attr("x1", 0).attr("y1", 0).attr("x2", Math.cos(a) * maxR).attr("y2", Math.sin(a) * maxR).attr("stroke", "#1e293b");
+    g.append("line").attr("x1", Math.cos(a) * innerR).attr("y1", Math.sin(a) * innerR).attr("x2", Math.cos(a) * maxR).attr("y2", Math.sin(a) * maxR).attr("stroke", "#1e293b");
     g.append("text")
-      .attr("x", Math.cos(a) * (maxR + 18)).attr("y", Math.sin(a) * (maxR + 18) + 4)
-      .attr("text-anchor", "middle").attr("fill", "#94a3b8").style("font-size", "11px").text(d.label);
+      .attr("x", Math.cos(a) * (maxR + 17)).attr("y", Math.sin(a) * (maxR + 17) + 4)
+      .attr("text-anchor", "middle").attr("fill", "#cbd5e1").style("font-size", "11px").style("font-weight", "600").text(d.label);
   });
 
-  const closed = [...radial, radial[0]];
-  const areaInc = d3.areaRadial().angle((_, i) => angle(i % 12)).innerRadius(24).outerRadius((d) => r(d.avg_income)).curve(d3.curveCardinalClosed);
-  const areaExp = d3.areaRadial().angle((_, i) => angle(i % 12)).innerRadius(24).outerRadius((d) => r(d.avg_expense)).curve(d3.curveCardinalClosed);
+  // Observable-style nested radial area bands: Min–Max outer band + Q25–Q75 typical band.
+  if (hasBands) {
+    const outerBand = d3.areaRadial()
+      .angle((_, i) => angle(i % 12))
+      .innerRadius((d) => r(d.min_expense ?? d.avg_expense))
+      .outerRadius((d) => r(d.max_expense ?? d.avg_expense))
+      .curve(d3.curveLinearClosed);
+    const innerBand = d3.areaRadial()
+      .angle((_, i) => angle(i % 12))
+      .innerRadius((d) => r(d.q25_expense ?? d.avg_expense))
+      .outerRadius((d) => r(d.q75_expense ?? d.avg_expense))
+      .curve(d3.curveLinearClosed);
+    g.append("path").datum(radial).attr("d", outerBand).attr("fill", "#f43f5e").attr("fill-opacity", 0.14);
+    g.append("path").datum(radial).attr("d", innerBand).attr("fill", "#f43f5e").attr("fill-opacity", 0.28);
+  }
 
-  g.append("path").datum(closed).attr("d", areaInc).attr("fill", "#10b981").attr("fill-opacity", 0.22).attr("stroke", "#10b981").attr("stroke-width", 2);
-  g.append("path").datum(closed).attr("d", areaExp).attr("fill", "#f43f5e").attr("fill-opacity", 0.28).attr("stroke", "#f43f5e").attr("stroke-width", 2.2);
+  const lineInc = d3.lineRadial().angle((_, i) => angle(i % 12)).radius((d) => r(d.avg_income)).curve(d3.curveLinearClosed);
+  const lineExp = d3.lineRadial().angle((_, i) => angle(i % 12)).radius((d) => r(d.avg_expense)).curve(d3.curveLinearClosed);
+
+  g.append("path").datum(radial).attr("d", lineInc).attr("fill", "none").attr("stroke", "#10b981").attr("stroke-width", 2.2);
+  g.append("path").datum(radial).attr("d", lineExp).attr("fill", "none").attr("stroke", "#f43f5e").attr("stroke-width", 2.4);
 
   radial.forEach((d, i) => {
     const a = angle(i) - Math.PI / 2;
+    const net = d.avg_income - d.avg_expense;
+    const tipHtml = `<strong>${d.label}${d.years ? ` (${d.years} ${d.years === 1 ? "yr" : "yrs"})` : ""}</strong>` +
+      `<br/>Avg Income: <span class="pos">${fmtINR(d.avg_income)}</span>` +
+      `<br/>Avg Expense: <span class="neg">${fmtINR(d.avg_expense)}</span>` +
+      `<br/>Avg Net: <span class="${net >= 0 ? "pos" : "neg"}">${fmtINR(net)}</span>` +
+      (hasBands ? `<br/>Typical (Q25–Q75): ${fmtCompact(d.q25_expense)} – ${fmtCompact(d.q75_expense)} (Med ${fmtCompact(d.median_expense)})` +
+        `<br/>Min–Max: ${fmtCompact(d.min_expense)} – ${fmtCompact(d.max_expense)}${d.peak_year ? ` (Peak ${d.peak_year})` : ""}` : "") +
+      `<br/><em style="color:#8fa1c2">Click to inspect ${d.label} transactions</em>`;
+    const onClick = () => openDrawer({ ...ALL_TIME, month: d.month }, `${d.label} — All Years`);
+    g.append("circle").attr("cx", Math.cos(a) * r(d.avg_income)).attr("cy", Math.sin(a) * r(d.avg_income))
+      .attr("r", 3.2).attr("fill", "#10b981").style("cursor", "pointer")
+      .on("mousemove", (evt) => showTip(evt, tipHtml)).on("mouseleave", hideTip).on("click", onClick);
     g.append("circle").attr("cx", Math.cos(a) * r(d.avg_expense)).attr("cy", Math.sin(a) * r(d.avg_expense))
-      .attr("r", 4).attr("fill", "#f43f5e").style("cursor", "pointer")
-      .on("mousemove", (evt) => showTip(evt, `<strong>${d.label} (All-Time Avg)</strong><br/>Avg Income: <span class="pos">${fmtINR(d.avg_income)}</span><br/>Avg Expense: <span class="neg">${fmtINR(d.avg_expense)}</span>`))
-      .on("mouseleave", hideTip);
+      .attr("r", 4.2).attr("fill", "#f43f5e").style("cursor", "pointer")
+      .on("mousemove", (evt) => showTip(evt, tipHtml)).on("mouseleave", hideTip).on("click", onClick);
   });
 }
 
-function drawSlopegraph(items) {
+function drawSlopegraph(items, periodLabels = ["Prior 12M", "Recent 12M"]) {
   const el = document.getElementById("chart-slope");
   if (!el) return;
   el.innerHTML = "";
   if (!items.length) return;
 
-  const width = Math.max(el.clientWidth, 440);
-  const height = chartH(380);
-  const m = { top: 34, right: 145, bottom: 20, left: 145 };
+  const periodsOf = (d) => (Array.isArray(d.periods) && d.periods.length ? d.periods : [d.prior, d.recent]);
+  const nCols = Math.max(2, periodsOf(items[0]).length);
+  const labels = periodLabels.length === nCols ? periodLabels : [...Array(nCols - 2).fill("").map((_, i) => `${(nCols - i) * 12}M Ago`), "Prior 12M", "Recent 12M"];
+
+  const width = Math.max(el.clientWidth, 720);
+  const height = chartH(440);
+  const m = { top: 38, right: 185, bottom: 22, left: 185 };
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
 
-  const maxV = d3.max(items, (d) => Math.max(d.prior, d.recent)) || 1;
+  const maxV = d3.max(items, (d) => d3.max(periodsOf(d))) || 1;
   const y = d3.scaleLinear().domain([0, maxV * 1.08]).range([height - m.bottom, m.top]);
-  const xL = m.left, xR = width - m.right;
+  const xs = labels.map((_, i) => m.left + ((width - m.left - m.right) * i) / (nCols - 1));
 
-  svg.append("line").attr("x1", xL).attr("x2", xL).attr("y1", m.top).attr("y2", height - m.bottom).attr("stroke", "#334155");
-  svg.append("line").attr("x1", xR).attr("x2", xR).attr("y1", m.top).attr("y2", height - m.bottom).attr("stroke", "#334155");
-  svg.append("text").attr("x", xL).attr("y", 18).attr("text-anchor", "middle").attr("fill", "#94a3b8").style("font-size", "11px").style("font-weight", "700").text("Prior 12M");
-  svg.append("text").attr("x", xR).attr("y", 18).attr("text-anchor", "middle").attr("fill", "#38bdf8").style("font-size", "11px").style("font-weight", "700").text("Recent 12M");
+  xs.forEach((xPos, i) => {
+    const isLatest = i === nCols - 1;
+    svg.append("line").attr("x1", xPos).attr("x2", xPos).attr("y1", m.top).attr("y2", height - m.bottom)
+      .attr("stroke", isLatest ? "#38bdf8" : "#334155").attr("stroke-dasharray", i > 0 && !isLatest ? "3,3" : null);
+    svg.append("text").attr("x", xPos).attr("y", 20).attr("text-anchor", "middle")
+      .attr("fill", isLatest ? "#38bdf8" : "#94a3b8").style("font-size", "11.5px").style("font-weight", "700").text(labels[i]);
+  });
 
+  const lineGen = d3.line().x((_, i) => xs[i]).y((v) => y(v));
   const rows = svg.append("g").selectAll("g").data(items).join("g").style("cursor", "pointer")
-    .on("mousemove", (evt, d) => showTip(evt, `<strong>${escapeHtml(d.category)}</strong><br/>Prior 12M: ${fmtINR(d.prior)}<br/>Recent 12M: ${fmtINR(d.recent)}<br/>Change: <span class="${d.delta > 0 ? "neg" : "pos"}">${d.delta > 0 ? "+" : ""}${fmtINR(d.delta)}</span>`))
+    .on("mousemove", (evt, d) => {
+      const vals = periodsOf(d);
+      const breakdown = vals.map((v, i) => `${labels[i]}: ${fmtINR(v)}`).join("<br/>");
+      showTip(evt, `<strong>${escapeHtml(d.category)}</strong><br/>${breakdown}<br/>Latest YoY Change: <span class="${d.delta > 0 ? "neg" : "pos"}">${d.delta > 0 ? "+" : ""}${fmtINR(d.delta)}</span>`);
+    })
     .on("mouseleave", hideTip)
     .on("click", (_, d) => jumpToCategoryDrilldown(d.category));
 
-  rows.append("line").attr("x1", xL).attr("y1", (d) => y(d.prior)).attr("x2", xR).attr("y2", (d) => y(d.recent))
-    .attr("stroke", (d) => (d.delta > 0 ? "#f43f5e" : "#10b981")).attr("stroke-width", 2.2).attr("stroke-opacity", 0.85);
-  rows.append("circle").attr("cx", xL).attr("cy", (d) => y(d.prior)).attr("r", 3.8).attr("fill", (d) => (d.delta > 0 ? "#f43f5e" : "#10b981"));
-  rows.append("circle").attr("cx", xR).attr("cy", (d) => y(d.recent)).attr("r", 3.8).attr("fill", (d) => (d.delta > 0 ? "#f43f5e" : "#10b981"));
+  rows.append("path")
+    .attr("d", (d) => lineGen(periodsOf(d)))
+    .attr("fill", "none")
+    .attr("stroke", (d) => (d.delta > 0 ? "#f43f5e" : "#10b981"))
+    .attr("stroke-width", 2.3).attr("stroke-opacity", 0.85);
 
-  const leftY = spreadLabels(items.map((d) => y(d.prior)), 11, height - 6), rightY = spreadLabels(items.map((d) => y(d.recent)), 11, height - 6);
-  rows.append("text").attr("x", xL - 8).attr("y", (_, i) => leftY[i] + 3).attr("text-anchor", "end")
-    .attr("fill", "#cbd5e1").style("font-size", "10px").text((d) => `${d.category.slice(0, 14)} ${fmtCompact(d.prior)}`);
-  rows.append("text").attr("x", xR + 8).attr("y", (_, i) => rightY[i] + 3).attr("text-anchor", "start")
-    .attr("fill", (d) => (d.delta > 0 ? "#f43f5e" : "#10b981")).style("font-size", "10px").style("font-weight", "600")
-    .text((d) => `${fmtCompact(d.recent)} ${d.category.slice(0, 13)}`);
+  rows.each(function (d) {
+    const grp = d3.select(this), col = d.delta > 0 ? "#f43f5e" : "#10b981";
+    periodsOf(d).forEach((v, i) => {
+      grp.append("circle").attr("cx", xs[i]).attr("cy", y(v)).attr("r", i === nCols - 1 ? 4.2 : 3.5).attr("fill", col);
+    });
+  });
+
+  const leftVals = items.map((d) => periodsOf(d)[0]);
+  const rightVals = items.map((d) => periodsOf(d)[nCols - 1]);
+  const leftY = spreadLabels(leftVals.map((v) => y(v)), 13, height - 8);
+  const rightY = spreadLabels(rightVals.map((v) => y(v)), 13, height - 8);
+
+  rows.append("text").attr("x", xs[0] - 10).attr("y", (_, i) => leftY[i] + 3).attr("text-anchor", "end")
+    .attr("fill", "#cbd5e1").style("font-size", "10.5px").text((d, i) => `${d.category.slice(0, 19)} ${fmtCompact(leftVals[i])}`);
+  rows.append("text").attr("x", xs[nCols - 1] + 10).attr("y", (_, i) => rightY[i] + 3).attr("text-anchor", "start")
+    .attr("fill", (d) => (d.delta > 0 ? "#f43f5e" : "#10b981")).style("font-size", "10.5px").style("font-weight", "600")
+    .text((d, i) => `${fmtCompact(rightVals[i])} ${d.category.slice(0, 19)}`);
 }
 
 function drawYearlyBoxplots(boxes) {
@@ -2677,10 +2787,10 @@ function drawChordDiagram(chordData) {
   const matrix = chordData.matrix || [];
   if (!accounts.length || !matrix.length) { el.innerHTML = "<p class='card-hint'>No transfer flows found.</p>"; return; }
 
-  const width = Math.max(el.clientWidth, 440);
-  const height = chartH(390);
-  const outerR = Math.min(width, height) / 2 - 58;
-  const innerR = outerR - 16;
+  const width = Math.max(el.clientWidth, 720);
+  const height = chartH(640);
+  const outerR = Math.max(80, Math.min(width / 2 - 130, height / 2 - 90));
+  const innerR = outerR - 20;
   const svg = d3.select(el).append("svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
   const g = svg.append("g").attr("transform", `translate(${width / 2},${height / 2})`);
 
@@ -2704,7 +2814,7 @@ function drawChordDiagram(chordData) {
     .attr("dy", "0.35em")
     .attr("transform", (d) => `rotate(${(d.angle * 180) / Math.PI - 90}) translate(${outerR + 8}) ${d.angle > Math.PI ? "rotate(180)" : ""}`)
     .attr("text-anchor", (d) => (d.angle > Math.PI ? "end" : "start"))
-    .attr("fill", "#cbd5e1").style("font-size", "10px").text((d) => accounts[d.index].slice(0, 14));
+    .attr("fill", "#cbd5e1").style("font-size", "11px").text((d) => `${accounts[d.index].slice(0, 22)} (${fmtCompact(d.value)})`);
 }
 
 function drawDumbbellChart(items) {

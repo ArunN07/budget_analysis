@@ -7,7 +7,7 @@ description: "Generate the paginated A4 Landscape full report, single-page (tab)
 
 ## 1. Full Report (`GET /api/export-pdf`)
 1. The server opens `/?print_mode=1&...` in headless Chrome, Edge, Brave, or Chromium. `BUDGET_BROWSER_PATH` overrides the search.
-2. `init()` renders every entry of `TAB_RENDERERS` once per entry of `CHART_SIZES` (`renderAtEverySize()`), then applies `table_sorts`, cuts tables to 20 rows, and loads the adviser's notes.
+2. `init()` renders every entry of `TAB_RENDERERS` once per entry of `CHART_SIZES` (`renderAtEverySize()`), then applies `table_sorts`, cuts tables to `export_table_rows` (default 20), and loads the adviser's notes.
 3. `composePrintPages()` (`app/static/print_layout.js`) packs cards onto sheets, enlarges the charts until each sheet is full, then adds page numbers and the contents list.
 4. `_render_pdf()` returns as soon as the file ends with `%%EOF`, then stops the browser.
 
@@ -15,7 +15,7 @@ description: "Generate the paginated A4 Landscape full report, single-page (tab)
 - Cards stay whole. If the next block does not fit, a later one from the same section fills the gap, or the charts on the sheet use a smaller drawing.
 - **Filling a sheet:** `growCharts()` swaps in taller drawings of the same chart, smallest first, while the sheet still fits. `growBlocks()` then enlarges whole blocks slightly. Charts are redrawn, never stretched, so their text keeps its size.
 - **Equal sizes:** charts side by side always grow together. Panels that are compared with each other, such as Expense Share and Income Share, carry the same `data-match` in `index.html`: `equalizeMatches()` gives them one size, and if one has a sheet to itself, so does the other. Use the same `chartH()` value for both.
-- Two panels side by side that are too tall for one sheet are separated, and each gets the full width. A table that was already cut to 20 rows loses a few more (`trimRows()`) instead of continuing on a nearly empty sheet.
+- Two panels side by side that are too tall for one sheet are separated, and each gets the full width. In PDF reports, a table already cut to `export_table_rows` loses a few more (`trimRows()`) instead of continuing on a nearly empty sheet; panel PNG exports keep up to the full configured `export_table_rows`.
 - A block slightly taller than a sheet is scaled down. A much taller list or table continues in a "(continued)" card.
 - A chapter starts on the current sheet only if its title, key figures, and first panel fit. The cover sheet is the exception.
 
