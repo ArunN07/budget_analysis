@@ -33,7 +33,7 @@ from app.predictive import (
 )
 from app.profile import FinanceProfile
 from app.purpose import build_family_outlook, build_hundred, build_life_chapters, build_life_spiral, build_money_eq, build_purpose, build_values
-from app.xlsx import build_xlsx
+from app.xlsx import Look, Run, build_xlsx
 from tests.test_metrics import make_engine
 from tests.test_server import call
 
@@ -259,6 +259,25 @@ class ExportTests(unittest.TestCase):
         self.assertNotEqual(cells["A2"].get("fillId"), cells["A3"].get("fillId"))
         self.assertEqual(sheet.find("m:autoFilter", ns).get("ref"), "A1:C3")
 
+    def test_xlsx_keeps_the_look_of_a_cell(self):
+        used = Look([Run("Blend ", bold=True), Run("used", "0284C7", small=True)], "D9F2FE")
+        looks = [[used, Look([Run("₹10", "059669", bold=True)], right=True)], [Look([Run("A & B\nfor <x>", italic=True)], 'x"/><evil'), None]]
+        with zipfile.ZipFile(io.BytesIO(build_xlsx("T", ["Name", "Amount"], [["Blend used", "₹10"], ["A & B for <x>", "+5%"]], looks))) as z:
+            sheet, styles = (ElementTree.fromstring(z.read(f"xl/{name}.xml")) for name in ("worksheets/sheet1", "styles"))
+        ns = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+        xfs, fonts, fills = (styles.findall(f"m:{k}", ns) for k in ("cellXfs/m:xf", "fonts/m:font", "fills/m:fill"))
+        cells = {c.get("r"): c for c in sheet.iterfind(".//m:c", ns)}
+        style = {ref: xfs[int(c.get("s"))] for ref, c in cells.items()}
+        font = {ref: fonts[int(x.get("fontId"))] for ref, x in style.items()}
+        colour = lambda x: x.find(".//m:fgColor", ns).get("rgb")  # noqa: E731
+        runs = cells["A2"].findall("m:is/m:r", ns)
+        self.assertEqual([x.find("m:t", ns).text for x in runs], ["Blend ", "used"])
+        self.assertEqual([x.find("m:rPr/m:b", ns) is not None for x in runs], [True, False])
+        self.assertEqual((runs[1].find("m:rPr/m:color", ns).get("rgb"), colour(fills[int(style["A2"].get("fillId"))])), ("FF0284C7", "FFD9F2FE"))
+        self.assertEqual((cells["B2"].find("m:v", ns).text, font["B2"].find("m:color", ns).get("rgb"), style["B2"].find("m:alignment", ns).get("horizontal")), ("10.0", "FF059669", "right"))
+        self.assertIsNotNone(font["A3"].find("m:i", ns))
+        self.assertEqual(style["A3"].get("fillId"), style["B3"].get("fillId"))  # Not a colour: the normal shade of the row stays.
+
     def test_new_endpoints_answer(self):
         forecast = json.loads(call("GET", "/api/predictions")[1])["forecast"]
         if forecast["available"]:
@@ -266,18 +285,20 @@ class ExportTests(unittest.TestCase):
         for path in ("predictions", "life-values", "family-outlook", "lending-emi", "advisor-plan", "advisor-notes?year=2026&month=5"):
             with self.subTest(path=path):
                 self.assertEqual(call("GET", f"/api/{path}")[0], 200)
-        status, body = call("POST", "/api/export-table-xlsx", body=json.dumps({"title": "T", "headers": ["A"], "rows": [["1"]]}).encode())
+        status, body = call("POST", "/api/export-table-xlsx", body=json.dumps({"title": "T", "headers": ["A"], "rows": [["1"]], "looks": [[{"runs": [{"text": "1", "bold": True}]}]]}).encode())
         self.assertEqual((status, body[:2]), (200, b"PK"))
 
     def test_a_computer_without_chrome_gets_a_printable_page(self):
-        panel = {"title": "<b>T</b>", "body_html": "<p>chart</p>", "advice": "Save <more>"}
+        panel = {"title": "<b>T</b>", "body_html": "<table><tr><td><span class=\"pill\">used</span></td></tr></table>", "theme": "light"}
         with mock.patch.object(server, "_find_browser_exe", return_value=None):
             self.assertFalse(json.loads(call("GET", "/api/meta")[1])["can_export_pdf"])
             self.assertEqual(call("GET", "/api/export-pdf")[0], 501)
             self.assertEqual(call("POST", "/api/export-panel-pdf", body=json.dumps(panel).encode())[0], 501)
             status, body = call("POST", "/api/export-panel-pdf", body=json.dumps({**panel, "as_html": True}).encode())
         self.assertEqual(status, 200)
-        self.assertIn(b"Save &lt;more&gt;", body)
+        self.assertIn(b"&lt;b&gt;T&lt;/b&gt;", body)
+        self.assertIn(b'data-theme="light"', body)
+        self.assertRegex(body, rb"\.pill \{[^}]*background")  # The style sheet of the page comes along.
         self.assertIn(b"default-src 'none'", body)
 
     def test_page_export_checks_the_page_and_passes_the_view_on(self):

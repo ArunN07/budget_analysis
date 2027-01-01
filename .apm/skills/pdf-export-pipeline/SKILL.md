@@ -31,17 +31,21 @@ description: "Generate the paginated A4 Landscape full report, single-page (tab)
 - **PDF:** `GET /api/export-pdf?tab=<tab>` uses the same composer with one section. **PNG:** `GET /api/export-page-png?tab=<tab>` draws one tall image (1400px wide at 2×).
 - `view` (JSON) carries choices made inside the tab: drilldown path, filter pills, search text, and check boxes. A new control that changes a tab must be added to `PILL_GROUPS` or `INPUTS`, or the export will not match the screen.
 - **Never measure the page in one browser run and draw it in another.** Text wrapped differently and the last card was cut off. `_render_png()` draws on a canvas that is taller than the page and `trim_bottom()` (`app/png.py`) removes the empty rows. If content reaches the bottom of the canvas, it draws again at 1×.
+- Only the header of a sorted column shows its arrow on these pages and in the full report.
 - Tables show 20 rows, as in the full report. Without a Chrome-family browser only the PDF (through the print window) is available.
 
 ## 3. One Panel (`panel_export.js`)
 - **PDF and PNG:** the same endpoints with `tab=<tab>&panel=<element id>`. `isolatePanel()` gives the card the full width before it is drawn. `part=true` exports one chart of a card that has several, with the notes of the card.
 - A panel uses `PANEL_SHEET`, a narrower sheet than the report, so everything prints larger. The PNG has the same A4 landscape shape and is longer only when the content needs it.
 - **Key figures:** each page has one `.kpi-card`. Its menu exports all figures at once as PDF, PNG, SVG, CSV, or Excel.
-- **A card that is only a table** uses `POST /api/export-panel-pdf` (`{ title, subtitle, body_html, summary, advice, theme, as_html }`), because it needs every row over many pages. If the result is two pages, the server tries once at 80%. Keep the Content-Security-Policy in that template: `body_html` contains imported data.
+- **A card that is only a table** uses `POST /api/export-panel-pdf` (`{ title, subtitle, body_html, theme, as_html }`), because it needs every row over many pages. `body_html` is the table and its notes exactly as they stand on the page, and the server adds `styles.css`, so colours, bold text, labels, and the sort arrow match the screen. Never rebuild the table from its text. If the result is two pages, the server tries once at a smaller size. Keep the Content-Security-Policy in that template: `body_html` contains imported data.
 
 ## 4. SVG, CSV, and Excel
 - `composeSvg()` draws the title, the scope, **every** chart or figure in the card, and the wrapped notes. The PNG is made from it when there is no Chrome-family browser.
-- Excel files come from `POST /api/export-table-xlsx` (`app/xlsx.py`): coloured header, borders, shaded rows, filter buttons. The old HTML-based `.xls` could not be opened by Apple Numbers.
+- Excel files come from `POST /api/export-table-xlsx` (`app/xlsx.py`): coloured header, borders, shaded rows, filter buttons. `looksOf()` reads the colour, bold, italic, and background of every cell in the light theme, because a sheet is white. Excel cannot colour the background of single words, so a label colours its whole cell. The old HTML-based `.xls` could not be opened by Apple Numbers.
+- A label that only decorates another value, such as "used", gets `data-not-in-sheet`: Excel and CSV leave it out, PDF and PNG keep it. A label that is the value of its column stays.
+- A cell over several columns is followed by empty cells (`perColumn()`), or the cells after it move to the left.
+- Raise the `?v=` tag in `index.html` after a change, or an open browser keeps the old script.
 - Cards with several visuals also get one export button per visual. Exports keep the active sort order and contain all rows.
 - An empty table or a failure must show a message, never do nothing.
 
@@ -52,4 +56,6 @@ description: "Generate the paginated A4 Landscape full report, single-page (tab)
 ## 6. Verification
 - Render one month and all years, in light and dark, and **view the pages as images**.
 - Export every tab as PDF and PNG. A PNG must end with an even margin below the last card.
-- Export every panel in every format in Chromium and WebKit (Playwright) and check the files, not only the clicks.
+- Export every panel in every format in Chromium, Firefox, and WebKit (Playwright) and check the files, not only the clicks. CSV files and the `looks` for Excel must be the same in all three.
+- Repeat the table PDF with `state.canExportPdf = false` to see the page that a computer without a Chrome-family browser prints.
+- Open a sample of the `.xlsx` files in Excel.

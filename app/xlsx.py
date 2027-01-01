@@ -5,30 +5,68 @@ from __future__ import annotations
 import io
 import re
 import zipfile
+from dataclasses import dataclass, field
 from xml.sax.saxutils import escape
 
 _NUMBER = re.compile(r"^[-\u2212]?[^\d\s.,-]{0,3}\s?\d[\d,]*(\.\d+)?$")
 _PERCENT = re.compile(r"^([-+\u2212]?\d+(?:\.\d+)?)\s?%$")
 _ILLEGAL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f]")
 _LINE = "".join(f'<{side} style="thin"><color rgb="FFBFCAD9"/></{side}>' for side in ("left", "right", "top", "bottom"))
-_HEADER_STYLE = 1
+_COLOUR = re.compile(r"[0-9A-Fa-f]{6}")
+_FORMATS = {"text": 0, "amount": 4, "whole": 3, "percent": 164}
+_SHADE = "EAF1F9"
 
 
-def _styles(main: str) -> str:
-    """Cell styles: 0 plain, 1 header, then text, amount, whole number, and percentage for white rows (2-5) and shaded rows (6-9)."""
-    body = "".join(
-        f'<xf numFmtId="{fmt}" fontId="0" fillId="{fill}" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="top"{extra}/></xf>'
-        for fill in (0, 3)
-        for fmt, extra in ((0, ' wrapText="1"'), (4, ""), (3, ""), (164, ""))
-    )
-    return (
-        f'<styleSheet xmlns="{main}"><numFmts count="1"><numFmt numFmtId="164" formatCode="0.0%"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts>'
-        '<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'
-        '<fill><patternFill patternType="solid"><fgColor rgb="FF1F4E78"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFEAF1F9"/></patternFill></fill></fills>'
-        f'<borders count="2"><border/><border>{_LINE}</border></borders><cellStyleXfs count="1"><xf/></cellStyleXfs>'
-        '<cellXfs count="10"><xf xfId="0"/><xf fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>'
-        f"{body}</cellXfs></styleSheet>"
-    )
+@dataclass(frozen=True)
+class Run:
+    """A piece of text in one look."""
+
+    text: str
+    color: str = ""
+    bold: bool = False
+    italic: bool = False
+    small: bool = False
+
+
+@dataclass(frozen=True)
+class Look:
+    """How a cell appears on the page. Excel cannot colour the background of single words, so a label colours its whole cell."""
+
+    runs: list[Run] = field(default_factory=list)
+    fill: str = ""
+    right: bool = False
+
+
+def _font(run: Run, name: str = "name") -> str:
+    color = f'<color rgb="FF{run.color.upper()}"/>' if _COLOUR.fullmatch(run.color) else ""
+    return f'{"<b/>" if run.bold else ""}{"<i/>" if run.italic else ""}<sz val="{9 if run.small else 11}"/>{color}<{name} val="Calibri"/>'
+
+
+class _Styles:
+    """Collects every combination that the cells use. Numbers 0 and 1 are the default and the header."""
+
+    def __init__(self) -> None:
+        self.fonts = {_font(Run("")): 0, _font(Run("", "FFFFFF", bold=True)): 1}
+        self.fills = {"": 0, "gray125": 1, "1F4E78": 2}  # Excel reserves the first two.
+        self.cells: dict[str, int] = {
+            '<xf xfId="0"/>': 0,
+            '<xf fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>': 1,
+        }
+
+    def cell(self, kind: str, run: Run, fill: str, right: bool) -> int:
+        font = self.fonts.setdefault(_font(run), len(self.fonts))
+        paint = self.fills.setdefault(fill.upper(), len(self.fills))
+        extra = (' wrapText="1"' if kind == "text" else "") + (' horizontal="right"' if right else "")
+        xf = f'<xf numFmtId="{_FORMATS[kind]}" fontId="{font}" fillId="{paint}" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="top"{extra}/></xf>'
+        return self.cells.setdefault(xf, len(self.cells))
+
+    def xml(self, main: str) -> str:
+        fills = "".join(f'<fill><patternFill patternType="{f or "none"}"/></fill>' if i < 2 else f'<fill><patternFill patternType="solid"><fgColor rgb="FF{f}"/></patternFill></fill>' for f, i in self.fills.items())
+        return (
+            f'<styleSheet xmlns="{main}"><numFmts count="1"><numFmt numFmtId="164" formatCode="0.0%"/></numFmts><fonts count="{len(self.fonts)}">{"".join(f"<font>{f}</font>" for f in self.fonts)}</fonts>'
+            f'<fills count="{len(self.fills)}">{fills}</fills><borders count="2"><border/><border>{_LINE}</border></borders><cellStyleXfs count="1"><xf/></cellStyleXfs>'
+            f'<cellXfs count="{len(self.cells)}">{"".join(self.cells)}</cellXfs></styleSheet>'
+        )
 
 
 def parse_number(text: str) -> float | None:
@@ -49,25 +87,43 @@ def _col(i: int) -> str:
     return name
 
 
-def _cell(ref: str, text: str, row: int) -> str:
-    style = _HEADER_STYLE if row == 1 else 2 if row % 2 == 0 else 6
-    value = None if row == 1 else parse_number(text)
-    if value is not None:
-        return f'<c r="{ref}" s="{style + (1 if "." in text else 2)}"><v>{value!r}</v></c>'
-    percent = _PERCENT.match(text.strip()) if row > 1 else None
+def _text(text: str) -> str:
+    return f'<t xml:space="preserve">{escape(_ILLEGAL.sub("", text))}</t>'
+
+
+def _cell(ref: str, text: str, row: int, look: Look | None, styles: _Styles) -> str:
+    if row == 1:
+        return f'<c r="{ref}" t="inlineStr" s="1"><is>{_text(text)}</is></c>'
+    runs = (look.runs if look else None) or [Run(text)]
+    fill, right = look.fill if look and _COLOUR.fullmatch(look.fill) else _SHADE if row % 2 else "", bool(look and look.right)
+    value, kind = parse_number(text), "amount" if "." in text else "whole"
+    percent = _PERCENT.match(text.strip()) if value is None else None
     if percent:
-        return f'<c r="{ref}" s="{style + 3}"><v>{round(float(percent[1].replace(chr(0x2212), "-")) / 100, 8)!r}</v></c>'
-    clean = escape(_ILLEGAL.sub("", text))
-    return f'<c r="{ref}" t="inlineStr" s="{style}"><is><t xml:space="preserve">{clean}</t></is></c>'
+        value, kind = round(float(percent[1].replace(chr(0x2212), "-")) / 100, 8), "percent"
+    if value is not None:
+        return f'<c r="{ref}" s="{styles.cell(kind, runs[0], fill, right)}"><v>{value!r}</v></c>'
+    body = _text(runs[0].text) if len(runs) == 1 else "".join(f'<r><rPr>{_font(r, "rFont")}</rPr>{_text(r.text)}</r>' for r in runs)
+    return f'<c r="{ref}" t="inlineStr" s="{styles.cell("text", runs[0], fill, right)}"><is>{body}</is></c>'
 
 
-def build_xlsx(title: str, headers: list[str], rows: list[list[str]]) -> bytes:
-    """One formatted table: coloured header with filter buttons, borders, shaded rows, and A4 landscape print settings."""
+def _width(text: str, look: Look | None) -> int:
+    shown = "".join(r.text for r in look.runs) if look and look.runs else text
+    return max(map(len, shown.split("\n")))
+
+
+def build_xlsx(title: str, headers: list[str], rows: list[list[str]], looks: list[list[Look | None]] | None = None) -> bytes:
+    """One formatted table: coloured header with filter buttons, borders, shaded rows, and A4 landscape print settings. `looks` holds the appearance of the cells, in the same order as `rows`."""
+    styles = _Styles()
+
+    def look(r: int, c: int) -> Look | None:
+        row = looks[r] if looks and 0 <= r < len(looks) else []
+        return row[c] if c < len(row) else None
+
     # Short rows are filled up, so that the borders have no holes.
     table = [headers, *([*row, *[""] * (len(headers) - len(row))] for row in rows)]
-    body = "".join(f'<row r="{r}">' + "".join(_cell(f"{_col(c)}{r}", str(v), r) for c, v in enumerate(row)) + "</row>" for r, row in enumerate(table, 1))
+    body = "".join(f'<row r="{r}">' + "".join(_cell(f"{_col(c)}{r}", str(v), r, look(r - 2, c), styles) for c, v in enumerate(row)) + "</row>" for r, row in enumerate(table, 1))
     area = f"A1:{_col(max(len(headers), 1) - 1)}{len(table)}"
-    widths = [min(60, max(10, max((len(str(row[c])) for row in table if c < len(row)), default=10) + 4)) for c in range(len(headers))]
+    widths = [min(60, max(10, max((_width(str(row[c]), look(r, c)) for r, row in enumerate(table, -1) if c < len(row)), default=10) + 4)) for c in range(len(headers))]
     cols = "".join(f'<col min="{i}" max="{i}" width="{w}" customWidth="1"/>' for i, w in enumerate(widths, 1))
     main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
     rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -81,7 +137,7 @@ def build_xlsx(title: str, headers: list[str], rows: list[list[str]]) -> bytes:
         "_rels/.rels": f'{head}<Relationships xmlns="{pkg}/relationships"><Relationship Id="rId1" Type="{rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>',
         "xl/workbook.xml": f'{head}<workbook xmlns="{main}" xmlns:r="{rel}"><sheets><sheet name="{sheet_name}" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">{quoted}!{fixed}</definedName><definedName name="_xlnm.Print_Titles" localSheetId="0">{quoted}!$1:$1</definedName></definedNames></workbook>',
         "xl/_rels/workbook.xml.rels": f'{head}<Relationships xmlns="{pkg}/relationships"><Relationship Id="rId1" Type="{rel}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="{rel}/styles" Target="styles.xml"/></Relationships>',
-        "xl/styles.xml": head + _styles(main),
+        "xl/styles.xml": head + styles.xml(main),
         "xl/worksheets/sheet1.xml": f'{head}<worksheet xmlns="{main}"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>{cols}</cols><sheetData>{body}</sheetData><autoFilter ref="{area}"/><pageMargins left="0.4" right="0.4" top="0.4" bottom="0.4" header="0.2" footer="0.2"/><pageSetup paperSize="9" orientation="landscape" fitToHeight="0"/></worksheet>',
     }
     buf = io.BytesIO()

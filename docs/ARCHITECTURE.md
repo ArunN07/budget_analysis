@@ -148,7 +148,7 @@ sequenceDiagram
 | `app/advisor.py` | A note for every panel, the ranked plan, and the gap bridge |
 | `app/solutions/` | The problem, the solution, and its effect for every panel, with amounts from the goal plan: `base.py` (shared tools), `money.py`, `future.py`, `life.py`, `lab.py` |
 | `app/panel_details.py` | The figures behind each note ("In detail") |
-| `app/xlsx.py` | Small `.xlsx` writer for formatted tables |
+| `app/xlsx.py` | Small `.xlsx` writer for formatted tables. Takes the look of each cell (`Look`, `Run`) from the page |
 | `app/png.py` | Trims the empty space below page screenshots |
 | `app/ml_engine.py` | Month and category clusters, correlations, health diagnosis, Credit Card Health, Debt Loyalty & Luxury Audit |
 | `app/deep_insights.py` | Loan Utilization ML, Category Pros & Cons (A/B/C), EQ/Values/Purpose, Self-Improvement Coach, Time-Series Signals (Rolling 12M, Depletion Curve, Momentum), CFP Wealth Advisory |
@@ -177,7 +177,7 @@ sequenceDiagram
 | `app/static/setup_tab.js` | Settings page: sources, column mapping with live preview, categories, and accounts |
 | `app/static/login.html`, `session.js` | The sign-in page (everything in one file), and the way back to it when a session has ended |
 | `app/static/data_refresh.js` | Follows a sync, redraws the open page with new data, and catches up when the window comes back |
-| `app/static/panel_export.js` | Per-panel `↓ Export` menu on every `.card` (A4 PDF and PNG / SVG / CSV / formatted Excel) + automatic 3-state column sorting (`Asc ▲` → `Desc ▼` → `Initial ⇅`) on all tables |
+| `app/static/panel_export.js` | Per-panel `↓ Export` menu on every `.card` (A4 PDF and PNG / SVG / CSV / formatted Excel). A table PDF is the table of the page itself; `looksOf()` reads the look of its cells for Excel. Also automatic 3-state column sorting (`Asc ▲` → `Desc ▼` → `Initial ⇅`) on all tables |
 | `tests/` | Regression tests on synthetic data (adapter, metrics, models and advice, exports, sync against a fake server, server guards) |
 | `Dockerfile`, `compose.yaml`, `compose.cloud.yaml`, `Caddyfile` | Container image, local use, and public HTTPS access. See the [deployment guide](DOCKER_DEPLOYMENT.md) |
 | `run_app.*` | Cross-platform launchers: `run_app.ps1` / `run_app.bat` (Windows), `run_app.sh` / `run_app.command` (macOS/Linux) |

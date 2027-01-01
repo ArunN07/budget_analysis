@@ -172,53 +172,101 @@
     });
   }
 
-  function sortMatrixRows(rows, colIdx, dir) {
-    if (colIdx < 0 || !dir) return rows;
-    return [...rows].sort((a, b) => {
-      const av = parseSortVal(a[colIdx]);
-      const bv = parseSortVal(b[colIdx]);
-      if (av.empty && bv.empty) return 0;
-      if (av.empty) return 1;
-      if (bv.empty) return -1;
-      const cmp = av.type === "num" && bv.type === "num" ? av.val - bv.val : String(av.val).localeCompare(String(bv.val));
-      return cmp * dir;
-    });
+  const plain = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
+  /** The text of a cell. data-value: what an input in the cell stands for. data-not-in-sheet: a label that only decorates another value; Excel and CSV leave it out. */
+  function cellText(td, forSheet = false) {
+    if (td.dataset.value !== undefined || !forSheet || !td.querySelector("[data-not-in-sheet]")) return plain(td.dataset.value ?? td.innerText);
+    const copy = td.cloneNode(true);
+    copy.querySelectorAll("[data-not-in-sheet]").forEach((el) => el.remove());
+    return plain(copy.textContent);
   }
+  const headersOf = (table) => [...table.querySelectorAll("thead th")].map((th) => th.textContent.replace(/[⇅▲▼]/g, "").trim());
+  /** One entry for every column: a wide cell is followed by empty ones, or the cells after it move to the left. */
+  const perColumn = (tr, read, empty) => [...tr.querySelectorAll("td")].flatMap((td) => [read(td), ...Array(td.colSpan - 1).fill(empty)]);
+  /** The rows as they stand on the page, without the line that says "nothing found". */
+  const shownRows = (table) => [...table.querySelectorAll("tbody tr")].filter((tr) => !tr.querySelector("td[colspan]") || tr.querySelectorAll("td").length > 1);
 
-  function extractTableData(card) {
+  /** Tables whose file has more columns than the page. `from` names the column of the page that each column of the file looks like. */
+  const FULL_ROWS = {
+    "table-family-evidence": {
+      rows: () => window.getFullFamilyEvidenceRows(), from: [0, 1, null, 2, 3, 4, null, null, 5],
+      headers: ["Date", "Member", "Matched In", "Account", "Category", "Description", "Payee", "Note", "Net Amount"],
+      cells: (r) => [r.date, r.member, r.matched_in || "", r.account, r.category, r.description, r.payee, r.note || "", (-Number(r.amount || 0)).toFixed(2)],
+    },
+    "table-family-primary-agg": {
+      rows: () => window.getFullPrimaryAggRows(), from: [0, 1, 2, 3, 4, 5, 6],
+      headers: ["Account", "Category", "Kind & Insight", "Txns", "Paid", "Returned", "Net Paid"],
+      cells: (r) => [r.account, r.category, r.kind, String(r.tx_count), r.outflow.toFixed(2), r.inflow.toFixed(2), r.net_paid.toFixed(2)],
+    },
+  };
+
+  function extractTableData(card, forSheet = false) {
     const table = card.querySelector("table");
     if (!table) return card.matches(".kpi-card") ? { headers: ["Figure", "Value", "Context"], rows: figuresOf(card) } : null;
-    const sCol = Number(table.dataset.sortCol ?? -1);
-    const sDir = Number(table.dataset.sortDir ?? 0);
-    if (table.id === "table-family-evidence" && typeof window.getFullFamilyEvidenceRows === "function") {
-      const rows = window.getFullFamilyEvidenceRows();
-      // DOM columns: 0=Date, 1=Member, 2=Account, 3=Category, 4=Description, 5=Amount
-      const domToExpCol = [0, 1, 3, 4, 5, 8];
-      let matrix = rows.map((r) => [r.date, r.member, r.matched_in || "", r.account, r.category, r.description, r.payee, r.note || "", (-Number(r.amount || 0)).toFixed(2)]);
-      if (sCol >= 0 && sDir && domToExpCol[sCol] !== undefined) matrix = sortMatrixRows(matrix, domToExpCol[sCol], sDir);
-      return {
-        headers: ["Date", "Member", "Matched In", "Account", "Category", "Description", "Payee", "Note", "Net Amount"],
-        rows: matrix,
-      };
+    const trs = shownRows(table), full = FULL_ROWS[table.id];
+    if (!full) return { headers: headersOf(table), rows: trs.map((tr) => perColumn(tr, (td) => cellText(td, forSheet), "")) };
+    const all = full.rows();
+    return { headers: full.headers, rows: trs.map((tr, i) => full.cells(all[Number(tr.dataset.origIdx ?? i)])) }; // A sorted row remembers where it came from.
+  }
+
+  // ---------- the look of a cell, for Excel ----------
+  /** A CSS colour over a background, as RRGGBB. Empty when it is fully transparent. */
+  function hexOver(css, below = "FFFFFF") {
+    const [r, g, b, a = 1] = (css.match(/[\d.]+/g) || []).map(Number);
+    if (b === undefined || !a) return "";
+    return [r, g, b].map((v, i) => Math.round(v * a + parseInt(below.slice(i * 2, i * 2 + 2), 16) * (1 - a)).toString(16).padStart(2, "0")).join("").toUpperCase();
+  }
+
+  function lookOf(td) {
+    const runs = [], base = parseFloat(getComputedStyle(td).fontSize);
+    let fill = "";
+    const add = (text, css) => {
+      const run = { text, color: hexOver(css.color), bold: Number(css.fontWeight) >= 600, italic: css.fontStyle === "italic", small: parseFloat(css.fontSize) < base * 0.95 }, last = runs.at(-1);
+      if (last && ["color", "bold", "italic", "small"].every((k) => last[k] === run[k])) last.text += text;
+      else runs.push(run);
+    };
+    const endsLine = () => !runs.length || /\n$/.test(runs.at(-1).text);
+    const walk = (el) => {
+      const css = getComputedStyle(el);
+      if (css.display === "none" || css.visibility === "hidden" || el.matches("[data-not-in-sheet]")) return;
+      const block = el !== td && /^(block|flex|grid)$/.test(css.display);
+      if (block && !endsLine()) runs.at(-1).text += "\n";
+      el.childNodes.forEach((n) => {
+        if (n.nodeType === 1) { if (n.tagName === "BR") { if (!endsLine()) runs.at(-1).text += "\n"; } else walk(n); return; }
+        let text = n.nodeType === 3 ? n.data.replace(/\s+/g, " ") : "";
+        if (endsLine() || / $/.test(runs.at(-1).text)) text = text.trimStart();
+        if (!text) return;
+        if (text.trim() && !fill) for (let p = el; p && p.tagName !== "TBODY" && !fill; p = p.parentElement) fill = hexOver(getComputedStyle(p).backgroundColor);
+        add(css.textTransform === "uppercase" ? text.toUpperCase() : text, css);
+      });
+      if (block && !endsLine()) runs.at(-1).text += "\n";
+    };
+    if (td.dataset.value === undefined) walk(td); else add(plain(td.dataset.value), getComputedStyle(td));
+    if (runs.length) runs.at(-1).text = runs.at(-1).text.trimEnd();
+    if (runs.every((r) => r.small)) runs.forEach((r) => { r.small = false; }); // Small only next to larger text.
+    return { runs: runs.filter((r) => r.text), fill, right: /^(right|end)$/.test(getComputedStyle(td).textAlign) };
+  }
+
+  /** The looks of all cells. A sheet is white, so the colours are those of the light theme. Nothing is drawn while the theme is switched. */
+  function looksOf(table, rows) {
+    const root = document.documentElement, theme = root.dataset.theme, from = FULL_ROWS[table.id]?.from;
+    root.dataset.theme = "light";
+    try {
+      return shownRows(table).map((tr, r) => {
+        const own = perColumn(tr, lookOf, null);
+        return rows[r].map((text, c) => {
+          const look = from ? (from[c] === null ? null : own[from[c]]) : own[c];
+          // Where the file has another text than the page, the first look of the cell counts.
+          return look && plain(look.runs.map((x) => x.text).join("")).toLowerCase() !== plain(text).toLowerCase() ? { ...look, runs: text && look.runs.length ? [{ ...look.runs[0], text }] : [] } : look;
+        });
+      });
+    } finally {
+      root.dataset.theme = theme;
     }
-    if (table.id === "table-family-primary-agg" && typeof window.getFullPrimaryAggRows === "function") {
-      const rows = window.getFullPrimaryAggRows();
-      let matrix = rows.map((r) => [r.account, r.category, r.kind, String(r.tx_count), r.outflow.toFixed(2), r.inflow.toFixed(2), r.net_paid.toFixed(2)]);
-      if (sCol >= 0 && sDir) matrix = sortMatrixRows(matrix, sCol, sDir);
-      return {
-        headers: ["Account", "Category", "Kind & Insight", "Txns", "Paid", "Returned", "Net Paid"],
-        rows: matrix,
-      };
-    }
-    const headers = [...table.querySelectorAll("thead th")].map((th) => th.textContent.replace(/[⇅▲▼]/g, "").trim());
-    const rows = [...table.querySelectorAll("tbody tr")]
-      .filter((tr) => !tr.querySelector("td[colspan]") || tr.querySelectorAll("td").length > 1)
-      .map((tr) => [...tr.querySelectorAll("td")].map((td) => (td.dataset.value ?? td.innerText).replace(/\s+/g, " ").trim())); // data-value: what an input in the cell stands for.
-    return { headers, rows };
   }
 
   function exportTableCsv(card, title) {
-    const data = extractTableData(card);
+    const data = extractTableData(card, true);
     if (!data || !data.rows.length) throw new Error("This table has no rows for the current filters.");
     const escCsv = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const lines = [data.headers.map(escCsv).join(","), ...data.rows.map((r) => r.map(escCsv).join(","))];
@@ -226,12 +274,12 @@
   }
 
   async function exportTableExcel(card, title) {
-    const data = extractTableData(card);
+    const data = extractTableData(card, true);
     if (!data || !data.rows.length) throw new Error("This table has no rows for the current filters.");
     const res = await fetch("/api/export-table-xlsx", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title, headers: data.headers, rows: data.rows.map((r) => r.map((c) => String(c ?? ""))) }),
+      body: JSON.stringify({ title, headers: data.headers, rows: data.rows.map((r) => r.map((c) => String(c ?? ""))), looks: card.querySelector("table") ? looksOf(card.querySelector("table"), data.rows) : null }),
     });
     if (!res.ok) throw new Error(await readError(res));
     triggerDownload(await res.blob(), `${slugify(title)}_${todayStr()}.xlsx`);
@@ -246,9 +294,8 @@
     // Without a Chrome-family browser the page prints itself. The window must open during the click or it is blocked.
     const printWin = state.canExportPdf ? null : window.open("", "_blank");
     if (!state.canExportPdf && !printWin) throw new Error("Your browser blocked the print window. Allow pop-ups for this page and try again.");
-    const last = data.headers.length - 1, isNumber = data.rows.every((row) => ["num", "empty"].includes(parseSortVal(row[last]).type) || /^[-+\u2212]?[^\w\s]?\d/.test(String(row[last]).trim())), scope = (card.closest(".card") || card).querySelector(".scope-badge")?.textContent.trim();
-    const cell = (c, i) => `<td class="${i === last && isNumber ? `num ${String(c).trim().startsWith("-") ? "neg" : ""}` : ""}">${escapeHtml(c)}</td>`;
-    const body = `<table><thead><tr>${data.headers.map((h, i) => `<th class="${i === last && isNumber ? "num" : ""}">${escapeHtml(h)}</th>`).join("")}</tr></thead><tbody>${data.rows.map((row) => `<tr>${row.map(cell).join("")}</tr>`).join("")}</tbody></table>`;
+    const table = card.querySelector("table"), box = card.closest(".card") || card, sorted = Number(table.dataset.sortDir ?? 0);
+    const order = sorted ? `Sorted by ${headersOf(table)[Number(table.dataset.sortCol)]} ${sorted > 0 ? "▲" : "▼"}` : "";
     try {
       await whileBusy(btn, async () => {
         const res = await fetch("/api/export-panel-pdf", {
@@ -256,10 +303,8 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             title,
-            subtitle: [`${data.rows.length.toLocaleString()} rows`, scope, `Generated ${new Date().toLocaleString()}`].filter(Boolean).join(" · "),
-            body_html: body,
-            summary: textLines(card, ".panel-summary").join("\n"),
-            advice: textLines(card, ".advisor-note").join("\n"),
+            subtitle: [`${data.rows.length.toLocaleString()} rows`, order, box.querySelector(".scope-badge")?.textContent.trim(), `Generated ${new Date().toLocaleString()}`].filter(Boolean).join(" · "),
+            body_html: [table, ...box.querySelectorAll(".advisor-note, .panel-summary")].map((el) => el.outerHTML).join(""),
             theme: state.theme,
             as_html: Boolean(printWin),
           }),
@@ -370,8 +415,9 @@
       let sortDir = 0; // 0 = initial, 1 = asc, -1 = desc
 
       // Reset sort state whenever tbody is re-rendered with new data
-      const mo = new MutationObserver(() => {
-        if (table.dataset.sortingNow === "1") return;
+      const mo = new MutationObserver((changes) => {
+        // Moved rows, and the line below a shortened table, are not new data.
+        if (table.dataset.sortingNow === "1" || !changes.some((m) => [...m.addedNodes].some((n) => n.nodeType === 1 && n.dataset.origIdx === undefined && !n.matches(".rows-note")))) return;
         sortCol = -1;
         sortDir = 0;
         delete table.dataset.sortCol;
