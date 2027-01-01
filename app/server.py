@@ -74,7 +74,7 @@ from app.session import ActiveSourceStore, LedgerSession
 from app.settings_api import build_settings_router
 from app.setup_api import build_setup_router
 from app.sources import Syncable, default_registry
-from app.xlsx import build_xlsx
+from app.xlsx import Look, build_xlsx
 
 STARTED = int(time.time())
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -153,14 +153,13 @@ class TablePayload(BaseModel):
     title: str
     headers: list[str]
     rows: list[list[str]]
+    looks: list[list[Look | None]] | None = None
 
 
 class PanelPdfPayload(BaseModel):
     title: str
     subtitle: str = ""
     body_html: str
-    summary: str = ""
-    advice: str = ""
     theme: str = "dark"
     landscape: bool = True
     as_html: bool = False
@@ -603,7 +602,7 @@ def api_advisor_notes(
 def api_export_table_xlsx(payload: TablePayload) -> Response:
     """Real .xlsx workbook: opens in Excel, Numbers, and LibreOffice without a format warning."""
     return Response(
-        content=build_xlsx(payload.title, payload.headers, payload.rows),
+        content=build_xlsx(payload.title, payload.headers, payload.rows, payload.looks),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": 'attachment; filename="table.xlsx"'},
     )
@@ -854,51 +853,25 @@ async def api_export_panel_pdf(payload: PanelPdfPayload) -> Response:
     """A complete table with its notes as an A4 landscape PDF, or as a page to print when no browser can make the PDF."""
     import html as _html
 
-    is_light = payload.theme.strip().lower() == "light"
-    bg = "#f4f7fb" if is_light else "#090e1a"
-    card_bg = "#ffffff" if is_light else "#111827"
-    elev = "#f1f5f9" if is_light else "#0e1526"
-    border = "#d8e2ee" if is_light else "#1f2d47"
-    text = "#0f172a" if is_light else "#e6edf7"
-    muted = "#475569" if is_light else "#8fa1c2"
-    accent = "#0284c7" if is_light else "#38bdf8"
-
+    theme = "light" if payload.theme.strip().lower() == "light" else "dark"
     safe_title = _html.escape(payload.title or "Panel Report")
     safe_sub = _html.escape(payload.subtitle or f"Generated {date.today().isoformat()}")
-    summary_block = (
-        f'<div class="summary">{_html.escape(payload.summary)}</div>'
-        if payload.summary
-        else ""
-    )
-    advice_block = f'<div class="advice">{_html.escape(payload.advice)}</div>' if payload.advice else ""
-
-    green = "#059669" if is_light else "#10b981"
-    red = "#e11d48" if is_light else "#f43f5e"
-
-    doc_html = f"""<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8" /><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:" /><style>
+    # The style sheet of the app itself, so that the table looks as it does on the screen. Only what paper needs is added.
+    doc_html = f"""<!DOCTYPE html><html lang="en" data-theme="{theme}"><head><meta charset="UTF-8" /><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:" /><style>
+      {(STATIC_DIR / "styles.css").read_text(encoding="utf-8")}
       @page {{ size: A4 landscape; margin: 0.35in; }}
-      * {{ box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }}
-      html, body {{ margin: 0; padding: 0; background: {bg}; color: {text}; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; font-size: 11.5px; line-height: 1.45; }}
-      .wrap {{ background: {card_bg}; border: 1px solid {border}; border-radius: 12px; padding: 16px 18px; }}
-      .hdr {{ display: flex; justify-content: space-between; align-items: baseline; gap: 12px; border-bottom: 1px solid {border}; padding-bottom: 9px; margin-bottom: 12px; }}
-      .hdr h1 {{ margin: 0; font-size: 16px; color: {text}; }}
-      .hdr .sub {{ font-size: 10.5px; color: {muted}; white-space: nowrap; }}
-      table {{ width: 100%; border-collapse: collapse; font-size: 10.5px; font-variant-numeric: tabular-nums; }}
+      * {{ -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }}
+      body {{ zoom: 0.75; }}
+      .card {{ margin: 0; }}
+      .hdr {{ display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 12px; }}
+      .hdr .card-hint {{ order: 2; white-space: nowrap; }}
       thead {{ display: table-header-group; }}
-      th {{ background: {elev}; color: {muted}; text-align: left; padding: 6px 7px; border-bottom: 2px solid {border}; font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.04em; }}
-      td {{ padding: 5px 7px; border-bottom: 1px solid {border}; vertical-align: top; overflow-wrap: anywhere; }}
-      tr {{ break-inside: avoid; page-break-inside: avoid; }}
-      tbody tr:nth-child(even) {{ background: {"#f8fafc" if is_light else "#0c1322"}; }}
-      .num {{ text-align: right; white-space: nowrap; font-weight: 600; }}
-      .neg {{ color: {red}; }}
-      .summary, .advice {{ white-space: pre-line; break-inside: avoid; }}
-      .summary {{ margin-top: 10px; padding: 8px 11px; border-radius: 8px; background: {elev}; border: 1px solid {border}; color: {muted}; font-size: 11px; }}
-      .advice {{ margin-top: 10px; padding: 8px 11px; border-radius: 8px; background: {elev}; border: 1px solid {border}; border-left: 4px solid {green}; font-size: 11.5px; }}
-    </style></head><body><div class="wrap">
-      <div class="hdr"><h1>{safe_title}</h1><div class="sub">{safe_sub}</div></div>
-      <div class="body">{payload.body_html}</div>
-      {advice_block}
-      {summary_block}
+      th, th.sortable-th {{ position: static; white-space: normal; }}
+      td:not(.num) {{ overflow-wrap: anywhere; }}
+      tr, .advisor-note, .panel-summary {{ break-inside: avoid; }}
+    </style></head><body><div class="card">
+      <div class="hdr"><h1 class="card-title">{safe_title}</h1><div class="card-hint">{safe_sub}</div></div>
+      {payload.body_html}
     </div></body></html>"""
 
     if payload.as_html:
@@ -910,7 +883,7 @@ async def api_export_panel_pdf(payload: PanelPdfPayload) -> Response:
         pdf_bytes = await _render_pdf(html_path.as_uri(), Path(tmp_dir), timeout=60, label="Panel PDF export")
         if _pdf_page_count(pdf_bytes) == 2:
             # A few lines over one page: try once at a slightly smaller size, and keep it only if it then fits.
-            html_path.write_text(doc_html.replace("<body>", '<body style="zoom:0.8">'), encoding="utf-8")
+            html_path.write_text(doc_html.replace("<body>", '<body style="zoom:0.6">'), encoding="utf-8")
             smaller = await _render_pdf(html_path.as_uri(), Path(tmp_dir), timeout=60, label="Panel PDF export")
             pdf_bytes = smaller if _pdf_page_count(smaller) == 1 else pdf_bytes
 

@@ -73,7 +73,7 @@ flowchart LR
 4. **1-Click Theme-Aware A4 Landscape PDF & Per-Panel Exports (`GET /api/export-pdf`, `POST /api/export-panel-pdf`, `panel_export.js`)**
    - **Full Report PDF:** All 19 pages on A4 landscape pages, with whole panels, a contents list, and page numbers, in dark or light.
    - **Export Page (top bar):** The page you are viewing as an A4 PDF or as one PNG image, with your current filters, drilldown level, and in-page choices.
-   - **Per-Panel `↓ Export` Menu (every card):** Export any panel as an **A4 landscape PDF or PNG** with its chart and explanations, or as **SVG**. Export any table with all rows as **CSV**, **formatted Excel** (coloured header, borders, filters; also opens in Numbers), or **PDF**. The **Key Figures** at the top of a page are exported together.
+   - **Per-Panel `↓ Export` Menu (every card):** Export any panel as an **A4 landscape PDF or PNG** with its chart and explanations, or as **SVG**. Export any table with all rows as **CSV**, **formatted Excel** (the colours, bold text, and label backgrounds of the page, with real numbers, borders, and filters), or **PDF** (the table as you see it, with the sort arrow in the header). Labels that only decorate a value, such as "used", are left out of CSV and Excel. The **Key Figures** at the top of a page are exported together.
 
 ## Quick Start
 

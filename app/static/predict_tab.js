@@ -230,7 +230,7 @@ function renderModelTable(f) {
   if (!f.available || !f.expense_scores.length) { body.innerHTML = emptyRow(5, "At least 18 complete months are needed to compare models."); return; }
   const inc = Object.fromEntries(f.income_scores.map((r) => [r.model, r]));
   const cell = (r) => `<td class="num">${fmtINR(r.mae)}</td><td class="num ${r.skill_pct > 0 ? "pos" : "neg"}">${r.skill_pct > 0 ? "+" : ""}${r.skill_pct}%</td>`;
-  body.innerHTML = f.expense_scores.map((r) => `<tr><td>${r.model.startsWith("Blend") ? `<strong>${escapeHtml(r.model)}</strong>` : escapeHtml(r.model)}${r.used ? ' <span class="pill">used</span>' : ""}</td>${cell(r)}${inc[r.model] ? cell(inc[r.model]) : "<td></td><td></td>"}</tr>`).join("");
+  body.innerHTML = f.expense_scores.map((r) => `<tr><td>${r.model.startsWith("Blend") ? `<strong>${escapeHtml(r.model)}</strong>` : escapeHtml(r.model)}${r.used ? ' <span class="pill" data-not-in-sheet>used</span>' : ""}</td>${cell(r)}${inc[r.model] ? cell(inc[r.model]) : "<td></td><td></td>"}</tr>`).join("");
 }
 
 function renderBillTable(b) {
