@@ -27,12 +27,12 @@ description: "Generate the paginated A4 Landscape full report, single-page (tab)
 - A script error while composing still produces a PDF, but with sheets that are cut off. Look at the pages.
 - Only a rendered PDF shows clipping. DOM measurements looked correct while charts were missing, so always look at the pages.
 
-## 2. One Page (`Export Page` in the top bar, `app/static/page_export.js`)
-- **PDF:** `GET /api/export-pdf?tab=<tab>` uses the same composer with one section. **PNG:** `GET /api/export-page-png?tab=<tab>` draws one tall image (1400px wide at 2×).
+## 2. One Page (`Export Page PDF` in the top bar, `app/static/page_export.js`)
+- **PDF:** `GET /api/export-pdf?tab=<tab>` uses the same composer with one section. Whole-page PNG export is disabled (`GET /api/export-page-png` requires `panel=<id>` and returns HTTP 400 without it).
 - `view` (JSON) carries choices made inside the tab: drilldown path, filter pills, search text, and check boxes. A new control that changes a tab must be added to `PILL_GROUPS` or `INPUTS`, or the export will not match the screen.
-- **Never measure the page in one browser run and draw it in another.** Text wrapped differently and the last card was cut off. `_render_png()` draws on a canvas that is taller than the page and `trim_bottom()` (`app/png.py`) removes the empty rows. If content reaches the bottom of the canvas, it draws again at 1×.
+- **Never measure the page in one browser run and draw it in another.** Text wrapped differently and the last card was cut off. `_render_png()` draws on a canvas that is taller than the page and `trim_bottom()` (`app/png.py`) removes the empty rows. If content reaches the bottom of the canvas, it draws again at a smaller scale.
 - Only the header of a sorted column shows its arrow on these pages and in the full report.
-- Tables show 20 rows, as in the full report. Without a Chrome-family browser only the PDF (through the print window) is available.
+- Tables show up to `export_table_rows` (default 20, configurable in Settings → Rules and Words → Exports), as in the full report and panel PNG exports. Without a Chrome-family browser the PDF opens through the print window.
 
 ## 3. One Panel (`panel_export.js`)
 - **PDF and PNG:** the same endpoints with `tab=<tab>&panel=<element id>`. `isolatePanel()` gives the card the full width before it is drawn. `part=true` exports one chart of a card that has several, with the notes of the card.

@@ -29,7 +29,7 @@ class Rule:
         return isinstance(self.default, tuple)
 
 
-PAY, ADVICE, ASSUME, CUT, KIND, WORDS = "One-time and regular payments", "Limits for advice", "Assumptions", "How much may be cut", "Words: kinds of investment", "Words: how payments are recognised"
+PAY, ADVICE, ASSUME, EXPORT, CUT, KIND, WORDS = "One-time and regular payments", "Limits for advice", "Assumptions", "Exports", "How much may be cut", "Words: kinds of investment", "Words: how payments are recognised"
 KIND_WORDS = {  # First match wins, so the order matters.
     "Gold": ("gold", "jewel", "sovereign"), "Rent deposit": ("house advance", "rent deposit", "security deposit"),
     "Land": ("plot", "site", "land", "property", "real estate", "house", "flat", "apartment"), "Chit funds": ("chit", "chits"),
@@ -52,6 +52,7 @@ RULES: tuple[Rule, ...] = (
     Rule("loan_rate_pct", ASSUME, "Interest of a loan whose rate is unknown", 12, 0, 60, 0.25, "%"),
     Rule("short_month_cost", ASSUME, "A month without money for your needs is as bad as this many months without wants", 6, 1, 60, 1, "months", "Used by the reinforcement learning panel of the ML Lab. A higher number makes it more careful."),
     Rule("past_price_pct", ASSUME, "Price rise a year when two periods are compared", 5, 0, 30, 0.5, "%", "Used on Life Since the Separation. The goal has its own price rise."),
+    Rule("export_table_rows", EXPORT, "Table rows shown in PDF reports and PNG exports", 20, 5, 500, 1, "rows", "Applies to Full PDF, Page PDF, and table PNG exports. Panel-level PDF, CSV, and Excel exports always include every row."),
     *(Rule(f"cut_{g}_{end}".replace(" ", "_").lower(), CUT, f"{g}: {'at least' if i == 0 else 'at most'}", span[i], 0, 100, 5, "%") for g, span in CUT_GROUPS.items() for i, end in enumerate(("low", "high"))),
     *(Rule(f"kind_{k}".replace(" ", "_").lower(), KIND, k, words) for k, words in KIND_WORDS.items()),
     Rule("yearly_words", WORDS, "Comes back, even when it was seen only once", ("insurance", "premium", "policy", "tax", "fee", "fees", "subscription", "renewal", "membership", "licence", "license", "school", "tuition", "rent", "maintenance")),

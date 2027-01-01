@@ -185,6 +185,7 @@ def _meta() -> dict[str, Any]:
     return {
         **engine.get_metadata(), "can_export_pdf": _find_browser_exe() is not None, "data_version": f"{STARTED}-{engine.version}",
         "source": {"id": source.id, "label": source.label, "can_sync": isinstance(source, Syncable)}, "labels": session.profile.labels,
+        "export_table_rows": int(round(session.profile.rule("export_table_rows"))),
         "login": login.enabled,
     }
 
@@ -840,11 +841,13 @@ async def api_export_pdf(request: Request, params: Annotated[ReportParams, Query
 
 @app.get("/api/export-page-png")
 async def api_export_page_png(request: Request, params: Annotated[ReportParams, Query()]) -> Response:
-    """One page as a single tall image, or one panel of it in the shape of an A4 landscape sheet."""
+    """One panel of a page in the shape of an A4 landscape sheet."""
     if not params.tab:
         raise HTTPException(status_code=400, detail="Choose a page to export.")
+    if not params.panel:
+        raise HTTPException(status_code=400, detail="Page-level PNG export is disabled. Export the page as PDF, or export a single panel as PNG.")
     with login.ticket() as ticket, tempfile.TemporaryDirectory(prefix="bp_png_", ignore_cleanup_errors=True) as tmp_dir:
-        png = await _render_png(params.url(request, image="1", **ticket), Path(tmp_dir), timeout=60, layout=PANEL_IMAGE if params.panel else PAGE_IMAGE)
+        png = await _render_png(params.url(request, image="1", **ticket), Path(tmp_dir), timeout=60, layout=PANEL_IMAGE)
     return params.download(png, "png", "image/png")
 
 

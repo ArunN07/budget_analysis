@@ -66,9 +66,9 @@ applyTo: "app/static/**"
   - Sheets are laid out at 1400px and scaled once with `zoom` **after** packing. Do not use `transform`: scaled blocks report scaled heights, and Chrome cuts a transformed sheet at the page edge.
   - Every rule that changes columns needs a fixed version in `print_report.css`, because narrow-screen media queries match the paper width.
 - **Forms inside a panel** use the class `purpose-picker`, which exports hide. Every tab in `TAB_RENDERERS` is part of the full report.
-- **One page (`Export Page`):** print mode with `tab=<name>`, plus `image=1` for PNG. Build report links with `reportQuery()`. If you add a control inside a tab, register it in `page_export.js` so that exports show the same view.
+- **One page (`Export Page PDF`):** print mode with `tab=<name>` (PDF only; whole-page PNG is disabled). Build report links with `reportQuery()`. If you add a control inside a tab, register it in `page_export.js` so that exports show the same view.
 - **Printing the current tab (Ctrl+P / Cmd+P):** `print_screen.css`. The report removes this stylesheet.
-- When `state.isPrintMode === true`, skip all D3 transitions. Tables are cut to the top 20 sorted rows (`truncateAllTablesForFullPdf(20)`); per-panel exports always contain 100% of rows.
+- When `state.isPrintMode === true`, skip all D3 transitions. Tables in Full PDF, Page PDF, and panel PNG exports are cut to the configured `export_table_rows` setting (`truncateAllTablesForFullPdf(state.exportTableRows)`, default 20, configurable under Settings → Rules and Words → Exports); per-panel PDF, CSV, and Excel exports always contain 100% of rows.
 - **Safari form controls:** `select` needs `appearance: none` and its own arrow. Otherwise Safari draws a white box, which is unreadable in dark mode.
 - **Safari:** open windows during the click, not after an `await`; keep blob URLs alive with `downloadBlob()`; use `img.decode()` before drawing an SVG on a canvas.
 - **No Chrome-family browser (`state.canExportPdf === false`):** the full report opens in a new window with a print button, a panel PDF opens the same way, a table PDF opens as a printable page (`as_html`), and PNG and SVG are drawn in the browser by `composeSvg()` with the same text.

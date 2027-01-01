@@ -26,6 +26,7 @@ const state = {
   defaultPeriod: null,
   pagesOff: [],
   canExportPdf: true,
+  exportTableRows: 20,
   chartScale: 1,
   partialMonth: null,
   currency: { code: "INR", symbol: "₹", locale: "en-IN", compactStyle: "indian" },
@@ -84,6 +85,7 @@ function applyMetaState(meta) {
   state.monthsByYear = meta.months_by_year || {};
   state.partialMonth = meta.partial_month || null;
   state.canExportPdf = meta.can_export_pdf !== false;
+  state.exportTableRows = Math.max(1, Math.round(Number(meta.export_table_rows) || 20));
   document.getElementById("btn-sign-out").hidden = !meta.login;
   state.currency = {
     code: meta.currency || "INR",
@@ -522,7 +524,7 @@ async function init() {
     const renderReady = async () => {
       const results = await renderAll();
       if (window.applyTableSortsFromUrl) window.applyTableSortsFromUrl();
-      if (isImage) truncateAllTablesForFullPdf(20);
+      if (isImage) truncateAllTablesForFullPdf(state.exportTableRows);
       return results;
     };
     if (panel) await window.renderAdvisorNotes().catch(console.error);
@@ -533,7 +535,7 @@ async function init() {
       document.getElementById("print-meta").textContent += ` · WARNING: ${failed.length} section(s) could not be loaded and are incomplete`;
     }
     if (window.applyTableSortsFromUrl) window.applyTableSortsFromUrl();
-    if (!panel || isImage) truncateAllTablesForFullPdf(20);
+    if (!panel || isImage) truncateAllTablesForFullPdf(state.exportTableRows);
     try { await window.renderAdvisorNotes(); } catch (err) { console.error(err); }
     if (window.updateScopeBadges) window.updateScopeBadges();
     if (isImage) window.composePageImage(onlyTab, panel);
@@ -546,7 +548,8 @@ async function init() {
   await (meta.total_transactions ? refreshActiveTab() : openTab("setup")); // Nothing to show yet: start with the data.
 }
 
-function truncateAllTablesForFullPdf(maxRows = 20) {
+function truncateAllTablesForFullPdf(maxRows = state.exportTableRows) {
+  const limit = Math.max(1, Math.round(Number(maxRows) || 20));
   document.querySelectorAll(".tab-panel table").forEach((table) => {
     const tbody = table.querySelector("tbody");
     if (!tbody) return;
@@ -558,14 +561,14 @@ function truncateAllTablesForFullPdf(maxRows = 20) {
       if (isFooter) pinned.push(tr);
       else dataRows.push(tr);
     });
-    if (dataRows.length <= maxRows) return;
+    if (dataRows.length <= limit) return;
     const total = dataRows.length;
-    dataRows.slice(maxRows).forEach((tr) => tr.remove());
+    dataRows.slice(limit).forEach((tr) => tr.remove());
     const cols = table.querySelectorAll("thead th").length || 1;
     const note = document.createElement("tr");
     note.className = "rows-note";
     note.dataset.total = String(total);
-    note.innerHTML = `<td colspan="${cols}" class="card-hint" style="text-align:center;">Showing top ${maxRows} of ${total.toLocaleString()} rows. Export this panel on its own to get every row.</td>`;
+    note.innerHTML = `<td colspan="${cols}" class="card-hint" style="text-align:center;">Showing top ${limit} of ${total.toLocaleString()} rows. Export this panel as PDF, CSV, or Excel to get every row.</td>`;
     tbody.appendChild(note);
     pinned.forEach((tr) => tbody.appendChild(tr));
   });

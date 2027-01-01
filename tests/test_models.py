@@ -304,9 +304,15 @@ class ExportTests(unittest.TestCase):
     def test_page_export_checks_the_page_and_passes_the_view_on(self):
         self.assertEqual(len(server.TABS), 19)
         self.assertEqual(call("GET", "/api/export-page-png")[0], 400)
+        self.assertEqual(call("GET", "/api/export-page-png?tab=overview")[0], 400)  # Whole-page PNG export is disabled.
         for path in ("export-page-png", "export-pdf"):
             for query in ("tab=../../x", "tab=eq&panel=nope", "panel=chart-cashflow"):
                 self.assertEqual(call("GET", f"/api/{path}?{query}")[0], 400, query)
+        with mock.patch.object(server, "_render_png", return_value=b"\x89PNG") as png:
+            status, _ = call("GET", "/api/export-page-png?tab=overview&panel=chart-cashflow")
+        self.assertEqual(status, 200)
+        self.assertEqual(parse_qs(urlsplit(png.call_args.args[0]).query)["panel"], ["chart-cashflow"])
+        self.assertEqual(json.loads(call("GET", "/api/meta")[1])["export_table_rows"], 20)
         with mock.patch.object(server, "_render_pdf", return_value=b"%PDF") as pdf:
             status, _ = call("GET", "/api/export-pdf?tab=eq&panel=chart-eq-radar&part=true&year=2026&theme=neon&exclude_loans=false&view=%7B%22a%22%3A%22%26tab%3Dx%22%7D")
         self.assertEqual(status, 200)
