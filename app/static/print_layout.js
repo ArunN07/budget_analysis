@@ -79,11 +79,12 @@ function equalizeMatches(pages) {
 /** Draw a single panel for the narrowest sheet that holds it, so that text is as large as possible. */
 window.renderPanel = async function renderPanel(id, render) {
   const card = document.getElementById(id).closest(".card");
+  const hasCharts = Boolean(card.querySelector(".chart-box[id]"));
   let sections;
   for (const width of PANEL_WIDTHS) {
     panelSheet = sheetOf(width);
     setSheet(panelSheet);
-    sections = await window.renderAtEverySize(render);
+    sections = hasCharts ? await window.renderAtEverySize(render) : await render();
     const boxes = chartBoxes([card]);
     boxes.forEach((box) => setChartSize(box, 0));
     const fits = outerH(card) + GAP <= panelSheet.height - SHEET_HEAD;
@@ -156,7 +157,6 @@ window.composePageImage = function composePageImage(onlyTab, panel = null) {
   const card = document.getElementById(panel).closest(".card"), limit = parseFloat(getComputedStyle(card).minHeight);
   card.style.minHeight = "0";
   const fits = () => outerH(card) <= limit;
-  trimRows(card, limit);
   growCharts([card], fits);
   growBlocks([card], 1.6, fits);
   card.style.minHeight = `${limit / (Number(card.style.zoom) || 1)}px`;

@@ -343,7 +343,9 @@
       const items = [onlyTable
         ? { label: "PDF (A4, all rows)", fn: () => exportTablePdf(targetEl, title, btn) }
         : { label: "PDF (A4 landscape)", fn: () => exportPanel("pdf", targetEl, title, btn) }];
-      if (state.canExportPdf || hasSvg || isFigures) items.push({ label: "PNG (A4 landscape)", fn: () => exportPanel("png", targetEl, title, btn) });
+      if (state.canExportPdf || hasSvg || isFigures) {
+        items.push({ label: hasTable ? `PNG (A4, top ${state.exportTableRows} rows)` : "PNG (A4 landscape)", fn: () => exportPanel("png", targetEl, title, btn) });
+      }
       if (hasSvg || isFigures) items.push({ label: "SVG (vector)", fn: () => exportChartSvg(targetEl, title) });
       if (hasTable || isFigures) {
         items.push({ label: isFigures ? "CSV (all figures)" : "CSV (all rows)", fn: () => exportTableCsv(targetEl, title) });

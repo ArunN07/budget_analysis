@@ -282,6 +282,13 @@ class SettingsPageTests(unittest.TestCase):
         self.assertEqual(server.session.profile.cut_limits, {"Shopping": 10})  # Removing the goal keeps them.
         self.assertEqual(FinanceProfile.from_dict({"goal": {"target": 5, "limits": {"Old": 40}}}).cut_limits, {"Old": 40})  # Older profiles.
 
+    def test_export_table_rows_rule_updates_meta(self):
+        status, out = self.post("rules", {"rules": {"export_table_rows": 35}})
+        self.assertEqual((status, out["meta"]["export_table_rows"]), (200, 35))
+        self.assertEqual(self.post("rules", {"rules": {"export_table_rows": 2}})[0], 400)
+        status, out = self.post("rules", {"rules": {"export_table_rows": None}})
+        self.assertEqual((status, out["meta"]["export_table_rows"]), (200, 20))
+
 
 if __name__ == "__main__":
     unittest.main()

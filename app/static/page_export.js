@@ -1,4 +1,4 @@
-/* Page-level export: the tab you are looking at as an A4 PDF or one tall PNG. The server draws both from the report layout. */
+/* Page-level export: the tab you are looking at as an A4 PDF. Whole-page PNG export is disabled because tall page renders are hard to read. */
 (() => {
   const PILL_GROUPS = ["bucket-filter-pills", "pc-pills", "fam-member-pills"];
   const INPUTS = ["fam-evidence-search", "fam-agg-ex-loans"];
@@ -41,7 +41,7 @@
     });
   };
 
-  async function exportPage(kind, btn) {
+  async function exportPagePdf(btn) {
     const tab = state.activeTab, name = document.querySelector(`.tab[data-tab="${tab}"]`).textContent.trim();
     const qs = reportQuery({ tab, view: window.currentPageView() });
     if (!state.canExportPdf) {
@@ -52,27 +52,18 @@
     btn.disabled = true;
     label.textContent = "Exporting…";
     try {
-      const res = await fetch(`/api/${kind === "png" ? "export-page-png" : "export-pdf"}?${qs}`);
+      const res = await fetch(`/api/export-pdf?${qs}`);
       if (!res.ok) throw new Error(await readError(res));
       const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
-      window.downloadBlob(await res.blob(), `budgetpulse_${slug}_${new Date().toISOString().slice(0, 10)}.${kind}`);
+      window.downloadBlob(await res.blob(), `budgetpulse_${slug}_${new Date().toISOString().slice(0, 10)}.pdf`);
     } catch (err) {
       alert(`Page export failed: ${err.message}`);
     } finally {
       btn.disabled = false;
-      label.textContent = "Export Page";
+      label.textContent = "Export Page PDF";
     }
   }
 
-  const btn = document.getElementById("btn-page-export"), menu = document.getElementById("page-export-menu");
-  btn.addEventListener("click", (e) => {
-    e.stopPropagation();
-    const open = !menu.classList.contains("open");
-    document.querySelectorAll(".panel-exp-menu.open").forEach((m) => m.classList.remove("open"));
-    const png = menu.querySelector('[data-kind="png"]');
-    png.disabled = !state.canExportPdf;
-    png.title = png.disabled ? "Needs Chrome, Edge, Brave, or Chromium on this computer" : "";
-    menu.classList.toggle("open", open);
-  });
-  menu.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => exportPage(b.dataset.kind, btn)));
+  const btn = document.getElementById("btn-page-export");
+  btn.addEventListener("click", () => exportPagePdf(btn));
 })();

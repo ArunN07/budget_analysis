@@ -92,7 +92,7 @@ class LoginTests(unittest.TestCase):
             seen["open"] = server.login.is_open(seen["ticket"])
             return PDF
 
-        for path, name in (("/api/export-pdf", "_render_pdf"), ("/api/export-page-png?tab=overview", "_render_png")):
+        for path, name in (("/api/export-pdf", "_render_pdf"), ("/api/export-page-png?tab=overview&panel=chart-cashflow", "_render_png")):
             with self.subTest(path), mock.patch.object(server, name, render):
                 # As in a container behind a proxy: a public Host header, and a server address the host check refuses.
                 status, _, body = request("GET", path, {"host": PUBLIC, **self.cookie()}, address=("172.18.0.2", 9000))
